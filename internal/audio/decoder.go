@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const (
@@ -80,22 +81,9 @@ func DecodeToPCM(ctx context.Context, path string, sampleRate int) (int, []float
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-
-	stdout, err := cmd.StdoutPipe()
+	cmd.WaitDelay = time.Second
+	data, err := cmd.Output()
 	if err != nil {
-		return 0, nil, fmt.Errorf("ffmpeg stdout pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		return 0, nil, fmt.Errorf("ffmpeg start: %w (stderr: %s)", err, stderr.String())
-	}
-
-	data, err := io.ReadAll(stdout)
-	if err != nil {
-		return 0, nil, fmt.Errorf("ffmpeg read: %w", err)
-	}
-
-	if err := cmd.Wait(); err != nil {
 		return 0, nil, fmt.Errorf("ffmpeg failed: %w (stderr: %s)", err, stderr.String())
 	}
 
@@ -142,6 +130,7 @@ func ConvertToPCM16Wav(ctx context.Context, srcPath string, sampleRate int) (str
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
 
 	if err := cmd.Run(); err != nil {
 		os.Remove(tmpPath)

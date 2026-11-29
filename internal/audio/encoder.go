@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 )
 
 // EncodePCMToM4A encodes PCM float32 samples to M4A format using ffmpeg
@@ -23,7 +25,12 @@ func EncodePCMToM4A(ctx context.Context, samples []float32, sampleRate int, outp
 
 	// Convert float32 samples to int16 PCM using bytes.Buffer for safety
 	var pcmBuf bytes.Buffer
-	for _, sample := range samples {
+	for i, sample := range samples {
+		if i%4096 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		// Clamp to [-1.0, 1.0] range
 		if sample > 1.0 {
 			sample = 1.0
@@ -40,6 +47,16 @@ func EncodePCMToM4A(ctx context.Context, samples []float32, sampleRate int, outp
 	}
 	pcmData := pcmBuf.Bytes()
 
+	// Publish completed audio only after ffmpeg has finished writing it.
+	tmp, err := os.CreateTemp(filepath.Dir(outputPath), ".karte-recording-*.m4a")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
 	// Create ffmpeg command to encode PCM to M4A
 	// M4A is essentially MP4 container with AAC audio
 	cmd := exec.CommandContext(ctx, ffmpegPath,
@@ -52,10 +69,11 @@ func EncodePCMToM4A(ctx context.Context, samples []float32, sampleRate int, outp
 		"-f", "mp4", // Output format: MP4 (M4A uses MP4 container)
 		"-movflags", "+faststart", // Enable fast start for web playback
 		"-y", // Overwrite output file
-		outputPath,
+		tmp.Name(),
 	)
 
 	cmd.Stdin = bytes.NewReader(pcmData)
+	cmd.WaitDelay = time.Second
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -64,7 +82,7 @@ func EncodePCMToM4A(ctx context.Context, samples []float32, sampleRate int, outp
 		return fmt.Errorf("ffmpeg encode failed: %w (stderr: %s)", err, stderr.String())
 	}
 
-	return nil
+	return os.Rename(tmp.Name(), outputPath)
 }
 
 // EncodePCMToWAV encodes PCM float32 samples to WAV format
