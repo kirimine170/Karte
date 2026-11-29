@@ -37,14 +37,24 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 	check := flags.Bool("check", false, "Validate the environment and exit without serving.")
 	issue := flags.String("issue-decision-token", "", "Issue or rotate the token for an agent recipient.")
 	httpAddress := flags.String("agent-http", "", "Serve the authenticated agent MCP on a loopback address.")
+	logMeta := flags.Bool("log-request-meta", false, "Log authenticated HTTP request metadata without header values.")
 	sharedContext := flags.Bool("shared-context", false, "Explicitly include policy-authorized canonical Markdown in authenticated agent MCP tools.")
 	acceptDecision := flags.String("accept-decision", "", "Accept a single pending decision locally and print its receipt.")
 	shareDecision := flags.String("share-decision-with", "", "Share the accepted decision with one policy-authorized agent.")
+	var decisions decisionCLI
+	decisions.register(flags)
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 
 	dataDir := os.Getenv("KARTE_DATA_DIR")
+	if code, handled := decisions.run(flags, dataDir, stdout, stderr); handled {
+		return code
+	}
+	if *logMeta && *httpAddress == "" {
+		fmt.Fprintln(stderr, "karte-mcp: --log-request-meta requires --agent-http")
+		return 2
+	}
 	localReview := false
 	flags.Visit(func(option *flag.Flag) {
 		if option.Name == "accept-decision" || option.Name == "share-decision-with" {
@@ -86,12 +96,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 			fmt.Fprintln(stderr, "karte-mcp: use --agent-http without --check")
 			return 2
 		}
-		var err error
-		if *sharedContext {
-			err = mcp.ServeSharedContextAgents(ctx, dataDir, *httpAddress)
-		} else {
-			err = mcp.ServeAgents(ctx, dataDir, *httpAddress)
-		}
+		err := mcp.ServeAgentHTTP(ctx, dataDir, *httpAddress, mcp.AgentHTTPOptions{
+			SharedContext: *sharedContext, LogRequestMeta: *logMeta,
+		})
 		if err != nil {
 			fmt.Fprintf(stderr, "karte-mcp: %v\n", err)
 			return 1

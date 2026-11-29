@@ -1,5 +1,7 @@
 # Karte 決定ログ v0.1
 
+Botから直接記録する手順は[決定ログ v0.2](KARTE_DECISION_LOG_V0_2.md)を参照。
+
 ## 日次サマリからの取り込み
 
 Karteの「候補レビュー」から「決定ログ」を開き，元のDriveファイルのHTTPS URLを入力してUTF-8のテキストを選ぶ．Google Drive for desktop等の同期フォルダや，Driveからダウンロードしたファイルを利用できる．ファイル名は `YYYY-MM-DD_bot名` または `YYYY-MM-DD_まとめ` で，`.txt` と `.md` の拡張子を付けられる．

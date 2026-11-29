@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://karte.local/schemas/decision-log/v0.2/members.schema.json",
+  "title": "Karte decision members",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id_namespaces", "default_namespace", "members"],
+  "$defs": {
+    "namespace": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,31}$"},
+    "business": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 128}
+  },
+  "properties": {
+    "schema_version": {"const": "0.2"},
+    "id_namespaces": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/namespace"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "pattern"],
+        "properties": {
+          "label": {"$ref": "#/$defs/label"},
+          "pattern": {"type": "string", "minLength": 1},
+          "next_format": {"type": "string", "pattern": "^[^%]*%(d|0[1-9][0-9]?d)[^%]*$"},
+          "reserved": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    "default_namespace": {"$ref": "#/$defs/namespace"},
+    "business_namespaces": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/business"},
+      "additionalProperties": {"$ref": "#/$defs/namespace"}
+    },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ids", "name", "kind"],
+        "properties": {
+          "ids": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"$ref": "#/$defs/namespace"},
+            "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 119}
+          },
+          "name": {"$ref": "#/$defs/label"},
+          "aliases": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/label"}},
+          "kind": {"enum": ["bot", "person"]},
+          "usual_businesses": {"type": "array", "items": {"$ref": "#/$defs/business"}}
+        }
+      }
+    }
+  }
+}

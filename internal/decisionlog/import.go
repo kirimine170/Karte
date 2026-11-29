@@ -293,7 +293,7 @@ func DecodeProposal(proposal ephyoutbox.Proposal) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	if proposal.Operation != "create" || proposal.Placement.Kind != "decision" ||
+	if record.Version != Version || proposal.Operation != "create" || proposal.Placement.Kind != "decision" ||
 		proposal.Placement.Project != record.Business || proposal.Sensitivity != record.ContextSensitivity() ||
 		proposal.CandidateID != record.ID || record.ID != decisionID(record.Business, record.Content) ||
 		(record.Status != Open && record.Status != Decided) {

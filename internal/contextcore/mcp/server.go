@@ -314,8 +314,7 @@ func (s *Server) dispatch(encoder *json.Encoder, line string) error {
 				tools[1]["description"] = "Read an authorized Workspace Markdown document or visible decision by stable doc_id. Source and policy are checked on every call."
 			}
 			tools = append(tools, proposalTool())
-		}
-		if s.sharedContext {
+			tools = append(tools, decisionTools()...)
 			scope, policy, err := s.currentScope()
 			if err != nil {
 				return s.encodeError(encoder, req.ID, -32603, "agent authorization unavailable")
@@ -325,10 +324,16 @@ func (s *Server) dispatch(encoder *json.Encoder, line string) error {
 				"karte_search":           contextcore.CapabilitySearch,
 				"karte_read":             contextcore.CapabilityRead,
 				"karte_propose_decision": contextcore.CapabilityPropose,
+				recordTool:               contextcore.CapabilityRecord,
+				updateTool:               contextcore.CapabilityRecord,
+				historyTool:              contextcore.CapabilityRead,
 			}
 			tools = slices.DeleteFunc(tools, func(tool map[string]any) bool {
 				name, _ := tool["name"].(string)
 				capability, known := toolCapabilities[name]
+				if !s.sharedContext && (name == "karte_search" || name == "karte_read" || name == "karte_propose_decision") {
+					return false
+				}
 				return !known || !slices.Contains(capabilities, capability)
 			})
 		}
@@ -388,6 +393,11 @@ func (s *Server) handleToolCall(encoder *json.Encoder, req request) error {
 			return s.encodeError(encoder, req.ID, -32602, "unknown tool")
 		}
 		payload, err = s.proposeDecision(call.Arguments)
+	case recordTool, updateTool, historyTool:
+		if s.agentToken == "" {
+			return s.encodeError(encoder, req.ID, -32602, "unknown tool")
+		}
+		payload, err = s.decisionCall(call.Name, call.Arguments)
 	default:
 		return s.encodeError(encoder, req.ID, -32602, fmt.Sprintf("unknown tool: %s", call.Name))
 	}
@@ -396,9 +406,15 @@ func (s *Server) handleToolCall(encoder *json.Encoder, req request) error {
 		// with isError=true, mirroring the MCP spec.
 		// Redact filesystem details from error messages for security
 		// Log the detailed error for local diagnostics but return a sanitized message to the client
-		fmt.Fprintf(os.Stderr, "karte-mcp: tool error: %v\n", err)
+		message := "processing failed"
+		if toolErr, ok := err.(*decisionToolError); ok {
+			data, _ := json.Marshal(toolErr)
+			message = string(data)
+		} else {
+			fmt.Fprintf(os.Stderr, "karte-mcp: tool error: %v\n", err)
+		}
 		return s.encodeResult(encoder, req.ID, map[string]any{
-			"content": []map[string]any{{"type": "text", "text": "processing failed"}},
+			"content": []map[string]any{{"type": "text", "text": message}},
 			"isError": true,
 		})
 	}

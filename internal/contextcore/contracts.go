@@ -66,6 +66,7 @@ type SearchResult struct {
 	UpdatedAt    string          `json:"updated_at"`
 	SHA256       string          `json:"sha256"`
 	Snippet      string          `json:"snippet"`
+	Body         string          `json:"body,omitempty"`
 	Score        float64         `json:"score"`
 	Provenance   []ProvenanceRef `json:"provenance"`
 }

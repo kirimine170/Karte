@@ -2,6 +2,7 @@ package contextcore
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"karte/internal/canonical"
@@ -9,20 +10,40 @@ import (
 	"karte/internal/ephyoutbox"
 )
 
-func decisionPolicyResource(record decisionlog.Record) Resource {
+func decisionTags(record decisionlog.Record) []string {
 	tags := []string{"decision-log", "decision:" + record.Status}
 	if decisionIsHistory(record.Status) {
 		tags = append(tags, "decision:history")
 	}
+	if record.Version == decisionlog.Version2 {
+		tags = append(tags, "approval:"+record.Approval.State)
+		members := append([]decisionlog.MemberRef{*record.ProposedBy, *record.Owner}, record.Participants...)
+		for _, member := range members {
+			if member.ID != "" {
+				tag := "member:" + member.Namespace + ":" + member.ID
+				if !slices.ContainsFunc(tags, func(s string) bool { return strings.ToLower(s) == strings.ToLower(tag) }) {
+					tags = append(tags, tag)
+				}
+			}
+		}
+	}
+	return tags
+}
+
+func decisionPolicyResource(record decisionlog.Record) Resource {
 	return Resource{
 		Project: record.Business, Kind: "decision", Sensitivity: record.ContextSensitivity(),
-		Tags: tags, ProvenanceTypes: []string{"meeting-summary"},
+		Tags: decisionTags(record), ProvenanceTypes: []string{"meeting-summary"},
 	}
 }
 
 // CheckDecisionPolicy applies the current Workspace policy to a local decision action.
 func CheckDecisionPolicy(policy Policy, record decisionlog.Record, capability Capability) error {
-	authorization, err := policy.Authorize(Actor{Type: "human", ID: "local-human"}, capability, decisionPolicyResource(record))
+	return checkDecisionPolicy(policy, Actor{Type: "human", ID: "local-human"}, record, capability)
+}
+
+func checkDecisionPolicy(policy Policy, actor Actor, record decisionlog.Record, capability Capability) error {
+	authorization, err := policy.Authorize(actor, capability, decisionPolicyResource(record))
 	if err != nil {
 		return err
 	}
@@ -30,6 +51,24 @@ func CheckDecisionPolicy(policy Policy, record decisionlog.Record, capability Ca
 		return fmt.Errorf("decision is unavailable under the active Personal Context policy")
 	}
 	return nil
+}
+
+// LocalDecisionReview checks the human grant before listing or changing records.
+func LocalDecisionReview(policy Policy) (func(decisionlog.Record) error, error) {
+	actor := Actor{Type: "human", ID: "local-human"}
+	if _, ok := policy.Actors[decisionlog.LocalActor]; ok {
+		actor.ID = decisionlog.LocalActor
+	}
+	scope, err := policy.ResolveFor(actor, Scope{SensitivityCeiling: "restricted"}, CapabilityReview)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Allowed {
+		return nil, fmt.Errorf("local decision review is not authorized")
+	}
+	return func(record decisionlog.Record) error {
+		return checkDecisionPolicy(policy, actor, record, CapabilityReview)
+	}, nil
 }
 
 // AcceptPendingDecision is the local, noninteractive counterpart of the review UI.
@@ -167,13 +206,16 @@ func (service *Service) decisionDocumentsFor(scope EffectiveScope, localHuman bo
 		document := indexedDocument{
 			DocID: entry.ID, Title: truncateRunes(entry.Content, 160),
 			Project: entry.Business, Kind: "decision",
-			Tags:        []string{"decision-log", "decision:" + entry.Status},
+			Tags:        decisionTags(entry.Record),
 			Sensitivity: entry.ContextSensitivity(), RelativePath: decisionlog.Path(entry.ID),
 			UpdatedAt: entry.UpdatedAt, SHA256: entry.SHA256, DecisionStatus: entry.Status,
 			Body: fmt.Sprintf("状態　%s\n事業　%s\n日付　%s\n決定者　%s\n\n%s", label, entry.DisplayBusiness(), entry.Date, entry.Decider, entry.Content),
 		}
-		if decisionIsHistory(entry.Status) {
-			document.Tags = append(document.Tags, "decision:history")
+		if entry.Version == decisionlog.Version2 {
+			document.Title = entry.Title
+			document.Body = fmt.Sprintf("件名　%s\n担当　%s\n提案者　%s\n承認　%s\n%s",
+				entry.Title, entry.Owner.Name, entry.ProposedBy.Name, entry.Approval.State, document.Body)
+			document.DecisionVersion = entry.Version
 		}
 		for _, source := range entry.Sources {
 			document.Provenance = append(document.Provenance, ProvenanceRef{
