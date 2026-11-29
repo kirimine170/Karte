@@ -133,7 +133,7 @@ func (s *Service) Extract(ctx context.Context, id string) (Book, error) {
 			}
 		}
 	}
-	worker := ocr.NewWorkerManager(runtimeDir, s.dir, 120*time.Second, nil)
+	worker := ocr.NewWorkerManager(ctx, runtimeDir, s.dir, 120*time.Second, nil)
 	defer worker.Close()
 	doc, ocrErr := worker.Recognize(ctx, domain.Evidence{ID: r.ID, StoredPath: s.receiptPath(r), MediaType: r.MediaType, ImportedAt: r.ImportedAt})
 	var obs *domain.ReceiptObservation
