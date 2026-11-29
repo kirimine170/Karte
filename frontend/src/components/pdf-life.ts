@@ -3,7 +3,8 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs
 export class PdfLife {
     private loading?: PDFDocumentLoadingTask;
     private doc?: PDFDocumentProxy;
-    private renders = new Set<RenderTask>();
+    private renders = new Map<HTMLCanvasElement, RenderTask>();
+    private pending = new Set<RenderTask>();
     private canvases = new Set<HTMLCanvasElement>();
 
     async load(task: PDFDocumentLoadingTask): Promise<PDFDocumentProxy | undefined> {
@@ -26,28 +27,33 @@ export class PdfLife {
         return canvas;
     }
 
-    async render(task: RenderTask): Promise<void> {
-        this.renders.add(task);
+    async render(canvas: HTMLCanvasElement, task: RenderTask): Promise<void> {
+        this.renders.set(canvas, task);
+        this.pending.add(task);
         try {
             await task.promise;
         } finally {
-            this.renders.delete(task);
+            this.renders.delete(canvas);
+            this.pending.delete(task);
         }
     }
 
+    release(canvas: HTMLCanvasElement): void {
+        const task = this.renders.get(canvas);
+        this.renders.delete(canvas);
+        task?.cancel();
+        this.canvases.delete(canvas);
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.remove();
+    }
+
     clearPages(): Promise<unknown> {
-        const renders = [...this.renders];
-        for (const task of renders) {
-            task.cancel();
-        }
-        this.renders.clear();
+        const settled = Promise.allSettled([...this.pending].map(task => task.promise));
         for (const canvas of this.canvases) {
-            canvas.width = 0;
-            canvas.height = 0;
-            canvas.remove();
+            this.release(canvas);
         }
-        this.canvases.clear();
-        return Promise.allSettled(renders.map(task => task.promise));
+        return settled;
     }
 
     async close(): Promise<void> {
