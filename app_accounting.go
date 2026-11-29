@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"karte/internal/accounting"
 	"os"
@@ -94,13 +93,14 @@ func (a *App) GetAccountingReceiptData(id string) (string, error) {
 	return s.ReceiptData(id)
 }
 func (a *App) ExtractAccountingReceipt(id string) (accounting.Book, error) {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return accounting.Book{}, ctx.Err()
+	}
+	defer a.lifetime.work.Done()
 	s, e := a.accountingStore()
 	if e != nil {
 		return accounting.Book{}, e
-	}
-	ctx := a.ctx
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	return s.Extract(ctx, id)
 }
