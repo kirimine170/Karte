@@ -8,6 +8,7 @@ import { writePreviewFrame } from '../utils/preview-frame';
 import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
 import { convertTimestampsToLinks, updateAudioPlayerFromContent } from '../utils/preview-audio';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { PdfLife } from './pdf-life';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -37,7 +38,8 @@ export class EditorLayout extends BaseComponent {
     private pdfPane: HTMLElement | null = null;
     private lastPath = '';
     private pdfDoc: PDFDocumentProxy | null = null;
-    private pdfSourceUrl = '';
+    private pdfLife = new PdfLife();
+    private pdfLoadRequestId = 0;
     private pdfPageCount = 0;
     private pdfViewMode: 'single' | 'spread' | 'scroll' = 'single';
     private pdfCoverEnabled = true;
@@ -46,8 +48,6 @@ export class EditorLayout extends BaseComponent {
     private pdfSpreadIndex = 0;
     private pdfRenderRequestId = 0;
     private pdfCanvasContainer: HTMLElement | null = null;
-    private pdfCanvasLeft: HTMLCanvasElement | null = null;
-    private pdfCanvasRight: HTMLCanvasElement | null = null;
     private pdfScrollContainer: HTMLElement | null = null;
     private pdfEmpty: HTMLElement | null = null;
     private pdfPageInfo: HTMLElement | null = null;
@@ -91,8 +91,6 @@ export class EditorLayout extends BaseComponent {
         this.realtimeTranscriptContent = document.getElementById('realtimeTranscriptContent');
         this.pdfPane = document.getElementById('pdfPane');
         this.pdfCanvasContainer = document.getElementById('pdfCanvasContainer');
-        this.pdfCanvasLeft = document.getElementById('pdfCanvasLeft') as HTMLCanvasElement;
-        this.pdfCanvasRight = document.getElementById('pdfCanvasRight') as HTMLCanvasElement;
         this.pdfScrollContainer = document.getElementById('pdfScrollContainer');
         this.pdfEmpty = document.getElementById('pdfEmpty');
         this.pdfPageInfo = document.getElementById('pdfPageInfo');
@@ -385,6 +383,8 @@ export class EditorLayout extends BaseComponent {
                     this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
                     if (isPdf) {
                         this.updatePdfPreview(state.currentPath);
+                    } else {
+                        this.clearPdf();
                     }
                 }
                 if (this.editor && this.editor.value !== state.markdownContent) {
@@ -605,176 +605,123 @@ export class EditorLayout extends BaseComponent {
         });
     }
 
+    private clearPdf(): void {
+        this.pdfLoadRequestId++;
+        this.pdfRenderRequestId++;
+        this.pdfDoc = null;
+        this.pdfPageCount = 0;
+        this.updatePdfPageInfo('');
+        this.updatePdfControlsState();
+        void this.pdfLife.close().catch(error => console.error('Failed to close PDF:', error));
+    }
+
     private async updatePdfPreview(path: string): Promise<void> {
         if (!this.pdfCanvasContainer) {
             return;
         }
+        this.clearPdf();
+        const requestId = this.pdfLoadRequestId;
+        this.showPdfEmpty('PDFを読み込み中...');
         try {
             const pdfUrl = await this.api.GetPdfFileURL(path);
-            const resolvedUrl = this.resolvePdfUrl(pdfUrl);
-            if (resolvedUrl !== this.pdfSourceUrl) {
-                await this.loadPdfDocument(resolvedUrl);
-            } else {
-                this.renderPdfPages();
+            if (requestId !== this.pdfLoadRequestId) {
+                return;
             }
+            const doc = await this.pdfLife.load(getDocument({
+                url: new URL(pdfUrl, window.location.href).toString(),
+                cMapUrl: '/pdfjs/cmaps/',
+                cMapPacked: true,
+                standardFontDataUrl: '/pdfjs/standard_fonts/',
+            }));
+            if (!doc || requestId !== this.pdfLoadRequestId) {
+                return;
+            }
+            this.pdfDoc = doc;
+            this.pdfPageCount = doc.numPages;
+            this.pdfPageNumber = 1;
+            this.pdfSpreadIndex = 0;
+            this.pdfViewMode = this.pdfPageCount <= 1 ? 'scroll' : 'single';
+            this.syncPdfPagingFromModeChange();
+            this.updatePdfSelectLabels();
+            this.updatePdfControlsState();
+            this.renderPdfPages();
         } catch (error) {
-            console.error('Failed to load PDF:', error);
-            this.showPdfEmpty('PDFの読み込みに失敗しました');
+            if (requestId === this.pdfLoadRequestId) {
+                this.clearPdf();
+                console.error('Failed to load PDF:', error);
+                this.showPdfEmpty('PDFの読み込みに失敗しました');
+            }
         }
-    }
-
-    private resolvePdfUrl(pdfUrl: string): string {
-        try {
-            return new URL(pdfUrl, window.location.href).toString();
-        } catch {
-            return pdfUrl;
-        }
-    }
-
-    private async loadPdfDocument(url: string): Promise<void> {
-        if (!this.pdfCanvasContainer) {
-            return;
-        }
-        this.showPdfEmpty('PDFを読み込み中...');
-        const loadingTask = getDocument({
-            url,
-            cMapUrl: '/pdfjs/cmaps/',
-            cMapPacked: true,
-            standardFontDataUrl: '/pdfjs/standard_fonts/',
-        });
-        this.pdfDoc = await loadingTask.promise;
-        this.pdfSourceUrl = url;
-        this.pdfPageCount = this.pdfDoc.numPages;
-        this.pdfPageNumber = 1;
-        this.pdfSpreadIndex = 0;
-        this.pdfViewMode = this.pdfPageCount <= 1 ? 'scroll' : 'single';
-        this.syncPdfPagingFromModeChange();
-        this.updatePdfSelectLabels();
-        this.updatePdfControlsState();
-        this.renderPdfPages();
     }
 
     private renderPdfPages(): void {
-        if (!this.pdfDoc || !this.pdfCanvasContainer || !this.pdfCanvasLeft || !this.pdfCanvasRight) {
+        const container = this.pdfCanvasContainer;
+        if (!this.pdfDoc || !container) {
             return;
         }
 
         const requestId = ++this.pdfRenderRequestId;
+        void this.pdfLife.clearPages();
         const isSingle = this.pdfViewMode === 'single';
         const isScroll = this.pdfViewMode === 'scroll';
         const isCoverOnly = this.pdfViewMode === 'spread' && this.pdfCoverEnabled && this.pdfSpreadIndex === 0;
-
-        this.pdfCanvasContainer.classList.toggle('single', isSingle);
-        this.pdfCanvasContainer.classList.toggle('scroll', isScroll);
-        this.pdfCanvasContainer.classList.toggle('cover-only', isCoverOnly);
+        container.classList.toggle('single', isSingle);
+        container.classList.toggle('scroll', isScroll);
+        container.classList.toggle('cover-only', isCoverOnly);
         this.hidePdfEmpty();
 
-        if (isScroll) {
-            this.renderScrollPages(requestId);
+        const rendering = isScroll
+            ? this.renderScrollPages(requestId, container.clientWidth)
+            : this.renderPagedPdf(requestId, container, isSingle, isCoverOnly);
+        void rendering.catch(error => {
+            if (requestId === this.pdfRenderRequestId) {
+                void this.pdfLife.clearPages();
+                console.error('Failed to render PDF:', error);
+                this.showPdfEmpty('PDFの表示に失敗しました');
+            }
+        });
+    }
+
+    private async renderScrollPages(requestId: number, width: number): Promise<void> {
+        if (!this.pdfScrollContainer) {
             return;
         }
+        for (let page = 1; page <= this.pdfPageCount && requestId === this.pdfRenderRequestId; page += 1) {
+            const canvas = this.pdfLife.canvas(this.pdfScrollContainer, 'pdf-scroll-canvas');
+            await this.renderPdfPageToCanvas(page, canvas, width, Number.MAX_SAFE_INTEGER, requestId);
+        }
+        if (requestId === this.pdfRenderRequestId) {
+            this.updatePdfPageInfo(`全${this.pdfPageCount}ページ`);
+        }
+    }
 
-        if (isSingle) {
-            this.renderSinglePage(requestId);
+    private async renderPagedPdf(requestId: number, container: HTMLElement, single: boolean, cover: boolean): Promise<void> {
+        let pages: number[];
+        if (single) {
+            this.pdfPageNumber = Math.min(Math.max(1, this.pdfPageNumber), this.pdfPageCount);
+            pages = [this.pdfPageNumber];
+        } else if (cover) {
+            pages = [1];
         } else {
-            this.renderSpreadPages(requestId, isCoverOnly);
-        }
-    }
-
-    private async renderSinglePage(requestId: number): Promise<void> {
-        if (!this.pdfDoc || !this.pdfCanvasContainer || !this.pdfCanvasLeft || !this.pdfCanvasRight) {
-            return;
+            const start = this.pdfCoverEnabled
+                ? 2 + (this.pdfSpreadIndex - 1) * 2
+                : 1 + this.pdfSpreadIndex * 2;
+            const { leftPage, rightPage } = this.getSpreadPages(start);
+            pages = [leftPage, rightPage].filter(page => page !== null);
         }
 
-        const pageNumber = Math.min(Math.max(1, this.pdfPageNumber), this.pdfPageCount);
-        this.pdfPageNumber = pageNumber;
-        this.updatePdfPageInfo(`${pageNumber} / ${this.pdfPageCount}`);
-
-        this.pdfCanvasRight.style.display = 'none';
-        const containerWidth = this.pdfCanvasContainer.clientWidth;
-        const containerHeight = this.pdfCanvasContainer.clientHeight;
-        await this.renderPdfPageToCanvas(pageNumber, this.pdfCanvasLeft, containerWidth, containerHeight, requestId);
-    }
-
-    private async renderScrollPages(requestId: number): Promise<void> {
-        if (!this.pdfDoc || !this.pdfCanvasContainer || !this.pdfScrollContainer) {
-            return;
-        }
-
-        this.pdfScrollContainer.innerHTML = '';
-        const containerWidth = this.pdfCanvasContainer.clientWidth;
-
-        for (let pageNumber = 1; pageNumber <= this.pdfPageCount; pageNumber += 1) {
+        const width = container.clientWidth / (single ? 1 : 2);
+        const height = container.clientHeight;
+        this.updatePdfPageInfo(`${pages.join('-')} / ${this.pdfPageCount}`);
+        for (const page of pages) {
             if (requestId !== this.pdfRenderRequestId) {
                 return;
             }
-            const canvas = document.createElement('canvas');
-            canvas.className = 'pdf-scroll-canvas';
-            this.pdfScrollContainer.appendChild(canvas);
-            await this.renderPdfPageToCanvas(pageNumber, canvas, containerWidth, Number.MAX_SAFE_INTEGER, requestId);
-        }
-
-        this.updatePdfPageInfo(`全${this.pdfPageCount}ページ`);
-    }
-
-    private async renderSpreadPages(requestId: number, coverOnly: boolean): Promise<void> {
-        if (!this.pdfDoc || !this.pdfCanvasContainer || !this.pdfCanvasLeft || !this.pdfCanvasRight) {
-            return;
-        }
-
-        if (coverOnly) {
-            const placement = this.pdfBinding === 'rtl' ? 'left' : 'right';
-            const containerWidth = this.pdfCanvasContainer.clientWidth;
-            const containerHeight = this.pdfCanvasContainer.clientHeight;
-
-            if (placement === 'right') {
-                this.pdfCanvasLeft.style.display = 'none';
-                this.pdfCanvasRight.style.display = '';
-                this.pdfCanvasRight.style.gridColumn = '2';
-                await this.renderPdfPageToCanvas(1, this.pdfCanvasRight, containerWidth / 2, containerHeight, requestId);
-            } else {
-                this.pdfCanvasLeft.style.display = '';
-                this.pdfCanvasRight.style.display = 'none';
-                this.pdfCanvasLeft.style.gridColumn = '1';
-                await this.renderPdfPageToCanvas(1, this.pdfCanvasLeft, containerWidth / 2, containerHeight, requestId);
+            const canvas = this.pdfLife.canvas(container);
+            if (cover) {
+                canvas.style.gridColumn = this.pdfBinding === 'rtl' ? '1' : '2';
             }
-
-            this.updatePdfPageInfo(`1 / ${this.pdfPageCount}`);
-            return;
-        }
-
-        this.pdfCanvasLeft.style.gridColumn = 'auto';
-        this.pdfCanvasRight.style.gridColumn = 'auto';
-
-        const startPage = this.pdfCoverEnabled
-            ? 2 + (this.pdfSpreadIndex - 1) * 2
-            : 1 + this.pdfSpreadIndex * 2;
-
-        const { leftPage, rightPage } = this.getSpreadPages(startPage);
-        const containerWidth = this.pdfCanvasContainer.clientWidth;
-        const containerHeight = this.pdfCanvasContainer.clientHeight;
-        const pageWidth = containerWidth / 2;
-
-        if (leftPage) {
-            this.pdfCanvasLeft.style.display = '';
-            await this.renderPdfPageToCanvas(leftPage, this.pdfCanvasLeft, pageWidth, containerHeight, requestId);
-        } else {
-            this.pdfCanvasLeft.style.display = 'none';
-        }
-
-        if (rightPage) {
-            this.pdfCanvasRight.style.display = '';
-            await this.renderPdfPageToCanvas(rightPage, this.pdfCanvasRight, pageWidth, containerHeight, requestId);
-        } else {
-            this.pdfCanvasRight.style.display = 'none';
-        }
-
-        if (leftPage && rightPage) {
-            this.updatePdfPageInfo(`${leftPage}-${rightPage} / ${this.pdfPageCount}`);
-        } else if (leftPage) {
-            this.updatePdfPageInfo(`${leftPage} / ${this.pdfPageCount}`);
-        } else if (rightPage) {
-            this.updatePdfPageInfo(`${rightPage} / ${this.pdfPageCount}`);
+            await this.renderPdfPageToCanvas(page, canvas, width, height, requestId);
         }
     }
 
@@ -822,7 +769,7 @@ export class EditorLayout extends BaseComponent {
             return;
         }
         context.clearRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: context, viewport: scaledViewport }).promise;
+        await this.pdfLife.render(page.render({ canvas, canvasContext: context, viewport: scaledViewport }));
     }
 
     private handlePdfArrow(direction: 'left' | 'right'): void {
@@ -1507,6 +1454,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     destroy(): void {
+        this.clearPdf();
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
     }

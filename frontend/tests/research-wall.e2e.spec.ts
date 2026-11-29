@@ -90,7 +90,22 @@ test('imports a portable PDF reference and restores its page and highlight after
   await expect(restored.locator('#viewer-body canvas')).toBeVisible();
   await expect(restored.locator('#viewer-body .reference-highlight')).toBeVisible();
   await expect(restored.locator('#viewer-body .textLayer')).not.toBeEmpty();
+  const canvas = restored.locator('#viewer-body canvas');
+  const secondPage = await canvas.elementHandle();
+  await restored.getByRole('button', { name: '前のページ', exact: true }).click();
+  await expect(restored.locator('#page-label')).toHaveText('1 / 2');
+  expect(await secondPage.evaluate(element => {
+    const canvas = element as HTMLCanvasElement;
+    return [canvas.isConnected, canvas.width, canvas.height];
+  })).toEqual([false, 0, 0]);
+
+  const firstPage = await canvas.elementHandle();
   await restored.getByRole('button', { name: '資料を閉じる', exact: true }).click();
+  await expect(canvas).toHaveCount(0);
+  expect(await firstPage.evaluate(element => {
+    const canvas = element as HTMLCanvasElement;
+    return [canvas.isConnected, canvas.width, canvas.height];
+  })).toEqual([false, 0, 0]);
   // Portable imports create another board，leaving the original analysis intact．
   await restored.getByRole('button', { name: 'ボードを開く', exact: true }).click();
   await restored.locator('.native-resource').filter({ hasText: boardTitle }).click();
