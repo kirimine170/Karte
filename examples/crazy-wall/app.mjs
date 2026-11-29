@@ -12,7 +12,9 @@ let filter = 'all', query = '', drag = null, spaceHeld = false, dirty = false, s
 let lastSave = Promise.resolve(), viewerSession = 0, viewerCardId = null, viewerPage = 1, renderTask = null;
 let history = [], keyboardMove = false, importing = false;
 let pendingQuote=null, linkAnchor=null, textLayerTask=null, pdfRegionMode=false, regionDrag=null, viewerFocus=null, pdfRenderSequence=0;
-const thumbnails = new Map(), pdfDocs = new Map(), audioPlayers = new Map();
+const thumbnails = new Map(), thumbnailJobs = new Map(), audioPlayers = new Map();
+const pdfFiles = new Set();
+let viewerPdf = null;
 const thumbnailSizes = new Map();
 const icons = { pdf: '▤', markdown: '≡', image: '▧', audio: '♫', note: '▣', excerpt: '❞' };
 
@@ -182,6 +184,9 @@ function cardContent(c) {
 }
 function renderCards() {
   const matches = board.cards.filter(matchesFilter), ids = new Set(matches.map(c => c.id));
+  for (const [key, job] of thumbnailJobs) {
+    if (!board.cards.includes(job.card)) stopThumbnail(key, job);
+  }
   cardLayer.innerHTML = board.cards.map((c,i) => `<article tabindex="0" role="button" aria-label="${esc(KINDS[c.kind] + '：' + c.title)}" aria-pressed="${selected?.type === 'card' && selected.id === c.id}" class="card card-${c.kind}${c.kind==='pdf'&&cardReferences(c).length?' pdf-has-references':''}${selected?.type === 'card' && selected.id === c.id ? ' selected' : ''}${linkFrom === c.id ? ' link-source' : ''}${!ids.has(c.id) ? ' dimmed' : ''}" data-id="${esc(c.id)}" style="left:${c.x}px;top:${c.y}px;width:${c.w}px;height:${c.h}px"><div class="card-header"><span class="card-kind"><b>${icons[c.kind]}</b> ${esc(c.kind === 'note' ? c.badge || 'THOUGHT' : KINDS[c.kind])}</span>${c.sourceError?'<span class="missing-source" title="原資料を確認してください">要確認</span>':c.kind==='pdf'?`<button class="pdf-preview-toggle" data-action="pdf-preview-mode" data-id="${esc(c.id)}" aria-label="${c.pdfPreview==='page'?'PDFの引用箇所を拡大表示':'PDFのページ全体を表示'}">${c.pdfPreview==='page'?'拡大 ↗':'全体 ↙'}</button>`:`<span class="card-serial">${String(i+1).padStart(2,'0')}</span>`}</div>${cardContent(c)}<div class="card-footer"><span>${esc(c.anchor || c.date || (c.kind === 'note' ? '自分の解釈 / 仮説' : c.filename || 'メモ'))}</span><span class="badge">${esc(c.badge || '資料')}</span></div></article>`).join('');
   board.cards.filter(c => c.kind === 'pdf').forEach(c => void ensureThumbnail(c));
   paintBoardHighlights();
@@ -384,20 +389,88 @@ document.addEventListener('keydown',event=>{
 document.addEventListener('keyup',event=>{if(event.code==='Space')spaceHeld=false;keyboardMove=false;});window.addEventListener('blur',()=>{spaceHeld=false;endDrag();});
 
 async function pdfLibrary(){if(host)return host.pdf;const standalonePdfURL='/vendor/pdfjs/build/pdf.mjs';const pdf=await import(/* @vite-ignore */ standalonePdfURL);pdf.GlobalWorkerOptions.workerSrc='/vendor/pdfjs/build/pdf.worker.mjs';return pdf;}
-async function pdfDocument(c){
-  if(!pdfDocs.has(c.id))pdfDocs.set(c.id,(async()=>{const pdf=await pdfLibrary();return pdf.getDocument({url:sourceURL(c),isEvalSupported:false,wasmUrl:'/vendor/pdfjs/wasm/',standardFontDataUrl:'/vendor/pdfjs/standard_fonts/',cMapUrl:'/vendor/pdfjs/cmaps/',cMapPacked:true,...host?.pdfOptions}).promise;})());
-  try{return await pdfDocs.get(c.id);}catch(error){pdfDocs.delete(c.id);throw error;}
+function releaseCanvas(canvas) {
+  canvas.width = canvas.height = 0;
+  canvas.remove();
 }
+
+function openPdf(c) {
+  const file = {task:null, doc:null, cancelled:false};
+  pdfFiles.add(file);
+  file.promise = (async () => {
+    const pdf = await pdfLibrary();
+    if (file.cancelled) return;
+    file.task = pdf.getDocument({url:sourceURL(c),isEvalSupported:false,wasmUrl:'/vendor/pdfjs/wasm/',standardFontDataUrl:'/vendor/pdfjs/standard_fonts/',cMapUrl:'/vendor/pdfjs/cmaps/',cMapPacked:true,...host?.pdfOptions});
+    const doc = await file.task.promise;
+    if (file.cancelled) {
+      await disposePdf(doc);
+      return;
+    }
+    file.doc = doc;
+    return doc;
+  })();
+  return file;
+}
+
+async function disposePdf(doc) {
+  try {
+    await doc.cleanup();
+  } finally {
+    await doc.loadingTask.destroy();
+  }
+}
+
+function closePdf(file) {
+  if (!file || file.cancelled) return;
+  file.cancelled = true;
+  pdfFiles.delete(file);
+  const closing = file.doc ? disposePdf(file.doc) : file.task?.destroy();
+  void closing?.catch(error => console.error('Failed to close PDF:', error));
+}
+
+function stopThumbnail(key, job) {
+  thumbnailJobs.delete(key);
+  job.render?.cancel();
+  if (job.canvas) releaseCanvas(job.canvas);
+  closePdf(job.file);
+}
+
+function clearBoardPdfs() {
+  if ($('#viewer').open) $('#viewer').close();
+  closeViewerPdf();
+  for (const [key, job] of thumbnailJobs) stopThumbnail(key, job);
+  thumbnails.clear();
+  thumbnailSizes.clear();
+}
+
 async function ensureThumbnail(c){
   const pageNum=displayPdfPage(c),key=`${c.id}:${pageNum}`;
-  if(thumbnails.has(key)||!sourceURL(c))return;
-  const originalSource=sourceURL(c),originalRevision=c.revision;thumbnails.set(key,'');
-  try{
-    const doc=await pdfDocument(c);if(c.pages!==doc.numPages){c.pages=doc.numPages;renderLibrary();}const page=await doc.getPage(pageNum),vp=page.getViewport({scale:1.25});const canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;
-    await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;if(!board.cards.includes(c)||sourceURL(c)!==originalSource||c.revision!==originalRevision)return;thumbnails.set(key,canvas.toDataURL('image/jpeg',.8));thumbnailSizes.set(key,{w:vp.width,h:vp.height});
+  if(thumbnails.has(key)||thumbnailJobs.has(key)||!sourceURL(c))return;
+  const job = {card:c, file:openPdf(c), render:null, canvas:null};
+  thumbnailJobs.set(key, job);
+  try {
+    const doc = await job.file.promise;
+    if (!doc || job.file.cancelled) return;
+    if (c.pages !== doc.numPages) { c.pages = doc.numPages; renderLibrary(); }
+    const page = await doc.getPage(pageNum);
+    if (job.file.cancelled) return;
+    const vp = page.getViewport({scale:1.25});
+    const canvas = job.canvas = document.createElement('canvas');
+    canvas.width = vp.width;
+    canvas.height = vp.height;
+    job.render = page.render({canvas,canvasContext:canvas.getContext('2d'),viewport:vp});
+    await job.render.promise;
+    job.render = null;
+    if (job.file.cancelled || !board.cards.includes(c)) return;
+    thumbnails.set(key,canvas.toDataURL('image/jpeg',.8));
+    thumbnailSizes.set(key,{w:vp.width,h:vp.height});
     const paper=cardLayer.querySelector(`[data-id="${CSS.escape(c.id)}"] .pdf-paper`);
     if(paper&&Number(paper.dataset.page)===pageNum){paper.innerHTML=`<img class="pdf-thumb" src="${thumbnails.get(key)}" alt="PDF ${pageNum}ページのプレビュー"><span class="page-stamp">${pageNum} / ${doc.numPages}</span>`;paintPdfThumbnail(c);renderEdges();}
-  }catch{thumbnails.delete(key);}
+  } catch {
+    // A failed thumbnail can be retried when the cards are rendered again.
+  } finally {
+    if (thumbnailJobs.get(key) === job) stopThumbnail(key, job);
+  }
 }
 function formatTime(seconds){const n=Math.max(0,Number(seconds)||0);return `${String(Math.floor(n/60)).padStart(2,'0')}:${String(Math.floor(n%60)).padStart(2,'0')}`;}
 function playCard(id){
@@ -407,13 +480,36 @@ function playCard(id){
   const b=cardLayer.querySelector(`[data-id="${CSS.escape(id)}"] .play-sample`);if(b)b.textContent=a.paused?'▶':'Ⅱ';
 }
 function stopMedia(){for(const a of audioPlayers.values())a.pause();$('#viewer-body audio')?.pause();}
+function clearViewerPage() {
+  renderTask?.cancel();
+  renderTask = null;
+  textLayerTask?.cancel();
+  textLayerTask = null;
+  const canvas = $('#viewer-body .pdf-page canvas');
+  if (canvas) releaseCanvas(canvas);
+}
+
+function closeViewerPdf() {
+  viewerSession++;
+  pdfRenderSequence++;
+  clearViewerPage();
+  closePdf(viewerPdf);
+  viewerPdf = null;
+}
+
+window.addEventListener('pagehide', event => {
+  if (event.persisted) return;
+  clearBoardPdfs();
+  for (const file of pdfFiles) closePdf(file);
+});
+
 async function openViewer(id, anchor){
   const c=board.cards.find(c=>c.id===id);if(!c)return;
+  closeViewerPdf();
   stopMedia();pendingQuote=null;$('#reference-selection').hidden=true;const session=++viewerSession;viewerCardId=id;viewerPage=anchor?.page||c.page||1;viewerFocus=anchor;pdfRegionMode=false;
-  if(renderTask){renderTask.cancel();renderTask=null;}
   $('#viewer-kind').textContent=KINDS[c.kind];$('#viewer-title').textContent=c.title;$('#viewer-body').innerHTML='<p class="loading">資料を開いています…</p>';$('#viewer-footer').innerHTML='';if(!$('#viewer').open)$('#viewer').showModal();
   try{
-    if(c.kind==='pdf'){await renderPdfViewer(c,session);return;}
+    if(c.kind==='pdf'){viewerPdf=openPdf(c);await renderPdfViewer(c,session);return;}
     if(c.kind==='image')$('#viewer-body').innerHTML=`<img class="full-image" src="${esc(sourceURL(c))}" alt="${esc(c.title)}">`;
     else if(c.kind==='audio'){
       $('#viewer-body').innerHTML=`<div class="audio-document"><span class="eyebrow">LISTEN & FIND CONNECTIONS</span><h3>${esc(c.title)}</h3><div class="waveform" aria-label="装飾用の波形">${waveform(65)}</div><audio controls src="${esc(sourceURL(c))}"></audio><p>${esc(c.body)}</p></div>`;
@@ -424,22 +520,34 @@ async function openViewer(id, anchor){
     $('#open-source')?.addEventListener('click',()=>void openViewer(c.sourceId,{page:c.page,time:c.time}));
     $('#create-excerpt')?.addEventListener('click',()=>createExcerpt(c));
     paintViewerHighlights(c,anchor);
-  }catch(error){if(session===viewerSession)$('#viewer-body').innerHTML=`<p class="file-error">資料を開けませんでした．<br>${esc(error.message)}<br>ファイル形式や破損をご確認ください．</p>`;}
+  }catch(error){if(session===viewerSession){closeViewerPdf();$('#viewer-body').innerHTML=`<p class="file-error">資料を開けませんでした．<br>${esc(error.message)}<br>ファイル形式や破損をご確認ください．</p>`;}}
 }
 async function renderPdfViewer(c,session){
-  const revision=++pdfRenderSequence;if(renderTask){renderTask.cancel();renderTask=null;}if(textLayerTask){textLayerTask.cancel();textLayerTask=null;}
+  const revision=++pdfRenderSequence;
+  clearViewerPage();
+  try {
+    await paintPdfPage(c, session, revision);
+  } catch (error) {
+    if (session === viewerSession && revision === pdfRenderSequence) {
+      clearViewerPage();
+      throw error;
+    }
+  }
+}
+
+async function paintPdfPage(c, session, revision) {
   $('#reference-selection').hidden=true;
   $('#viewer-body').innerHTML='<p class="loading">PDFのページを読み込んでいます…</p>';
-  const doc=await pdfDocument(c);if(session!==viewerSession||revision!==pdfRenderSequence)return;
+  const doc=await viewerPdf.promise;if(!doc||session!==viewerSession||revision!==pdfRenderSequence)return;
   viewerPage=clamp(viewerPage,1,doc.numPages);const page=await doc.getPage(viewerPage);if(session!==viewerSession||revision!==pdfRenderSequence)return;
   const base=page.getViewport({scale:1}),scale=Math.min(1.15,($('#viewer-body').clientWidth-50)/base.width),vp=page.getViewport({scale}),dpr=Math.min(window.devicePixelRatio||1,2);
   const stage=document.createElement('div');stage.className='pdf-page';stage.style.cssText=`width:${vp.width}px;height:${vp.height}px;--total-scale-factor:${vp.scale*(vp.userUnit||1)};--scale-round-x:1px;--scale-round-y:1px;`;stage.dataset.page=viewerPage;
   const canvas=document.createElement('canvas');canvas.width=Math.ceil(vp.width*dpr);canvas.height=Math.ceil(vp.height*dpr);stage.append(canvas);
   const layer=document.createElement('div');layer.className='textLayer';layer.dataset.annotatable='pdf';layer.dataset.sourceCard=c.id;stage.append(layer);
   const region=document.createElement('div');region.id='pdf-region-layer';region.setAttribute('aria-label','PDF上の範囲選択');stage.append(region);$('#viewer-body').replaceChildren(stage);
-  renderTask=page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:dpr===1?undefined:[dpr,0,0,dpr,0,0]});await renderTask.promise;if(session!==viewerSession||revision!==pdfRenderSequence)return;renderTask=null;
+  renderTask=page.render({canvas,canvasContext:canvas.getContext('2d'),viewport:vp,transform:dpr===1?undefined:[dpr,0,0,dpr,0,0]});await renderTask.promise;if(session!==viewerSession||revision!==pdfRenderSequence)return;renderTask=null;
   const text=await page.getTextContent();if(session!==viewerSession||revision!==pdfRenderSequence)return;
-  const pdf=await pdfLibrary();textLayerTask=new pdf.TextLayer({textContentSource:text,container:layer,viewport:vp});await textLayerTask.render();if(session!==viewerSession||revision!==pdfRenderSequence)return;textLayerTask=null;
+  const pdf=await pdfLibrary();if(session!==viewerSession||revision!==pdfRenderSequence)return;textLayerTask=new pdf.TextLayer({textContentSource:text,container:layer,viewport:vp});await textLayerTask.render();if(session!==viewerSession||revision!==pdfRenderSequence)return;textLayerTask=null;
   const extracted=text.items.map(t=>t.str).join(' ');
   if(!extracted.trim())pdfRegionMode=true;
   $('#viewer-footer').innerHTML=`<button class="page-button" id="prev-page" aria-label="前のページ" ${viewerPage===1?'disabled':''}>‹</button><span id="page-label">${viewerPage} / ${doc.numPages}</span><button class="page-button" id="next-page" aria-label="次のページ" ${viewerPage===doc.numPages?'disabled':''}>›</button><div class="pdf-selection-tools"><button id="pdf-text-mode" ${!extracted.trim()?'disabled':''}>Ⅰ 文字を選択</button><button id="pdf-region-mode">▧ 範囲を囲む</button></div><small id="pdf-selection-hint"></small><label>抜粋<input id="excerpt-text" placeholder="選択した文字から参照を作成できます"></label><button class="button dark" id="create-excerpt">このページからカードを作る ↗</button>`;
@@ -461,7 +569,7 @@ function createExcerpt(c,extracted=''){
   $('#viewer').close();select('card',excerpt.id);render();scheduleSave();fit();toast(`${anchor}への参照を持つ抜粋カードを作成しました．`);
 }
 $('#close-viewer').onclick=()=>$('#viewer').close();
-$('#viewer').addEventListener('close',()=>{viewerSession++;pdfRenderSequence++;pendingQuote=null;regionDrag=null;$('#reference-selection').hidden=true;stopMedia();if(renderTask){renderTask.cancel();renderTask=null;}if(textLayerTask){textLayerTask.cancel();textLayerTask=null;}});
+$('#viewer').addEventListener('close',()=>{if($('#viewer').open)return;pendingQuote=null;regionDrag=null;$('#reference-selection').hidden=true;stopMedia();closeViewerPdf();});
 
 function readDataURL(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});}
 function normalizeDataURL(data,kind,name){
@@ -487,7 +595,17 @@ async function importFiles(files,point){
       }else if(kind==='markdown'){if(file.size>1024*1024)throw new Error('Markdownは1MBまでです．');c.body=await file.text();}
       else{c.attachment=normalizeDataURL(await readDataURL(file),kind,file.name);}
       if(kind==='pdf'){
-        const doc=await pdfDocument(c);c.pages=doc.numPages;c.page=1;const page=await doc.getPage(1),text=await page.getTextContent();c.body=text.items.map(t=>t.str).join(' ').slice(0,200);
+        const file = openPdf(c);
+        try {
+          const doc = await file.promise;
+          if (!doc) continue;
+          c.pages = doc.numPages;
+          c.page = 1;
+          const page = await doc.getPage(1), text = await page.getTextContent();
+          c.body = text.items.map(t => t.str).join(' ').slice(0, 200);
+        } finally {
+          closePdf(file);
+        }
       }
       if(kind==='audio'){
         c.body='再生位置を指定して，根拠となる箇所をカードに残せます．';
@@ -518,10 +636,10 @@ $('#export-board').onclick=async()=>{
 $('#open-board').onclick=()=>$('#board-input').click();
 $('#board-input').onchange=async event=>{
   const file=event.target.files[0];if(!file)return;
-  try{if(file.size>115*1024*1024)throw new Error('JSONは115MBまで読み込めます．');let data=validateBoard(JSON.parse(await file.text()));if(host){await flushSave();data=await materializeBoard(data);const created=await host.call('new-board',data.title);data.managedPath=created.managedPath;history=[];}else checkpoint();stopMedia();board=data;selected=null;linkFrom=null;thumbnails.clear();pdfDocs.clear();render();scheduleSave();fit();toast(host?'資料をKarteに取り込み，新しいボードとして保存しました．':'ボードを復元しました．前のボードは⌘Zで戻せます．');}
+  try{if(file.size>115*1024*1024)throw new Error('JSONは115MBまで読み込めます．');let data=validateBoard(JSON.parse(await file.text()));if(host){await flushSave();data=await materializeBoard(data);const created=await host.call('new-board',data.title);data.managedPath=created.managedPath;history=[];}else checkpoint();stopMedia();board=data;selected=null;linkFrom=null;clearBoardPdfs();render();scheduleSave();fit();toast(host?'資料をKarteに取り込み，新しいボードとして保存しました．':'ボードを復元しました．前のボードは⌘Zで戻せます．');}
   catch(error){toast(`ボードを開けません．${error.message}`,true);}finally{event.target.value='';}
 };
-$('#reset-sample').onclick=()=>{checkpoint();stopMedia();board=createSample();selected=null;setTool('select');thumbnails.clear();pdfDocs.clear();render();scheduleSave();fit();toast('サンプルを復元しました．⌘Zで前の状態に戻せます．');};
+$('#reset-sample').onclick=()=>{checkpoint();stopMedia();board=createSample();selected=null;setTool('select');clearBoardPdfs();render();scheduleSave();fit();toast('サンプルを復元しました．⌘Zで前の状態に戻せます．');};
 let resizeTimer;new ResizeObserver(()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>applyViewport(),70);}).observe(viewport);
 if(window.innerWidth<800){$('#library').hidden=true;$('#expand-library').hidden=false;}
 if(host)setupNative();
@@ -565,7 +683,7 @@ async function materializeBoard(data){
   return copy;
 }
 function replaceNativeBoard(data){
-  stopMedia();$('#viewer').close();board=validateBoard(data);selected=null;history=[];linkFrom=null;cancelReference();thumbnails.clear();thumbnailSizes.clear();pdfDocs.clear();audioPlayers.clear();dirty=false;host.notify('dirty',false);render();
+  stopMedia();board=validateBoard(data);selected=null;history=[];linkFrom=null;cancelReference();clearBoardPdfs();audioPlayers.clear();dirty=false;host.notify('dirty',false);render();
   if(board.viewport?.zoom>0){view={...board.viewport};applyViewport();}else fit();$('#save-state').textContent=board.managedPath?'● Karteに保存済み':'○ 資料を追加するとKarteに保存';
 }
 async function nativePicker(mode){
@@ -606,7 +724,19 @@ function setupNative(){
       for(const c of board.cards){if(!c.source)continue;const fresh=value.find(x=>x.id===c.id&&x.source===c.source);if(!fresh)continue;
         if(c.revision!==fresh.revision||c.body!==fresh.body||c.sourceError!==fresh.sourceError||c.editPath!==fresh.editPath){
           const patch={body:fresh.body,resourceURL:fresh.resourceURL,revision:fresh.revision,editPath:fresh.editPath,sourceError:fresh.sourceError};Object.assign(c,patch);changed=true;
-          for(const [key]of thumbnails)if(key.startsWith(`${c.id}:`))thumbnails.delete(key);pdfDocs.delete(c.id);audioPlayers.get(c.id)?.pause();audioPlayers.delete(c.id);
+          for (const [key, job] of thumbnailJobs) {
+            if (job.card === c) stopThumbnail(key, job);
+          }
+          for (const [key] of thumbnails) {
+            if (key.startsWith(`${c.id}:`)) {
+              thumbnails.delete(key);
+              thumbnailSizes.delete(key);
+            }
+          }
+          if (c.kind === 'pdf' && viewerCardId === c.id && $('#viewer').open) {
+            void openViewer(c.id, {...viewerFocus, page:viewerPage});
+          }
+          audioPlayers.get(c.id)?.pause();audioPlayers.delete(c.id);
         }
       }
       if(changed){renderCards();renderEdges();if(!$('#inspector').contains(document.activeElement))renderInspector();renderLibrary();}
