@@ -6,6 +6,7 @@ import { EditorLayout } from './components/editor-layout';
 import { GraphView } from './components/graph-view';
 import { ResearchWall } from './components/research-wall';
 import { AccountingView } from './components/accounting-view';
+import { RAGEvalPanel } from './components/rag-eval';
 import { ModalHost } from './components/modal-host';
 import { OverlayHost } from './components/overlay-host';
 import { ImageGallery } from './components/image-gallery';
@@ -33,6 +34,7 @@ export class App {
         graphView: GraphView | null;
         boardView: ResearchWall | null;
         accountingView: AccountingView | null;
+        ragEval: RAGEvalPanel | null;
         modalHost: ModalHost | null;
         overlayHost: OverlayHost | null;
         imageGallery: ImageGallery | null;
@@ -47,6 +49,7 @@ export class App {
             graphView: null,
             boardView: null,
             accountingView: null,
+            ragEval: null,
             modalHost: null,
             overlayHost: null,
             imageGallery: null,
@@ -123,6 +126,9 @@ export class App {
 
         this.components.accountingView = new AccountingView();
         this.components.accountingView.init();
+
+        this.components.ragEval = new RAGEvalPanel(this.api);
+        this.components.ragEval.init();
 
         this.components.modalHost = new ModalHost(this.api);
         this.components.modalHost.init();
