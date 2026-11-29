@@ -14,7 +14,7 @@ Grok Botは、共有のMCPトークンで決定を記録できる。Karteは接�
   "schema_version": "0.2",
   "id_namespaces": {
     "employee": {"label": "社員ID", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
-    "teikoku": {"label": "帝国ID", "pattern": "^KT-[0-9]{4}$", "next_format": "KT-%04d"}
+    "teikoku": {"label": "帝国ID", "pattern": "^KT-[0-9]{4}$", "next_format": "KT-%04d", "reserved": ["KT-0000"]}
   },
   "default_namespace": "employee",
   "business_namespaces": {"overall": "teikoku"},
@@ -68,7 +68,8 @@ karte-mcp --revoke-approval $DecisionId
 karte-mcp --set-decision-member $DecisionId TEST0001
 ```
 
-- `--next-member-id` は、`next_format` がある種類で1から順に空き番号を探す。表示した番号は予約されない。
+- `--next-member-id` は、`next_format` がある種類で1から順に空き番号を探す。表示した番号は予約されない。名簿の `reserved` にあるIDは飛ばす。
+- 帝国IDは `KT-0000` を雫さん（person）に使い、Botは `KT-0001` から振る。`teikoku` の `reserved` に `KT-0000` を入れておくと、自動で選ばれない。実際の割り当て順は雫さんと決める（未定）。
 - `--list-unapproved` は有効な未承認の決定を作成日時の新しい順に並べる。最新の履歴にある印も返す。
 - 承認は確認したことを記録する。承認済みの決定を編集すると、また未承認になる。承認がなくても決定は有効。
 - 却下すると、理由とともに `rejected` が付き、決定は撤回される。承認を取り消すと承認欄は未承認に戻る。

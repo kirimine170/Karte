@@ -59,6 +59,16 @@ func TestMemberRegistry(t *testing.T) {
 	if id, err := used.NextID("teikoku"); err != nil || id != "KT-9002" {
 		t.Fatalf("NextID with occupied number = %q, %v", id, err)
 	}
+	reserved, err := ParseMembers(bytes.ReplaceAll(raw, []byte(`"next_format"`), []byte(`"reserved": ["KT-0001"], "next_format"`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := reserved.NextID("teikoku"); err != nil || id != "KT-0002" {
+		t.Fatalf("NextID with a reserved number = %q, %v", id, err)
+	}
+	if _, err := ParseMembers(bytes.ReplaceAll(raw, []byte(`"next_format"`), []byte(`"reserved": ["X1"], "next_format"`))); err == nil {
+		t.Fatal("accepted a reserved ID that does not match the pattern")
+	}
 	if _, err := registry.NextID("employee"); err == nil {
 		t.Fatal("generated ID without a format")
 	}

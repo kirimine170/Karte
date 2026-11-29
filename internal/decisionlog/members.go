@@ -24,9 +24,10 @@ var (
 )
 
 type IDNamespace struct {
-	Label      string `json:"label"`
-	Pattern    string `json:"pattern"`
-	NextFormat string `json:"next_format,omitempty"`
+	Label      string   `json:"label"`
+	Pattern    string   `json:"pattern"`
+	NextFormat string   `json:"next_format,omitempty"`
+	Reserved   []string `json:"reserved,omitempty"`
 }
 
 type Member struct {
@@ -108,8 +109,13 @@ func (r Registry) validate() error {
 	for name, ns := range r.Namespaces {
 		pattern, err := regexp.Compile(ns.Pattern)
 		if err != nil || ns.Pattern == "" || !namespaceName.MatchString(name) || !validLabel(ns.Label) ||
-			(ns.NextFormat != "" && !nextFormat.MatchString(ns.NextFormat)) {
+			(ns.NextFormat != "" && !nextFormat.MatchString(ns.NextFormat)) || len(ns.Reserved) > 64 {
 			return fmt.Errorf("invalid member ID namespace")
+		}
+		for _, id := range ns.Reserved {
+			if !pattern.MatchString(id) {
+				return fmt.Errorf("invalid reserved member ID")
+			}
 		}
 		patterns[name] = pattern
 	}
@@ -209,7 +215,12 @@ func (r Registry) NextID(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	used := make(map[string]bool, len(r.Members))
+	// Reserved IDs, such as the owner's own ID, are never handed out
+	// automatically. They can still be assigned to a member by hand.
+	used := make(map[string]bool, len(r.Members)+len(ns.Reserved))
+	for _, id := range ns.Reserved {
+		used[id] = true
+	}
 	for _, member := range r.Members {
 		used[member.IDs[name]] = true
 	}

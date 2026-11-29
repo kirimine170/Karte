@@ -23,7 +23,8 @@
         "properties": {
           "label": {"$ref": "#/$defs/label"},
           "pattern": {"type": "string", "minLength": 1},
-          "next_format": {"type": "string", "pattern": "^[^%]*%(d|0[1-9][0-9]?d)[^%]*$"}
+          "next_format": {"type": "string", "pattern": "^[^%]*%(d|0[1-9][0-9]?d)[^%]*$"},
+          "reserved": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
         }
       }
     },
