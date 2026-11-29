@@ -838,6 +838,59 @@
     flex-direction: column;
   }
 
+  .content-area:has(#eval-tab.active) > .preview-pane {
+    display: none;
+  }
+
+  #eval-tab {
+    overflow: auto;
+  }
+
+  .eval-panel {
+    width: min(100%, 56rem);
+    padding: 1.25rem;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+
+  .eval-panel h2 {
+    margin: 0;
+  }
+
+  .eval-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .75rem;
+    margin: 0;
+    padding: .75rem;
+    border: 1px solid var(--border-subtle-color);
+  }
+
+  .eval-fields label {
+    display: grid;
+    gap: .25rem;
+  }
+
+  .eval-fields input[type="number"] {
+    width: 5rem;
+  }
+
+  .eval-fields .eval-checkbox {
+    display: flex;
+    align-items: center;
+    min-height: 2rem;
+  }
+
+  #eval-result details {
+    padding: .75rem 0;
+    border-bottom: 1px solid var(--border-subtle-color);
+  }
+
+  #eval-result summary {
+    cursor: pointer;
+  }
+
   .graph-container {
     width: 100%;
     flex: 1;
