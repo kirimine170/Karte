@@ -5,7 +5,6 @@ import type { BoardDocument, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { applyCustomCssToHtml } from '../utils/custom-css';
 import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { writePreviewFrame } from '../utils/preview-frame';
 import { convertTimestampsToLinks } from '../utils/preview-audio';
 
 export class Sidebar extends BaseComponent {
@@ -70,7 +69,7 @@ export class Sidebar extends BaseComponent {
             this.unsubscribe.push(this.addEventListener(this.tree, 'click', (event) => {
                 const item = event.target instanceof Element ? event.target.closest<HTMLElement>('.item[data-path]') : null;
                 if (item?.dataset.path && this.tree?.contains(item)) {
-                    void this.handleFileSelect(item.dataset.path);
+                    void this.openFile(item.dataset.path);
                 }
             }));
         }
@@ -187,7 +186,7 @@ export class Sidebar extends BaseComponent {
         });
     }
 
-    private async handleFileSelect(path: string): Promise<void> {
+    async openFile(path: string, failureMessage = 'ファイルの読み込みに失敗しました'): Promise<boolean> {
         const docStore = useDocStore.getState();
 
         eventLogger.log('Sidebar', 'file-select', { path });
@@ -199,7 +198,7 @@ export class Sidebar extends BaseComponent {
             const confirmed = window.confirm('未保存の変更があります。保存せずに続行しますか？');
             if (!confirmed) {
                 eventLogger.log('Sidebar', 'file-select-cancelled', { path });
-                return;
+                return false;
             }
         }
 
@@ -209,7 +208,7 @@ export class Sidebar extends BaseComponent {
                 const board = await this.api.LoadBoard(path);
                 this.applyBoardDocument(board);
                 eventLogger.log('Sidebar', 'board-load-success', { path });
-                return;
+                return true;
             }
             // ファイルを読み込む
             const content = await this.api.LoadFile(path);
@@ -226,10 +225,12 @@ export class Sidebar extends BaseComponent {
                 // プレビューを更新
                 await this.updatePreview(content, path);
             }
+            return true;
         } catch (error) {
             console.error('Failed to load file:', error);
             eventLogger.log('Sidebar', 'file-load-error', { path, error: String(error) });
-            useUIStore.getState().setStatusMessage('ファイルの読み込みに失敗しました', 3000);
+            useUIStore.getState().setStatusMessage(failureMessage, 3000);
+            return false;
         }
     }
 
@@ -238,12 +239,6 @@ export class Sidebar extends BaseComponent {
             const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
             const finalHtml = this.buildPreviewHtml(prepared, html);
             useDocStore.getState().setPreviewHtml(finalHtml);
-
-            // iframeに反映
-            const preview = document.getElementById('preview') as HTMLIFrameElement;
-            if (preview) {
-                writePreviewFrame(preview, finalHtml);
-            }
         } catch (error) {
             console.error('Failed to update preview:', error);
         }
