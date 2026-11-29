@@ -837,7 +837,7 @@ export class EditorLayout extends BaseComponent {
             }
         }
         let last = first;
-        while (last + 1 < this.pdfSlots.length && last - first + 1 < PDF_CANVAS_LIMIT
+        while (last + 1 < this.pdfSlots.length
             && this.pdfSlots[last + 1]!.getBoundingClientRect().top < bottom) {
             last++;
         }
@@ -856,19 +856,12 @@ export class EditorLayout extends BaseComponent {
                 pages.push(last + distance + 1);
             }
         }
-        const wanted = pages.slice(0, PDF_CANVAS_LIMIT);
+        const visibleCount = last - first + 1;
+        const wanted = new Set(pages.slice(0, Math.max(visibleCount, PDF_CANVAS_LIMIT)));
 
-        // Map order records use. Touch wanted canvases before evicting the oldest.
         for (const page of this.pdfScrollCanvases.keys()) {
-            if (page - 1 < start || page - 1 > end) {
+            if (!wanted.has(page)) {
                 this.releasePdfScrollPage(page);
-            }
-        }
-        for (const page of wanted) {
-            const canvas = this.pdfScrollCanvases.get(page);
-            if (canvas) {
-                this.pdfScrollCanvases.delete(page);
-                this.pdfScrollCanvases.set(page, canvas);
             }
         }
 
@@ -876,10 +869,6 @@ export class EditorLayout extends BaseComponent {
         for (const page of wanted) {
             if (this.pdfScrollCanvases.has(page)) {
                 continue;
-            }
-            if (this.pdfScrollCanvases.size === PDF_CANVAS_LIMIT) {
-                const oldest = this.pdfScrollCanvases.keys().next().value!;
-                this.releasePdfScrollPage(oldest);
             }
             const slot = this.pdfSlots[page - 1]!;
             const canvas = this.pdfLife.canvas(slot, 'pdf-scroll-canvas');

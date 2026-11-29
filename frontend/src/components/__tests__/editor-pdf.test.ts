@@ -242,10 +242,10 @@ describe('Editor PDF preview', () => {
             viewport.scrollTop = (page - 1) * 116;
             viewport.dispatchEvent(new Event('scroll'));
         };
-        viewportHeight = 1200;
+        viewportHeight = 400;
         scrollTo(51);
-        await vi.waitFor(() => expect(drawn()).toEqual([51, 52, 53, 54, 55, 56, 57, 58]));
-        expect(pdf.doc.getPage.mock.calls.flat().slice(5)).toEqual([51, 52, 53, 54, 55, 56, 57, 58]);
+        await vi.waitFor(() => expect(drawn()).toEqual([49, 50, 51, 52, 53, 54, 55, 56]));
+        expect(pdf.doc.getPage.mock.calls.flat().slice(5)).toEqual([51, 52, 53, 54, 50, 55, 49, 56]);
         firstDraws.forEach(draw => expect(draw.cancel).toHaveBeenCalledOnce());
         const drawCount = pdf.draws.length;
         delayed.resolve();
@@ -258,16 +258,27 @@ describe('Editor PDF preview', () => {
 
         const retained = slots()[51]!.querySelector('canvas');
         scrollTo(52);
-        await vi.waitFor(() => expect(drawn()).toEqual([52, 53, 54, 55, 56, 57, 58, 59]));
+        await vi.waitFor(() => expect(drawn()).toEqual([50, 51, 52, 53, 54, 55, 56, 57]));
         expect(slots()[51]!.querySelector('canvas')).toBe(retained);
         expect(peak).toBe(8);
 
         pageWidth = 200;
         window.dispatchEvent(new Event('resize'));
         await vi.waitFor(() => expect(canvases().map(canvas => canvas.width)).toEqual(Array(8).fill(200)));
-        expect(drawn()).toEqual([52, 53, 54, 55, 56, 57, 58, 59]);
+        expect(drawn()).toEqual([50, 51, 52, 53, 54, 55, 56, 57]);
         expect(viewport.scrollTop).toBe(51 * 116);
         expect(retained?.isConnected).toBe(false);
+
+        const resized = slots()[51]!.querySelector('canvas');
+        viewportHeight = 1200;
+        window.dispatchEvent(new Event('resize'));
+        const visiblePages = [52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62];
+        await vi.waitFor(() => {
+            expect(drawn()).toEqual(visiblePages);
+            expect(canvases().map(canvas => canvas.width)).toEqual(Array(visiblePages.length).fill(200));
+        });
+        expect(slots()[51]!.querySelector('canvas')).toBe(resized);
+        expect(peak).toBe(visiblePages.length);
 
         const lastCanvases = canvases();
         const next = mockPdf(2);
