@@ -58,7 +58,7 @@ export function scrollToPreviewHeading(doc: Document, heading: string): void {
     target?.scrollIntoView?.();
 }
 
-export function setupPreviewLinks(doc: Document, currentPath: string, links: PreviewLinks): void {
+export function setupPreviewLinks(doc: Document, currentPath: string, links: PreviewLinks, signal?: AbortSignal): void {
     const onClick = async (event: MouseEvent) => {
         if (event.defaultPrevented || (event.type === 'auxclick' && event.button !== 1)) return;
         const target = event.target as Element | null;
@@ -99,6 +99,6 @@ export function setupPreviewLinks(doc: Document, currentPath: string, links: Pre
         }
     };
 
-    doc.addEventListener('click', onClick);
-    doc.addEventListener('auxclick', onClick);
+    doc.addEventListener('click', onClick, { signal });
+    doc.addEventListener('auxclick', onClick, { signal });
 }
