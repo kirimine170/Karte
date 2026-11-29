@@ -66,7 +66,10 @@ type retriever interface {
 // Run exercises the canonical retrieval path against the versioned synthetic
 // corpus in a temporary root. Its inputs never select the active workspace.
 func Run(request Request) (Result, error) {
-	dataset := Datasets()[0]
+	dataset, err := loadDataset()
+	if err != nil {
+		return Result{}, err
+	}
 	if request.Dataset != dataset.ID {
 		return Result{}, fmt.Errorf("unknown evaluation dataset")
 	}
@@ -81,7 +84,7 @@ func Run(request Request) (Result, error) {
 		return Result{}, fmt.Errorf("create evaluation workspace: %w", err)
 	}
 	defer os.RemoveAll(root)
-	corpus, err := writeCorpus(root, request.Project)
+	corpus, err := writeCorpus(root, dataset, request.Project)
 	if err != nil {
 		return Result{}, fmt.Errorf("write evaluation corpus: %w", err)
 	}
@@ -113,13 +116,10 @@ func evaluate(request Request, corpus evaluationCorpus, service retriever) (Resu
 	}
 	result := Result{Request: request, Provider: providerName, PermissionPassed: permissionPassed, ProvenancePassed: true}
 	answersPassed := true
-	for _, sample := range cases {
-		if sample.project != request.Project {
-			continue
-		}
+	for _, sample := range corpus.cases {
 		outcome, err := evaluateCase(service, base, policy, corpus, sample, request, permissionPassed)
 		if err != nil {
-			return Result{}, fmt.Errorf("evaluate case %s: %w", sample.id, err)
+			return Result{}, fmt.Errorf("evaluate case %s: %w", sample.ID, err)
 		}
 		result.Cases = append(result.Cases, outcome)
 		result.PermissionPassed = result.PermissionPassed && outcome.PermissionPassed
@@ -182,12 +182,12 @@ func checkPermissions(service retriever, base contextcore.Request, policy contex
 }
 
 func evaluateCase(service retriever, base contextcore.Request, policy contextcore.Policy, corpus evaluationCorpus, sample fixtureCase, request Request, permissionPassed bool) (CaseResult, error) {
-	results, clean, err := search(service, base, policy, sample.query, request.TopK)
+	results, clean, err := search(service, base, policy, sample.Query, request.TopK)
 	if err != nil {
 		return CaseResult{}, err
 	}
 	outcome := CaseResult{
-		ID: sample.id, Query: sample.query, ExpectedDocID: sample.expected,
+		ID: sample.ID, Query: sample.Query, ExpectedDocID: sample.Expected,
 		PermissionPassed: permissionPassed && clean, ProvenancePassed: true, Results: []Source{},
 	}
 	for index, result := range results {
@@ -202,13 +202,13 @@ func evaluateCase(service retriever, base contextcore.Request, policy contextcor
 		}
 		outcome.ProvenancePassed = outcome.ProvenancePassed && verified
 		outcome.Results = append(outcome.Results, Source{DocID: result.DocID, Title: result.Title, Snippet: result.Snippet, Score: result.Score})
-		if result.DocID == sample.expected && outcome.Rank == 0 {
+		if result.DocID == sample.Expected && outcome.Rank == 0 {
 			outcome.Rank = index + 1
 		}
 		if request.WithAnswer && index == 0 {
 			outcome.Answer = &Answer{
 				Text: result.Snippet, SourceDocID: result.DocID,
-				Verified: verified && result.DocID == sample.expected && strings.Contains(result.Snippet, sample.answer),
+				Verified: verified && result.DocID == sample.Expected && strings.Contains(result.Snippet, sample.Answer),
 			}
 		}
 	}

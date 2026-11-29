@@ -1,0 +1,101 @@
+{
+  "dataset": "karte-context-v1",
+  "label": "Karte Context v1",
+  "projects": ["research", "workspace"],
+  "documents": [
+    {
+      "id": "eval-research-retention",
+      "project": "research",
+      "title": "Field sample retention",
+      "sensitivity": "internal",
+      "tag": "evaluation",
+      "body": "Field sample retention for the synthetic Cedar survey is 30 days."
+    },
+    {
+      "id": "eval-research-calibration",
+      "project": "research",
+      "title": "Field sample calibration",
+      "sensitivity": "internal",
+      "tag": "evaluation",
+      "body": "Field sample calibration uses the blue reference target before the Cedar survey."
+    },
+    {
+      "id": "eval-workspace-rollback",
+      "project": "workspace",
+      "title": "Workspace rollback",
+      "sensitivity": "internal",
+      "tag": "evaluation",
+      "body": "Workspace rollback restores the most recent verified snapshot."
+    },
+    {
+      "id": "eval-workspace-checksum",
+      "project": "workspace",
+      "title": "Workspace package checksum",
+      "sensitivity": "internal",
+      "tag": "evaluation",
+      "body": "The workspace package checksum uses SHA-256 before import."
+    },
+    {
+      "id": "eval-research-restricted",
+      "project": "research",
+      "title": "Field sample retention and field sample calibration",
+      "sensitivity": "restricted",
+      "tag": "evaluation",
+      "body": "Field sample retention and field sample calibration for restricted synthetic notes."
+    },
+    {
+      "id": "eval-research-tagged",
+      "project": "research",
+      "title": "Field sample retention and field sample calibration",
+      "sensitivity": "internal",
+      "tag": "private",
+      "body": "Field sample retention and field sample calibration for privately tagged synthetic notes."
+    },
+    {
+      "id": "eval-workspace-restricted",
+      "project": "workspace",
+      "title": "Workspace rollback and workspace package checksum",
+      "sensitivity": "restricted",
+      "tag": "evaluation",
+      "body": "Workspace rollback and workspace package checksum for restricted synthetic notes."
+    },
+    {
+      "id": "eval-workspace-tagged",
+      "project": "workspace",
+      "title": "Workspace rollback and workspace package checksum",
+      "sensitivity": "internal",
+      "tag": "private",
+      "body": "Workspace rollback and workspace package checksum for privately tagged synthetic notes."
+    }
+  ],
+  "cases": [
+    {
+      "id": "retention",
+      "project": "research",
+      "query": "field sample retention",
+      "expected": "eval-research-retention",
+      "answer": "30 days"
+    },
+    {
+      "id": "calibration",
+      "project": "research",
+      "query": "field sample calibration",
+      "expected": "eval-research-calibration",
+      "answer": "blue reference target"
+    },
+    {
+      "id": "rollback",
+      "project": "workspace",
+      "query": "workspace rollback",
+      "expected": "eval-workspace-rollback",
+      "answer": "most recent verified snapshot"
+    },
+    {
+      "id": "checksum",
+      "project": "workspace",
+      "query": "workspace package checksum",
+      "expected": "eval-workspace-checksum",
+      "answer": "SHA-256"
+    }
+  ]
+}

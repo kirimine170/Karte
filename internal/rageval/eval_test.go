@@ -122,7 +122,11 @@ func evaluateModifiedSearch(t *testing.T, modify func(string, []contextcore.Sear
 	t.Helper()
 	root := t.TempDir()
 	request := Request{Dataset: datasetID, Project: "research", TopK: 3, WithAnswer: true}
-	corpus, err := writeCorpus(root, request.Project)
+	dataset, err := loadDataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	corpus, err := writeCorpus(root, dataset, request.Project)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,6 +120,19 @@ wails dev
 
 同じ条件は Wails API の `RunRAGEval({ dataset: "karte-context-v1", project: "research", top_k: 1, with_answer: true })` で指定できます。 `go test ./internal/rageval` で再現性と権限・出典の回帰を検証できます。
 
+#### Qdrant と埋め込みの PoC
+
+Python 3.11 以降の仮想環境で `python -m pip install -r scripts/requirements-rag-poc.txt` を実行します。初回実行ではキャッシュへ埋め込みモデルを取得します。埋め込みは CPU 上で実行し、Qdrant クライアントのローカルモードで一時索引を作ります。入力はリポジトリに同梱された合成 Markdown と PDF です。
+
+```text
+go run ./cmd/karte-rag-eval --project research --top-k 1 --with-answer
+python scripts/rag_poc.py --cache-dir dist/rag-models --top-k 1 eval --project research --with-answer
+python scripts/rag_poc.py --cache-dir dist/rag-models --top-k 2 --reindex pdf "deliveries and visitors use the east entrance"
+python -m unittest scripts.test_rag_poc
+```
+
+最初の2コマンドは同じデータセットと期待資料でヒット率、MRR、権限と出典を比較します。PDF 検索結果には原資料の SHA-256 と1始まりのページ番号が付きます。`--reindex` は一時索引を開き直せることを確認し、原資料から別の一時索引を再構築します。PoC はテキストが含まれる PDF を対象とします。[Qdrant のローカルモード](https://github.com/qdrant/qdrant-client#local-mode) · [FastEmbed](https://qdrant.github.io/fastembed/)
+
 ### ASR 設定手順
 
 1. **モデルファイルの配置**
