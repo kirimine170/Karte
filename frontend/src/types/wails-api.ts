@@ -243,6 +243,8 @@ export interface ResearchResource {
 }
 
 export interface WailsAppAPI {
+    GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
+    RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
     SaveInstagramDraft?(draftJSON: string): Promise<string>;
     SaveInstagramImage?(filename: string, jpegBase64: string): Promise<string>;
     GetFileList(): Promise<FileItem[]>;
@@ -312,6 +314,39 @@ export interface WailsAppAPI {
     ListEphyProposals(): Promise<EphyInbox>;
     AcceptEphyProposal(candidateId: string, editedFrontmatter: Record<string, unknown>, editedBody: string): Promise<EphyReceipt>;
     RejectEphyProposal(candidateId: string, message: string): Promise<EphyReceipt>;
+}
+
+export interface RAGEvalDataset {
+    id: string;
+    label: string;
+    projects: string[];
+}
+
+export interface RAGEvalRequest {
+    dataset: string;
+    project: string;
+    top_k: number;
+    with_answer: boolean;
+}
+
+export interface RAGEvalResult extends RAGEvalRequest {
+    provider: string;
+    case_count: number;
+    hit_rate: number;
+    mrr: number;
+    permission_passed: boolean;
+    provenance_passed: boolean;
+    passed: boolean;
+    cases: Array<{
+        id: string;
+        query: string;
+        expected_doc_id: string;
+        rank: number;
+        permission_passed: boolean;
+        provenance_passed: boolean;
+        results: Array<{ doc_id: string; title: string; snippet: string; score: number }>;
+        answer?: { text: string; source_doc_id: string; verified: boolean };
+    }>;
 }
 
 // Wails Runtime API

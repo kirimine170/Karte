@@ -112,6 +112,14 @@ wails dev
    - `karte_data/data/asr/config.json` を有効化してモデルパスを記入すると、取り込み直後に自動で文字起こし
    - 生成された Markdown は `karte_data/content/transcripts/` 以下に保存され、音声ファイルへのリンクを含みます
 
+### RAG 評価
+
+デスクトップの **Eval** タブで `Karte Context v1` とプロジェクト（`research` または `workspace`）を選び、Top K と「回答も評価する」を設定して実行します。評価にはバージョン固定の合成 Markdown 資料を使います。資料は実行ごとに一時領域へ作成するため、現在開いている Workspace やネットワーク接続は不要です。
+
+結果には期待した資料の順位、ヒット率、平均逆順位（MRR）、権限・出典の検証結果が表示されます。回答を評価する場合は、最上位資料の抜粋と出典を照合します。`lexical-v1` の基準値は両プロジェクトで Top K = 1、ヒット率 100%、MRR 1.000 です。
+
+同じ条件は Wails API の `RunRAGEval({ dataset: "karte-context-v1", project: "research", top_k: 1, with_answer: true })` で指定できます。 `go test ./internal/rageval` で再現性と権限・出典の回帰を検証できます。
+
 ### ASR 設定手順
 
 1. **モデルファイルの配置**
