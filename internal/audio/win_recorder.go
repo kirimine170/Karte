@@ -227,7 +227,6 @@ func (r *Recorder) Stop() error {
 		return nil
 	}
 
-	close(r.stopCh)
 	r.running = false
 	var stopErr, closeErr error
 	if r.stream != nil {
@@ -235,6 +234,8 @@ func (r *Recorder) Stop() error {
 		closeErr = r.stream.Close()
 		r.stream = nil
 	}
+	// Drain the callback queue after the stream stops producing samples.
+	close(r.stopCh)
 	r.callbackWg.Wait()
 	return errors.Join(stopErr, closeErr)
 }
@@ -242,7 +243,7 @@ func (r *Recorder) Stop() error {
 // GetSamples returns all recorded samples
 func (r *Recorder) GetSamples() []float32 {
 	r.samplesMu.Lock()
-	defer r.mu.Unlock()
+	defer r.samplesMu.Unlock()
 
 	samples := make([]float32, len(r.samples))
 	copy(samples, r.samples)
@@ -252,7 +253,7 @@ func (r *Recorder) GetSamples() []float32 {
 // GetDuration returns the duration of recorded audio in seconds
 func (r *Recorder) GetDuration() float64 {
 	r.samplesMu.Lock()
-	defer r.mu.Unlock()
+	defer r.samplesMu.Unlock()
 	return float64(len(r.samples)) / float64(RecordingSampleRate)
 }
 
