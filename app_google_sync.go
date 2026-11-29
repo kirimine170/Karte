@@ -14,7 +14,12 @@ func (a *App) GoogleAccountStatus() (googlesync.Status, error) {
 }
 
 func (a *App) SignInGoogle() (googlesync.Status, error) {
-	return a.googleSession.SignIn(a.ctx, func(url string) {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return googlesync.Status{}, ctx.Err()
+	}
+	defer a.lifetime.work.Done()
+	return a.googleSession.SignIn(ctx, func(url string) {
 		runtime.BrowserOpenURL(a.ctx, url)
 	})
 }
@@ -36,9 +41,14 @@ func (a *App) SetGoogleDecisionSync(name string, enabled bool) (googlesync.SyncS
 }
 
 func (a *App) SyncGoogleDecisions() (googlesync.SyncStatus, error) {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return googlesync.SyncStatus{}, ctx.Err()
+	}
+	defer a.lifetime.work.Done()
 	a.googleDriveMu.Lock()
 	defer a.googleDriveMu.Unlock()
-	return a.syncGoogleDecisions(a.ctx)
+	return a.syncGoogleDecisions(ctx)
 }
 
 func (a *App) syncGoogleDecisions(ctx context.Context) (googlesync.SyncStatus, error) {
@@ -50,7 +60,7 @@ func (a *App) syncGoogleDecisions(ctx context.Context) (googlesync.SyncStatus, e
 func (a *App) runGoogleDecisionSync(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
-	for {
+	for ctx.Err() == nil {
 		if a.googleDriveMu.TryLock() {
 			status, err := a.syncGoogleDecisions(ctx)
 			a.googleDriveMu.Unlock()
