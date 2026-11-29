@@ -67,7 +67,7 @@ func FinishReview(root, candidateID string, options ReviewOptions) (*ephyoutbox.
 			if err != nil {
 				return err
 			}
-			if record.ID != original.ID || record.Business != original.Business || record.Date != original.Date ||
+			if record.Version != original.Version || record.ID != original.ID || record.Business != original.Business || record.Date != original.Date ||
 				record.BusinessLabel != original.BusinessLabel || record.Decider != original.Decider ||
 				record.Visibility != original.Visibility || record.PublicationRestriction != original.PublicationRestriction {
 				return fmt.Errorf("decision identity, date, business, reviewer, and legacy visibility are fixed for this candidate")

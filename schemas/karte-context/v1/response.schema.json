@@ -72,6 +72,7 @@
               "sha256": true,
               "provenance": true,
               "snippet": { "type": "string", "maxLength": 2048 },
+              "body": { "type": "string" },
               "score": { "type": "number", "minimum": 0 }
             }
           }

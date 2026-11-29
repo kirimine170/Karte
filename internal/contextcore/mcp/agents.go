@@ -151,6 +151,15 @@ func agentHTTPHandler(dataDir string) http.Handler {
 // agentHTTPHandlerWithContext always authenticates before MCP negotiation.
 // A loopback-only listener is enforced in ServeSharedContextAgents.
 func agentHTTPHandlerWithContext(dataDir string, sharedContext bool) http.Handler {
+	return agentHandler(dataDir, AgentHTTPOptions{SharedContext: sharedContext})
+}
+
+type AgentHTTPOptions struct {
+	SharedContext  bool
+	LogRequestMeta bool
+}
+
+func agentHandler(dataDir string, options AgentHTTPOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Path != "/mcp" {
@@ -176,7 +185,7 @@ func agentHTTPHandlerWithContext(dataDir string, sharedContext bool) http.Handle
 		}
 		var server *Server
 		var err error
-		if sharedContext {
+		if options.SharedContext {
 			server, err = NewSharedContextAgentServer(dataDir, token)
 		} else {
 			server, err = NewAgentServer(dataDir, token)
@@ -187,17 +196,31 @@ func agentHTTPHandlerWithContext(dataDir string, sharedContext bool) http.Handle
 			return
 		}
 		version := r.Header.Get("MCP-Protocol-Version")
-		if version != "" && version != protocolVersion && version != earlierProtocolVersion {
-			http.Error(w, "Unsupported MCP protocol version", http.StatusBadRequest)
+		mediaType, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		var errorStatus int
+		var errorText string
+		switch {
+		case version != "" && version != protocolVersion && version != earlierProtocolVersion:
+			errorStatus, errorText = http.StatusBadRequest, "Unsupported MCP protocol version"
+		case mediaErr != nil || mediaType != "application/json":
+			errorStatus, errorText = http.StatusUnsupportedMediaType, "Expected application/json"
+		}
+		var input []byte
+		var bodyErr error
+		if errorStatus == 0 {
+			input, bodyErr = io.ReadAll(http.MaxBytesReader(w, r.Body, maxFrameBytes))
+		}
+		if options.LogRequestMeta {
+			if err := logRequestMeta(dataDir, r.Header, input); err != nil {
+				http.Error(w, "Request metadata unavailable", http.StatusInternalServerError)
+				return
+			}
+		}
+		if errorStatus != 0 {
+			http.Error(w, errorText, errorStatus)
 			return
 		}
-		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mediaType != "application/json" {
-			http.Error(w, "Expected application/json", http.StatusUnsupportedMediaType)
-			return
-		}
-		input, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFrameBytes))
-		if err != nil {
+		if bodyErr != nil {
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
 			return
 		}
@@ -216,16 +239,16 @@ func agentHTTPHandlerWithContext(dataDir string, sharedContext bool) http.Handle
 }
 
 func ServeAgents(ctx context.Context, dataDir, address string) error {
-	return serveAgents(ctx, dataDir, address, false)
+	return ServeAgentHTTP(ctx, dataDir, address, AgentHTTPOptions{})
 }
 
 // ServeSharedContextAgents provides the same MCP tools over HTTP but also
 // includes policy-authorized canonical Markdown. It never binds publicly.
 func ServeSharedContextAgents(ctx context.Context, dataDir, address string) error {
-	return serveAgents(ctx, dataDir, address, true)
+	return ServeAgentHTTP(ctx, dataDir, address, AgentHTTPOptions{SharedContext: true})
 }
 
-func serveAgents(ctx context.Context, dataDir, address string, sharedContext bool) error {
+func ServeAgentHTTP(ctx context.Context, dataDir, address string, options AgentHTTPOptions) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return errors.New("KARTE_DATA_DIR must be set explicitly")
 	}
@@ -237,7 +260,7 @@ func serveAgents(ctx context.Context, dataDir, address string, sharedContext boo
 	if err != nil || ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("agent MCP requires an explicit loopback address")
 	}
-	if sharedContext {
+	if options.SharedContext {
 		if err := checkSharedAgentPolicy(dataDir); err != nil {
 			return err
 		}
@@ -247,7 +270,7 @@ func serveAgents(ctx context.Context, dataDir, address string, sharedContext boo
 		return err
 	}
 	server := &http.Server{
-		Handler: agentHTTPHandlerWithContext(dataDir, sharedContext), ReadHeaderTimeout: 5 * time.Second,
+		Handler: agentHandler(dataDir, options), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16 << 10,
 	}

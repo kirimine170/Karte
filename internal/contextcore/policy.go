@@ -18,6 +18,7 @@ const (
 	CapabilitySearch  Capability = "search"
 	CapabilityRead    Capability = "read"
 	CapabilityPropose Capability = "propose"
+	CapabilityRecord  Capability = "record"
 	CapabilityReview  Capability = "review"
 	CapabilityExport  Capability = "export"
 	CapabilityLearn   Capability = "learn"
@@ -25,7 +26,7 @@ const (
 
 var (
 	capabilitySet = map[Capability]bool{
-		CapabilitySearch: true, CapabilityRead: true, CapabilityPropose: true,
+		CapabilitySearch: true, CapabilityRead: true, CapabilityPropose: true, CapabilityRecord: true,
 		CapabilityReview: true, CapabilityExport: true, CapabilityLearn: true,
 	}
 	provenanceTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)

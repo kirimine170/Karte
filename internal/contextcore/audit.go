@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"karte/internal/canonical"
 )
 
 const AuditVersion = "1.0"
@@ -18,7 +20,7 @@ var (
 	auditCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 	auditHashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	auditActors      = map[string]bool{"ephy": true, "human": true, "tool": true, "unknown": true}
-	auditOperations  = map[string]bool{"search": true, "read": true, "propose": true, "review": true, "export": true, "learn": true, "invalid": true}
+	auditOperations  = map[string]bool{"search": true, "read": true, "propose": true, "record": true, "update": true, "history": true, "review": true, "export": true, "learn": true, "invalid": true}
 	auditStatuses    = map[string]bool{"allowed": true, "denied": true, "ok": true, "not_found": true, "invalid": true, "conflict": true, "error": true}
 )
 
@@ -89,17 +91,26 @@ func (store *Store) WriteAudit(event AuditEvent) error {
 	if err := store.EnsureLayout(); err != nil {
 		return err
 	}
-	destination := filepath.Join(store.auditDir, event.EventID+".json")
-	if data, err := os.ReadFile(destination); err == nil {
-		var existing AuditEvent
-		if json.Unmarshal(data, &existing) != nil || existing.EventID != event.EventID || existing.CorrelationSHA256 != event.CorrelationSHA256 ||
-			existing.ActorType != event.ActorType || existing.ActorIDSHA256 != event.ActorIDSHA256 || existing.Operation != event.Operation ||
-			existing.Status != event.Status || existing.ResultCount != event.ResultCount || existing.ErrorCode != event.ErrorCode {
-			return fmt.Errorf("context audit event already exists with different metadata")
-		}
-		return nil
-	} else if !os.IsNotExist(err) {
+	destination, err := filepath.Rel(store.dataRoot, filepath.Join(store.auditDir, event.EventID+".json"))
+	if err != nil {
 		return err
 	}
-	return atomicWriteJSON(destination, event)
+	return canonical.WithWriter(store.dataRoot, func(w *canonical.Writer) error {
+		if data, err := w.ReadLimit(destination, 8192); err == nil {
+			var existing AuditEvent
+			if json.Unmarshal(data, &existing) != nil || existing.EventID != event.EventID || existing.CorrelationSHA256 != event.CorrelationSHA256 ||
+				existing.ActorType != event.ActorType || existing.ActorIDSHA256 != event.ActorIDSHA256 || existing.Operation != event.Operation ||
+				existing.Status != event.Status || existing.ResultCount != event.ResultCount || existing.ErrorCode != event.ErrorCode {
+				return fmt.Errorf("context audit event already exists with different metadata")
+			}
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		data, err := json.MarshalIndent(event, "", "  ")
+		if err != nil {
+			return err
+		}
+		return w.WriteCAS(destination, nil, append(data, '\n'), 0600)
+	})
 }

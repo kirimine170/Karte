@@ -1,0 +1,13 @@
+{
+  "schema_version": "0.2",
+  "id_namespaces": {
+    "employee": {"label": "社員ID", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+    "teikoku": {"label": "帝国ID", "pattern": "^KT-[0-9]{4}$", "next_format": "KT-%04d"}
+  },
+  "default_namespace": "employee",
+  "business_namespaces": {"overall": "teikoku"},
+  "members": [
+    {"ids": {"employee": "TEST0001", "teikoku": "KT-9001"}, "name": "テスト秘書", "aliases": ["secretary"], "kind": "bot", "usual_businesses": ["karte"]},
+    {"ids": {"employee": "TEST0002"}, "name": "テスト担当", "kind": "person"}
+  ]
+}
