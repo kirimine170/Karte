@@ -147,9 +147,67 @@ func TestExperimentReportFiguresRoundTrip(t *testing.T) {
 		require.Equal(t, ref.SHA256, ephyoutbox.SHA256Bytes(actual))
 	}
 
+	renamed := filepath.ToSlash(filepath.Join(filepath.Dir(docPath), "renamed.md"))
+	require.NoError(t, app.RenameFile(docPath, renamed))
+	require.NoFileExists(t, filepath.Join(root, docPath))
+	sameFolder, err := app.PreviewMarkdownForPath(renamed, reopened)
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(sameFolder, `<img src="/image/content/`))
+	sameFolderExport, err := app.ExportPreviewHTML(renamed)
+	require.NoError(t, err)
+	sameFolderHTML, err := os.ReadFile(exportedFilePath(t, sameFolderExport))
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(string(sameFolderHTML), `<img src="data:image/png;base64,`))
+
+	docPath = "content/moved/renamed.md"
+	movedAsset := func(i int) string {
+		return filepath.ToSlash(filepath.Join(filepath.Dir(docPath), proposal.SourceRefs[i].FigurePath(*receipt.DocID)))
+	}
+	conflict := filepath.Join(root, movedAsset(1))
+	require.NoError(t, os.MkdirAll(filepath.Dir(conflict), 0700))
+	require.NoError(t, os.WriteFile(conflict, analysis, 0600))
+	require.ErrorContains(t, app.RenameFile(renamed, docPath), "destination experiment figure differs")
+	require.FileExists(t, filepath.Join(root, renamed))
+	require.NoFileExists(t, filepath.Join(root, docPath))
+	require.NoFileExists(t, filepath.Join(root, movedAsset(0)))
+	require.NoError(t, os.Remove(conflict))
+	require.NoError(t, app.RenameFile(renamed, docPath))
+	require.NoFileExists(t, filepath.Join(root, renamed))
+	require.FileExists(t, firstAsset)
+	moved, err := os.ReadFile(filepath.Join(root, docPath))
+	require.NoError(t, err)
+	sameFolderText, err := app.LoadFile(docPath)
+	require.NoError(t, err)
+	require.Equal(t, reopened, sameFolderText)
+
+	head, err = app.vcs.Repository().Head()
+	require.NoError(t, err)
+	commit, err = app.vcs.Repository().CommitObject(head.Hash())
+	require.NoError(t, err)
+	_, err = commit.File(renamed)
+	require.Error(t, err)
+	committed, err = commit.File(docPath)
+	require.NoError(t, err)
+	committedText, err = committed.Contents()
+	require.NoError(t, err)
+	require.Equal(t, string(moved), committedText)
+	for i, ref := range proposal.SourceRefs {
+		file, err := commit.File(movedAsset(i))
+		require.NoError(t, err)
+		raw, err := file.Contents()
+		require.NoError(t, err)
+		require.Equal(t, ref.SHA256, ephyoutbox.SHA256Bytes([]byte(raw)))
+	}
+
 	preview, err := app.PreviewMarkdownForPath(docPath, reopened)
 	require.NoError(t, err)
-	require.Equal(t, 2, strings.Count(preview, `<img src="/image/content/`))
+	require.Equal(t, 2, strings.Count(preview, `<img src="/image/content/moved/`))
+	for i, ref := range proposal.SourceRefs {
+		require.Contains(t, preview, "/image/"+movedAsset(i))
+		raw, err := os.ReadFile(filepath.Join(root, movedAsset(i)))
+		require.NoError(t, err)
+		require.Equal(t, ref.SHA256, ephyoutbox.SHA256Bytes(raw))
+	}
 	fileHTML, _, err := karterenderer.RenderMarkdown(root, docPath)
 	require.NoError(t, err)
 	require.Equal(t, 2, strings.Count(fileHTML, `<img src="file:`))
@@ -199,7 +257,7 @@ func TestExperimentReportFiguresRoundTrip(t *testing.T) {
 		require.Contains(t, linkHTML, `">Figure 2</a>`)
 	})
 
-	require.NoError(t, os.WriteFile(firstAsset, result, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, movedAsset(0)), result, 0600))
 	_, err = app.ExportPreviewHTML(docPath)
 	require.ErrorContains(t, err, "experiment figure SHA-256 does not match")
 }

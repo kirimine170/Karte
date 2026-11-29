@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -85,6 +87,73 @@ const experimentAssetPattern = `assets/[a-f0-9]{64}/[a-f0-9]{64}\.(?:png|jpeg|we
 
 var experimentFileImage = regexp.MustCompile(`(<img src=")(file:[^"]*/(` + experimentAssetPattern + `))(")`)
 var experimentImageTag = regexp.MustCompile(`(<img src=")/image/([^"]*/(` + experimentAssetPattern + `))(")`)
+var experimentAssetPath = regexp.MustCompile(`^` + experimentAssetPattern + `$`)
+
+// Copy the figures before moving the report so other documents using the old
+// paths and interrupted moves can still read the original images.
+func (a *App) moveExperimentReport(oldPath, newPath, oldAbs, newAbs string, content []byte, metadata any) ([]string, error) {
+	figures, ok := metadata.([]any)
+	if !ok || len(figures) == 0 {
+		return nil, fmt.Errorf("invalid experiment figure metadata")
+	}
+	var assets []string
+	err := canonical.WithWriter(a.dataDir, func(w *canonical.Writer) (err error) {
+		current, err := w.Read(oldPath)
+		if err != nil {
+			return err
+		}
+		if canonical.Hash(current) != canonical.Hash(content) {
+			return canonical.ErrConflict
+		}
+		if _, err := os.Lstat(newAbs); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("target file already exists: %s", newPath)
+		}
+
+		var created []string
+		defer func() {
+			if err != nil {
+				for _, dest := range created {
+					err = errors.Join(err, w.Remove(dest))
+				}
+			}
+		}()
+		for _, figure := range figures {
+			fields, _ := figure.(map[string]any)
+			asset, _ := fields["asset"].(string)
+			sha, _ := fields["sha256"].(string)
+			if !experimentAssetPath.MatchString(asset) || strings.TrimSuffix(path.Base(asset), path.Ext(asset)) != sha {
+				return fmt.Errorf("invalid experiment figure asset: %q", asset)
+			}
+			source := path.Join(path.Dir(oldPath), asset)
+			raw, err := w.ReadLimit(source, ephyoutbox.MaxExperimentFigureBytes)
+			if err != nil {
+				return fmt.Errorf("read experiment figure %s: %w", source, err)
+			}
+			if canonical.Hash(raw) != sha {
+				return fmt.Errorf("experiment figure SHA-256 does not match: %s", source)
+			}
+			dest := path.Join(path.Dir(newPath), asset)
+			existing, err := w.ReadLimit(dest, ephyoutbox.MaxExperimentFigureBytes)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				if err := w.WriteCAS(dest, nil, raw, 0600); err != nil {
+					return fmt.Errorf("copy experiment figure %s: %w", dest, err)
+				}
+				created = append(created, dest)
+			case err != nil:
+				return fmt.Errorf("read destination figure %s: %w", dest, err)
+			case canonical.Hash(existing) != sha:
+				return fmt.Errorf("destination experiment figure differs: %s", dest)
+			}
+			assets = append(assets, dest)
+		}
+		return os.Rename(oldAbs, newAbs)
+	})
+	return assets, err
+}
 
 type reportPreviewFS struct {
 	karterenderer.OSFileSystem

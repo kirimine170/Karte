@@ -6493,8 +6493,14 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 		return fmt.Errorf("failed to create directory: %v", err)
 	}
 
-	// Move file
-	if err := os.Rename(oldAbsPath, newAbsPath); err != nil {
+	metadata, hasFigures := frontMatter.Raw[experimentFiguresKey]
+	var assets []string
+	if hasFigures && filepath.Dir(oldAbsPath) != filepath.Dir(newAbsPath) {
+		assets, err = a.moveExperimentReport(filepath.ToSlash(oldPath), filepath.ToSlash(newPath), oldAbsPath, newAbsPath, oldContent, metadata)
+	} else {
+		err = os.Rename(oldAbsPath, newAbsPath)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to rename file: %v", err)
 	}
 
@@ -6686,11 +6692,17 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 
 	// Commit to Git if vcs is enabled
 	if a.vcs != nil {
-		// Commit the renamed file
+		// Commit the renamed file and any figures copied to its new folder.
 		relNewPath, err := filepath.Rel(a.dataDir, newAbsPath)
 		if err == nil {
 			commitMessage := fmt.Sprintf("Rename: %s -> %s", oldPath, newPath)
-			if err := a.vcs.CommitFile(relNewPath, commitMessage); err != nil {
+			paths := append([]string{filepath.ToSlash(relNewPath)}, assets...)
+			if hasFigures {
+				if _, err := a.vcs.GetFileHash(oldContentPath, ""); err == nil {
+					paths = append(paths, oldContentPath)
+				}
+			}
+			if err := a.vcs.CommitFiles(commitMessage, paths...); err != nil {
 				a.logError(fmt.Sprintf("Failed to commit renamed file: %v", err))
 			}
 		}
@@ -6708,11 +6720,13 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 	}
 
 	// Emit file changed event
-	runtime.EventsEmit(a.ctx, "file-renamed", map[string]interface{}{
-		"oldPath": oldPath,
-		"newPath": newPath,
-		"docId":   docID,
-	})
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "file-renamed", map[string]interface{}{
+			"oldPath": oldPath,
+			"newPath": newPath,
+			"docId":   docID,
+		})
+	}
 
 	a.logInfo(fmt.Sprintf("Successfully renamed file %s -> %s", oldPath, newPath))
 	return nil
