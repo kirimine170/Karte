@@ -6692,19 +6692,18 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 
 	// Commit to Git if vcs is enabled
 	if a.vcs != nil {
-		// Commit the renamed file and any figures copied to its new folder.
-		relNewPath, err := filepath.Rel(a.dataDir, newAbsPath)
-		if err == nil {
-			commitMessage := fmt.Sprintf("Rename: %s -> %s", oldPath, newPath)
-			paths := append([]string{filepath.ToSlash(relNewPath)}, assets...)
-			if hasFigures {
-				if _, err := a.vcs.GetFileHash(oldContentPath, ""); err == nil {
-					paths = append(paths, oldContentPath)
-				}
+		// Use the document paths, not a path relative to dataDir. On macOS the
+		// resolved file path may go through /private/var while dataDir stays
+		// under /var, so filepath.Rel would not produce content/... .
+		commitMessage := fmt.Sprintf("Rename: %s -> %s", oldPath, newPath)
+		paths := append([]string{newContentPath}, assets...)
+		if hasFigures {
+			if _, err := a.vcs.GetFileHash(oldContentPath, ""); err == nil {
+				paths = append(paths, oldContentPath)
 			}
-			if err := a.vcs.CommitFiles(commitMessage, paths...); err != nil {
-				a.logError(fmt.Sprintf("Failed to commit renamed file: %v", err))
-			}
+		}
+		if err := a.vcs.CommitFiles(commitMessage, paths...); err != nil {
+			a.logError(fmt.Sprintf("Failed to commit renamed file: %v", err))
 		}
 
 		// Commit referencing files
