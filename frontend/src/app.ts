@@ -22,6 +22,7 @@ import { eventLogger } from './utils/event-logger';
 import { applyCustomCssToHtml } from './utils/custom-css';
 import { renderMarkdownPreview } from './utils/preview-renderer';
 import { convertTimestampsToLinks } from './utils/preview-audio';
+import { missingDocumentMessage } from './utils/preview-links';
 
 export class App {
     private api: WailsAppAPI | null = null;
@@ -115,7 +116,18 @@ export class App {
         this.components.mainTabs = new MainTabs();
         this.components.mainTabs.init();
 
-        this.components.editorLayout = new EditorLayout(this.api);
+        const api = this.api;
+        this.components.editorLayout = new EditorLayout(api, undefined, {
+            listFiles: () => api.GetFileList(),
+            openExternal: (url) => this.runtime?.BrowserOpenURL(url),
+            openDocument: async (path, heading) => {
+                const opened = await this.components.sidebar?.openFile(path, missingDocumentMessage);
+                if (opened && heading && useDocStore.getState().currentPath === path && !/\.(board\.md|pdf)$/i.test(path)) {
+                    this.components.editorLayout?.scrollPreviewToHeading(heading);
+                }
+            },
+            showMissing: () => useUIStore.getState().setStatusMessage(missingDocumentMessage, 3000),
+        });
         this.components.editorLayout.init();
 
         this.components.graphView = new GraphView(this.api);

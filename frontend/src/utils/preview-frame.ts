@@ -31,9 +31,7 @@ export function writePreviewFrame(iframe: HTMLIFrameElement, html: string): void
         win.__karteKaTeXReady = false;
     }
     schedulePreviewEnhancers(iframe);
-    iframe.addEventListener('load', () => {
-        setupTimestampLinkHandlers(iframe);
-    }, { once: true });
+    setupTimestampLinkHandlers(iframe);
 }
 
 function schedulePreviewEnhancers(iframe: HTMLIFrameElement): void {
