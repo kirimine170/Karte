@@ -39,7 +39,7 @@ func TestMockWorkerProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	m := NewWorkerManager(project, dir, 10*time.Second, nil)
+	m := NewWorkerManager(context.Background(), project, dir, 10*time.Second, nil)
 	defer m.Close()
 	doc, err := m.Recognize(context.Background(), domain.Evidence{ID: "ev_test", StoredPath: input, MediaType: "image/png"})
 	if err != nil {
@@ -51,7 +51,7 @@ func TestMockWorkerProtocol(t *testing.T) {
 }
 
 func TestHealthDoesNotWaitForWorkerOperationLock(t *testing.T) {
-	m := NewWorkerManager(t.TempDir(), t.TempDir(), time.Second, nil)
+	m := NewWorkerManager(context.Background(), t.TempDir(), t.TempDir(), time.Second, nil)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	done := make(chan domain.OCRHealth, 1)

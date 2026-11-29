@@ -82,6 +82,9 @@ func (s *Service) CountSegments(ctx context.Context, audioPath string) (int, err
 	currentSegmentSamples := 0
 
 	if err := audio.StreamWavChunks(tempWav, chunkSamples, func(sampleRate int, chunk []float32) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		isSpeech, flush := vad.Process(chunk)
 		if isSpeech {
 			if !inSegment {
@@ -124,10 +127,6 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 		ctx = context.Background()
 	}
 
-	if s.recognizer == nil {
-		return "", errors.New("asr recognizer is not initialized")
-	}
-
 	tempWav, cleanup, err := audio.ConvertToPCM16Wav(ctx, audioPath, s.cfg.SampleRate)
 	if err != nil {
 		return "", fmt.Errorf("prepare pcm audio: %w", err)
@@ -136,6 +135,13 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.recognizer == nil {
+		return "", errors.New("asr recognizer is not initialized")
+	}
 
 	stream := sherpa.NewOfflineStream(s.recognizer)
 	if stream == nil {
@@ -148,6 +154,9 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 		chunkSize = s.cfg.SampleRate
 	}
 	err = audio.StreamWavChunks(tempWav, chunkSize, func(sampleRate int, chunk []float32) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		stream.AcceptWaveform(sampleRate, chunk)
 		return nil
 	})
@@ -158,6 +167,12 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 	var transcript strings.Builder
 	vad := audio.DefaultSimpleVAD()
 	var segmentStream *sherpa.OfflineStream
+	defer func() {
+		if segmentStream != nil {
+			sherpa.DeleteOfflineStream(segmentStream)
+		}
+	}()
+
 	segmentSamples := 0
 	maxSegmentSamples := s.cfg.SampleRate * 15 // 15秒で強制フラッシュ
 	segmentIndex := 0
@@ -202,6 +217,9 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 	}
 
 	if err := audio.StreamWavChunks(tempWav, chunkSamples, func(sampleRate int, chunk []float32) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		isSpeech, flush := vad.Process(chunk)
 		chunkSize := len(chunk)
 
@@ -233,6 +251,10 @@ func (s *Service) TranscribeFile(ctx context.Context, audioPath string, progress
 		return "", fmt.Errorf("stream audio: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
 	finalizeSegment()
 
 	return strings.TrimSpace(transcript.String()), nil
@@ -246,15 +268,16 @@ func (s *Service) ProcessSamples(samples []float32) (string, error) {
 	if s == nil {
 		return "", errors.New("asr service is nil")
 	}
-	if s.recognizer == nil {
-		return "", errors.New("asr recognizer is not initialized")
-	}
 	if len(samples) == 0 {
 		return "", nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.recognizer == nil {
+		return "", errors.New("asr recognizer is not initialized")
+	}
 
 	stream := sherpa.NewOfflineStream(s.recognizer)
 	if stream == nil {
