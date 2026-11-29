@@ -11,6 +11,8 @@ export class ImageGallery extends BaseComponent {
     private imageGalleryGrid: HTMLElement | null = null;
     private imageGalleryEmpty: HTMLElement | null = null;
     private imageGalleryRequestId = 0;
+    private renderId = 0;
+    private renderFrame: number | null = null;
     private imageObserver: IntersectionObserver | null = null;
     private imageLoadQueue: Array<() => Promise<void>> = [];
     private activeImageLoads = 0;
@@ -45,8 +47,43 @@ export class ImageGallery extends BaseComponent {
             }
         }
 
+        this.setupGridListeners();
+
         // 初期ギャラリーの読み込み
         this.loadImageGallery();
+    }
+
+    private setupGridListeners(): void {
+        const grid = this.imageGalleryGrid;
+        if (!grid) return;
+
+        this.unsubscribe.push(
+            this.addEventListener(grid, 'click', (event) => {
+                if (!(event.target instanceof HTMLImageElement)) return;
+                const { imagePath, imageName } = event.target.dataset;
+                if (imagePath && imageName !== undefined) {
+                    void this.showImagePreview(imagePath, imageName);
+                }
+            }),
+            this.addEventListener(grid, 'dragstart', (event) => {
+                const thumbnail = event.target;
+                if (!(thumbnail instanceof HTMLImageElement) || !event.dataTransfer) return;
+                const { imagePath: path, imageName: name } = thumbnail.dataset;
+                if (!path || !name) return;
+
+                (window as any).currentDragImageData = { path, name };
+                event.dataTransfer.effectAllowed = 'copy';
+                event.dataTransfer.setData('text/plain', path);
+                event.dataTransfer.setData('application/json', JSON.stringify({ path, name }));
+                thumbnail.style.opacity = '0.5';
+            }),
+            this.addEventListener(grid, 'dragend', (event) => {
+                if (event.target instanceof HTMLImageElement && event.target.dataset.imagePath) {
+                    event.target.style.opacity = '1';
+                    (window as any).currentDragImageData = null;
+                }
+            })
+        );
     }
 
     private async handleCaptureScreen(): Promise<void> {
@@ -60,6 +97,7 @@ export class ImageGallery extends BaseComponent {
             useUIStore.getState().setStatusMessage('スクリーンショットを取得中...', 0);
 
             const path = await this.api.CaptureScreenInteractive();
+            if (!this.captureScreenBtn) return;
 
             if (path && typeof path === 'string') {
                 eventLogger.log('ImageGallery', 'capture-screen-success', { path });
@@ -70,6 +108,7 @@ export class ImageGallery extends BaseComponent {
                 useUIStore.getState().setStatusMessage('スクリーンショットがキャンセルされました', 2000);
             }
         } catch (error) {
+            if (!this.captureScreenBtn) return;
             console.error('Failed to capture screenshot:', error);
             eventLogger.log('ImageGallery', 'capture-screen-error', { error: String(error) });
             const msg = (error && (error as Error).message) || String(error) || 'スクリーンショットに失敗しました';
@@ -90,7 +129,7 @@ export class ImageGallery extends BaseComponent {
 
         try {
             eventLogger.log('ImageGallery', 'load-gallery-start');
-            const images = await this.api.GetImageList();
+            const images = (await this.api.GetImageList()) ?? [];
 
             if (requestId !== this.imageGalleryRequestId) {
                 // より新しいリクエストが先に完了した場合は無視
@@ -99,8 +138,9 @@ export class ImageGallery extends BaseComponent {
 
             eventLogger.log('ImageGallery', 'load-gallery-success', { count: images.length });
             const dedupedImages = this.deduplicateImages(images);
-            await this.renderImageGallery(dedupedImages);
+            this.renderImageGallery(dedupedImages);
         } catch (error) {
+            if (requestId !== this.imageGalleryRequestId) return;
             console.error('Failed to load image gallery:', error);
             eventLogger.log('ImageGallery', 'load-gallery-error', { error: String(error) });
         }
@@ -122,41 +162,35 @@ export class ImageGallery extends BaseComponent {
         return Array.from(seen.values());
     }
 
-    private async renderImageGallery(images: ImageInfo[]): Promise<void> {
+    private renderImageGallery(images: ImageInfo[]): void {
         if (!this.imageGalleryGrid || !this.imageGalleryEmpty) {
             return;
         }
 
+        this.stopRendering();
+        (window as any).currentDragImageData = null;
         this.imageGalleryGrid.innerHTML = '';
 
-        if (!images || images.length === 0) {
+        if (images.length === 0) {
             this.imageGalleryEmpty.style.display = 'block';
             this.imageGalleryGrid.style.display = 'none';
-            if (this.imageObserver) {
-                this.imageObserver.disconnect();
-                this.imageObserver = null;
-            }
             return;
         }
 
         this.imageGalleryEmpty.style.display = 'none';
         this.imageGalleryGrid.style.display = 'grid';
 
-        const requestId = this.imageGalleryRequestId;
-        this.imageLoadQueue = [];
-        this.activeImageLoads = 0;
-        if (this.imageObserver) {
-            this.imageObserver.disconnect();
-        }
-        this.imageObserver = new IntersectionObserver(
+        const renderId = this.renderId;
+        const observer = new IntersectionObserver(
             (entries) => {
+                if (renderId !== this.renderId) return;
                 for (const entry of entries) {
                     if (!entry.isIntersecting) {
                         continue;
                     }
                     const target = entry.target as HTMLImageElement;
-                    this.imageObserver?.unobserve(target);
-                    this.enqueueImageLoad(target, requestId);
+                    observer.unobserve(target);
+                    this.enqueueImageLoad(target, renderId);
                 }
             },
             {
@@ -166,55 +200,58 @@ export class ImageGallery extends BaseComponent {
             }
         );
 
-        this.renderImageThumbnails(images, requestId);
+        this.imageObserver = observer;
+        this.renderImageThumbnails(images, renderId);
     }
 
-    private renderImageThumbnails(images: ImageInfo[], requestId: number): void {
-        if (!this.imageGalleryGrid || !this.imageObserver) {
-            return;
-        }
+    private renderImageThumbnails(images: ImageInfo[], renderId: number): void {
+        const grid = this.imageGalleryGrid;
+        const observer = this.imageObserver;
+        if (!grid || !observer) return;
         const total = images.length;
         let index = 0;
 
         const renderChunk = () => {
-            if (requestId !== this.imageGalleryRequestId) {
+            if (renderId !== this.renderId) {
                 return;
             }
+            this.renderFrame = null;
             const fragment = document.createDocumentFragment();
             const end = Math.min(index + this.renderChunkSize, total);
             for (; index < end; index += 1) {
                 const image = images[index];
                 const thumbnail = this.createImageThumbnail(image);
                 fragment.appendChild(thumbnail);
-                this.imageObserver.observe(thumbnail);
+                observer.observe(thumbnail);
             }
-            this.imageGalleryGrid.appendChild(fragment);
+            grid.appendChild(fragment);
             if (index < total) {
-                requestAnimationFrame(renderChunk);
+                this.renderFrame = requestAnimationFrame(renderChunk);
             }
         };
 
-        requestAnimationFrame(renderChunk);
+        this.renderFrame = requestAnimationFrame(renderChunk);
     }
 
-    private enqueueImageLoad(target: HTMLImageElement, requestId: number): void {
+    private enqueueImageLoad(target: HTMLImageElement, renderId: number): void {
         const path = target.getAttribute('data-image-path');
-        if (!path || target.dataset.loaded === 'true') {
+        if (!path || target.dataset.loaded !== 'false') {
             return;
         }
         target.dataset.loaded = 'pending';
         this.imageLoadQueue.push(async () => {
-            if (requestId !== this.imageGalleryRequestId) {
+            if (renderId !== this.renderId) {
                 return;
             }
             try {
                 const imageURL = await this.api.GetImageFileURL(path);
-                if (requestId !== this.imageGalleryRequestId) {
+                if (renderId !== this.renderId) {
                     return;
                 }
                 target.src = imageURL;
                 target.dataset.loaded = 'true';
             } catch (error) {
+                if (renderId !== this.renderId) return;
                 target.dataset.loaded = 'false';
                 console.error('Failed to load image thumbnail:', path, error);
             }
@@ -249,44 +286,7 @@ export class ImageGallery extends BaseComponent {
         thumbnail.setAttribute('data-image-path', image.path);
         thumbnail.setAttribute('data-image-name', image.name);
 
-        // クリックでプレビュー表示
-        this.unsubscribe.push(
-            this.addEventListener(thumbnail, 'click', async () => {
-                await this.showImagePreview(image.path, image.name);
-            })
-        );
-
-        // ドラッグ&ドロップ対応
         thumbnail.draggable = true;
-
-        this.unsubscribe.push(
-            this.addEventListener(thumbnail, 'dragstart', (e) => {
-                const path = thumbnail.getAttribute('data-image-path');
-                const name = thumbnail.getAttribute('data-image-name');
-
-                if (!path || !name) {
-                    console.error('Missing image data attributes');
-                    return;
-                }
-
-                // グローバル変数に保存（iframeのドロップハンドラーで使用）
-                (window as any).currentDragImageData = { path, name };
-
-                e.dataTransfer.effectAllowed = 'copy';
-                e.dataTransfer.setData('text/plain', path);
-                e.dataTransfer.setData('application/json', JSON.stringify({ path, name }));
-
-                // 視覚的フィードバック
-                thumbnail.style.opacity = '0.5';
-            })
-        );
-
-        this.unsubscribe.push(
-            this.addEventListener(thumbnail, 'dragend', () => {
-                thumbnail.style.opacity = '1';
-                (window as any).currentDragImageData = null;
-            })
-        );
 
         return thumbnail;
     }
@@ -298,6 +298,7 @@ export class ImageGallery extends BaseComponent {
                 finalImageURL = await this.api.GetImageFileURL(imagePath);
             }
 
+            if (!this.imageGalleryGrid) return;
             if (!finalImageURL) {
                 console.error('Failed to get image URL for:', imagePath);
                 useUIStore.getState().setStatusMessage('画像のURLを取得できませんでした', 3000);
@@ -322,9 +323,11 @@ export class ImageGallery extends BaseComponent {
             }
 
             // モーダルストアを使用してプレビューを表示
+            if (!this.imageGalleryGrid) return;
             const modalStore = useModalStore.getState();
             modalStore.showImagePreviewModal(imagePath, imageName, metadata, systemMetadata);
         } catch (error) {
+            if (!this.imageGalleryGrid) return;
             console.error('Error showing image preview:', error);
             useUIStore.getState().setStatusMessage('画像プレビューの表示に失敗しました', 3000);
         }
@@ -335,7 +338,25 @@ export class ImageGallery extends BaseComponent {
         await this.loadImageGallery();
     }
 
+    private stopRendering(): void {
+        this.renderId++;
+        if (this.renderFrame !== null) {
+            cancelAnimationFrame(this.renderFrame);
+            this.renderFrame = null;
+        }
+        this.imageObserver?.disconnect();
+        this.imageObserver = null;
+        this.imageLoadQueue.length = 0;
+        // 実行中の読み込みは、完了するまで同時実行数に含める。
+    }
+
     destroy(): void {
+        this.imageGalleryRequestId++;
+        this.stopRendering();
+        (window as any).currentDragImageData = null;
+        this.imageGalleryGrid = null;
+        this.imageGalleryEmpty = null;
+        this.captureScreenBtn = null;
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
     }

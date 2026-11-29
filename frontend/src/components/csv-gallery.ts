@@ -21,7 +21,50 @@ export class CsvGallery extends BaseComponent {
         this.csvGalleryGrid = document.getElementById('csvGalleryGrid');
         this.csvGalleryEmpty = document.getElementById('csvGalleryEmpty');
 
-        this.loadCsvGallery();
+        this.setupGridListeners();
+        void this.loadCsvGallery();
+    }
+
+    private setupGridListeners(): void {
+        const grid = this.csvGalleryGrid;
+        if (!grid) return;
+
+        const findItem = (event: Event) => {
+            const item = event.target instanceof Element ? event.target.closest<HTMLElement>('.csv-item') : null;
+            return grid.contains(item) ? item : null;
+        };
+
+        this.unsubscribe.push(
+            this.addEventListener(grid, 'click', (event) => {
+                if (findItem(event)?.classList.contains('csv-create-item')) {
+                    void this.createNewCsv();
+                }
+            }),
+            this.addEventListener(grid, 'dblclick', (event) => {
+                const path = findItem(event)?.dataset.csvPath;
+                if (path) void this.openCsvEditModal(path);
+            }),
+            this.addEventListener(grid, 'dragstart', (event) => {
+                const item = findItem(event);
+                if (!item || !event.dataTransfer) return;
+                const { csvPath: path, csvName: name } = item.dataset;
+                if (!path || name === undefined) return;
+
+                const data = { type: 'csv', path, name };
+                event.dataTransfer.effectAllowed = 'copy';
+                event.dataTransfer.setData('text/plain', path);
+                event.dataTransfer.setData('application/json', JSON.stringify(data));
+                (window as any).currentDragCsvData = data;
+                item.style.opacity = '0.5';
+            }),
+            this.addEventListener(grid, 'dragend', (event) => {
+                const item = findItem(event);
+                if (item?.dataset.csvPath) {
+                    item.style.opacity = '1';
+                    (window as any).currentDragCsvData = null;
+                }
+            })
+        );
     }
 
     private async loadCsvGallery(): Promise<void> {
@@ -40,6 +83,7 @@ export class CsvGallery extends BaseComponent {
             eventLogger.log('CsvGallery', 'load-gallery-success', { count: csvs.length });
             this.renderCsvGallery(csvs);
         } catch (error) {
+            if (requestId !== this.csvGalleryRequestId) return;
             console.error('Failed to load CSV gallery:', error);
             eventLogger.log('CsvGallery', 'load-gallery-error', { error: String(error) });
             this.renderCsvGallery([]);
@@ -51,17 +95,13 @@ export class CsvGallery extends BaseComponent {
             return;
         }
 
+        (window as any).currentDragCsvData = null;
         this.csvGalleryGrid.innerHTML = '';
 
         const createItem = this.createElement('div', 'csv-item csv-create-item');
         const icon = this.createElement('div', 'csv-create-icon', '+');
         createItem.appendChild(icon);
         createItem.title = '新規CSV作成';
-        this.unsubscribe.push(
-            this.addEventListener(createItem, 'click', async () => {
-                await this.createNewCsv();
-            })
-        );
         this.csvGalleryGrid.appendChild(createItem);
 
         if (!csvs || csvs.length === 0) {
@@ -82,33 +122,7 @@ export class CsvGallery extends BaseComponent {
             item.setAttribute('data-csv-path', csv.path);
             item.setAttribute('data-csv-name', csv.name);
 
-            this.unsubscribe.push(
-                this.addEventListener(item, 'dblclick', async () => {
-                    await this.openCsvEditModal(csv.path);
-                })
-            );
-
             item.draggable = true;
-            this.unsubscribe.push(
-                this.addEventListener(item, 'dragstart', (event) => {
-                    event.dataTransfer.effectAllowed = 'copy';
-                    event.dataTransfer.setData('text/plain', csv.path);
-                    event.dataTransfer.setData('application/json', JSON.stringify({
-                        type: 'csv',
-                        path: csv.path,
-                        name: csv.name,
-                    }));
-                    (window as any).currentDragCsvData = { path: csv.path, name: csv.name, type: 'csv' };
-                    item.style.opacity = '0.5';
-                })
-            );
-            this.unsubscribe.push(
-                this.addEventListener(item, 'dragend', () => {
-                    item.style.opacity = '1';
-                    (window as any).currentDragCsvData = null;
-                })
-            );
-
             this.csvGalleryGrid.appendChild(item);
         });
     }
@@ -127,9 +141,12 @@ export class CsvGallery extends BaseComponent {
 
             await this.api.SaveCsvFile(path, defaultData);
             await this.loadCsvGallery();
+            if (!this.csvGalleryGrid) return;
             await this.openCsvEditModal(path);
+            if (!this.csvGalleryGrid) return;
             useUIStore.getState().setStatusMessage('新しいCSVファイルを作成しました', 3000);
         } catch (error) {
+            if (!this.csvGalleryGrid) return;
             console.error('Failed to create CSV:', error);
             useUIStore.getState().setStatusMessage('CSVファイルの作成に失敗しました', 3000);
         }
@@ -138,8 +155,10 @@ export class CsvGallery extends BaseComponent {
     private async openCsvEditModal(path: string): Promise<void> {
         try {
             const data = await this.api.GetCsvFile(path);
+            if (!this.csvGalleryGrid) return;
             useModalStore.getState().showCsvEditModal(path, data);
         } catch (error) {
+            if (!this.csvGalleryGrid) return;
             console.error('Failed to load CSV file:', error);
             useUIStore.getState().setStatusMessage('CSVファイルの読み込みに失敗しました', 3000);
         }
@@ -150,6 +169,10 @@ export class CsvGallery extends BaseComponent {
     }
 
     destroy(): void {
+        this.csvGalleryRequestId++;
+        (window as any).currentDragCsvData = null;
+        this.csvGalleryGrid = null;
+        this.csvGalleryEmpty = null;
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
     }

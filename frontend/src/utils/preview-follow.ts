@@ -112,7 +112,7 @@ export class PreviewFollow {
         this.manualUntil = 0;
     }
 
-    bind(doc: Document, restoreTop?: number): void {
+    bind(doc: Document, restoreTop?: number, signal?: AbortSignal): void {
         const scroller = doc.scrollingElement as HTMLElement | null;
         if (!scroller) return;
         if (restoreTop !== undefined) scroller.scrollTo({ top: restoreTop, behavior: 'instant' });
@@ -120,12 +120,12 @@ export class PreviewFollow {
         const pause = () => {
             this.manualUntil = performance.now() + manualPause;
         };
-        doc.addEventListener('wheel', pause, { passive: true });
-        doc.addEventListener('touchmove', pause, { passive: true });
+        doc.addEventListener('wheel', pause, { passive: true, signal });
+        doc.addEventListener('touchmove', pause, { passive: true, signal });
         doc.addEventListener('scroll', () => {
             if (scroller.scrollTop !== this.scrollTop) pause();
             this.scrollTop = scroller.scrollTop;
-        }, { passive: true });
+        }, { passive: true, signal });
     }
 
     scroll(doc: Document, content: string, cursor: number): void {
