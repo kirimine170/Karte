@@ -67,3 +67,30 @@ jobs:
         env:
           VITE_USE_WAILS_STUBS: "true"
         run: npm run build --if-present
+
+  # This job is not required by branch protection.
+  frontend-quality:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit
+
+      - name: Full TypeScript check (report only)
+        continue-on-error: true
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Run ESLint
+        run: npm run lint

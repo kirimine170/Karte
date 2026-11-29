@@ -15,12 +15,16 @@
     "test:ui": "vitest --ui",
     "test:coverage": "vitest --coverage",
     "test:watch": "vitest --watch",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "lint": "eslint \"src/**/*.{ts,tsx}\""
   },
   "devDependencies": {
+    "@babel/core": "^8.1.4",
+    "@babel/eslint-parser": "^8.1.2",
     "@playwright/test": "^1.63.0",
     "@testing-library/dom": "^10.4.2",
     "@types/d3": "^7.4.3",
+    "eslint": "^10.16.0",
     "jsdom": "^30.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.0",

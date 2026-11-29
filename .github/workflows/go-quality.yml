@@ -1,0 +1,63 @@
+name: Go quality checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/go-quality.yml'
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/**'
+      - 'frontend/src/printout/generated/pagination-runtime.js'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/go-quality.yml'
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/**'
+      - 'frontend/src/printout/generated/pagination-runtime.js'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# This job is not required by branch protection.
+jobs:
+  go-quality:
+    runs-on: ubuntu-22.04
+    env:
+      GOFLAGS: -buildvcs=false
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Prepare placeholder frontend assets
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/.placeholder
+
+      - name: Install Staticcheck
+        run: go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
+
+      - name: Run Staticcheck (report only)
+        continue-on-error: true
+        run: staticcheck ./...
+
+      - name: Run additional race tests
+        run: |
+          go test -race -count=1 \
+            ./internal/board ./internal/canonical ./internal/contextcore/... \
+            ./internal/decisionlog ./internal/ephyrecordsv2 ./internal/frontmatter \
+            ./internal/resourcegraph ./internal/runtimepath ./internal/sync
