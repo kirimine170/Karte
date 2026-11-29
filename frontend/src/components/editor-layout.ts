@@ -5,6 +5,7 @@ import { eventLogger } from '../utils/event-logger';
 import { applyCustomCssToHtml } from '../utils/custom-css';
 import { renderMarkdownPreview } from '../utils/preview-renderer';
 import { writePreviewFrame } from '../utils/preview-frame';
+import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
 import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
 import { convertTimestampsToLinks, updateAudioPlayerFromContent } from '../utils/preview-audio';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -21,6 +22,12 @@ export class EditorLayout extends BaseComponent {
     private editor: HTMLTextAreaElement | null = null;
     private preview: HTMLIFrameElement | null = null;
     private previewBody: HTMLElement | null = null;
+    private previewFollow = new PreviewFollow();
+    private previewPath?: string;
+    private previewSource?: string;
+    private previewRequest = 0;
+    private previewPending = false;
+    private cursorOffset?: number;
     private previewDropTarget: HTMLElement | null = null;
     private previewDropHandlersBound = false;
     private previewDragDepth = 0;
@@ -131,6 +138,18 @@ export class EditorLayout extends BaseComponent {
         }
 
         if (this.editor) {
+            for (const event of ['selectionchange', 'select', 'keyup', 'click'] as const) {
+                const editor = this.editor;
+                const onCursor = () => {
+                    if (document.activeElement !== editor) return;
+                    const offset = this.getCursorOffset(editor);
+                    if (offset === this.cursorOffset) return;
+                    this.cursorOffset = offset;
+                    this.schedulePreviewFollow();
+                };
+                editor.addEventListener(event, onCursor);
+                this.unsubscribe.push(() => editor.removeEventListener(event, onCursor));
+            }
             this.unsubscribe.push(
                 this.addEventListener(this.editor, 'dragover', (e) => {
                     const types = Array.from(e.dataTransfer?.types || []);
@@ -367,6 +386,7 @@ export class EditorLayout extends BaseComponent {
         this.unsubscribe.push(
             useUIStore.subscribe((state, previous) => {
                 this.updateLayout(state);
+                if (state.activeTab !== previous.activeTab) this.previewFollow.cancel();
                 if (previewStatus && state.statusMessage !== previous.statusMessage) {
                     previewStatus.textContent = state.statusMessage === missingDocumentMessage ? state.statusMessage : '';
                 }
@@ -375,9 +395,14 @@ export class EditorLayout extends BaseComponent {
 
         // Doc Store - マークダウンコンテンツ
         this.unsubscribe.push(
-            useDocStore.subscribe((state) => {
+            useDocStore.subscribe((state, previous) => {
                 if (state.currentPath !== this.lastPath) {
                     this.lastPath = state.currentPath;
+                    this.previewRequest++;
+                    this.previewPending = false;
+                    this.previewPath = undefined;
+                    this.cursorOffset = undefined;
+                    this.previewFollow.reset();
                     const isPdf = state.currentPath.toLowerCase().endsWith('.pdf');
                     this.setPdfMode(isPdf);
                     this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
@@ -391,8 +416,13 @@ export class EditorLayout extends BaseComponent {
                     this.editor.value = state.markdownContent;
                 }
                 if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf') && !state.currentPath.toLowerCase().endsWith('.board.md')) {
-                    this.updatePreviewFrame(state.previewHtml);
+                    if (state.previewRevision !== previous.previewRevision || state.previewHtml !== previous.previewHtml) {
+                        this.updatePreviewFrame(state.previewHtml);
+                    }
                     this.updateAudioPlayer(state.markdownContent);
+                } else if (!state.previewHtml) {
+                    this.previewPath = undefined;
+                    this.previewFollow.cancel();
                 }
             })
         );
@@ -424,6 +454,9 @@ export class EditorLayout extends BaseComponent {
         this.updateLayout(uiStore);
         if (this.editor) {
             this.editor.value = docStore.markdownContent;
+        }
+        if (docStore.previewHtml && !isPdf && !docStore.currentPath.toLowerCase().endsWith('.board.md')) {
+            this.updatePreviewFrame(docStore.previewHtml);
         }
     }
 
@@ -521,23 +554,55 @@ export class EditorLayout extends BaseComponent {
         if (normalizedPath.endsWith('.pdf') || normalizedPath.endsWith('.board.md')) {
             return;
         }
+        const request = ++this.previewRequest;
+        this.previewPending = true;
+        this.previewFollow.cancel();
         try {
             const { prepared, html } = await renderMarkdownPreview(content, this.api, currentPath);
-            const finalHtml = this.buildPreviewHtml(prepared, html);
-            useDocStore.getState().setPreviewHtml(finalHtml);
+            const state = useDocStore.getState();
+            if (request !== this.previewRequest || state.markdownContent !== content) return;
+            state.setPreviewHtml(this.buildPreviewHtml(prepared, html));
+            this.previewPending = false;
+            this.schedulePreviewFollow();
         } catch (error) {
             console.error('Failed to update preview:', error);
+        } finally {
+            if (request === this.previewRequest) this.previewPending = false;
         }
+    }
+
+    private getCursorOffset(editor: HTMLTextAreaElement): number {
+        return editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd;
+    }
+
+    private schedulePreviewFollow(): void {
+        if (this.previewPending) return;
+        this.previewFollow.schedule(() => {
+            const editor = this.editor;
+            const doc = this.preview?.contentDocument;
+            const path = useDocStore.getState().currentPath;
+            if (!editor || !doc || this.previewPath !== path || this.previewSource !== editor.value ||
+                useUIStore.getState().activeTab !== 'editor' || !supportsPreviewFollow(path, doc)) return;
+            this.previewFollow.scroll(doc, editor.value, this.getCursorOffset(editor));
+        });
     }
 
     private updatePreviewFrame(html: string): void {
         if (!this.preview) {
             return;
         }
+        const path = useDocStore.getState().currentPath;
+        const previousDoc = this.preview.contentDocument;
+        const restoreTop = this.previewPath === path && previousDoc && supportsPreviewFollow(path, previousDoc)
+            ? previousDoc.scrollingElement?.scrollTop : undefined;
         writePreviewFrame(this.preview, html);
         const doc = this.preview.contentDocument;
+        this.previewPath = doc ? path : undefined;
+        // Textarea values and selection offsets use LF, even when the file does not.
+        this.previewSource = useDocStore.getState().markdownContent.replace(/\r\n?/g, '\n');
+        if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop);
         if (doc && this.previewLinks) {
-            setupPreviewLinks(doc, useDocStore.getState().currentPath, this.previewLinks);
+            setupPreviewLinks(doc, path, this.previewLinks);
         }
         this.setupPreviewDropHandlers();
     }
@@ -1454,6 +1519,8 @@ export class EditorLayout extends BaseComponent {
     }
 
     destroy(): void {
+        this.previewRequest++;
+        this.previewFollow.cancel();
         this.clearPdf();
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
