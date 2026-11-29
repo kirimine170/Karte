@@ -1,5 +1,7 @@
 # Karte MCP：ChatGPT／Grok Bot接続ガイド（限定試用）
 
+Grok Botから直接記録する場合は `record` 権限を付ける。[決定ログ v0.2 の設定と使い方](KARTE_DECISION_LOG_V0_2.md)
+
 ## 目的と現在の実装範囲
 
 KarteにすでにあるContext Core（ローカルMarkdown／根拠），決定ログ，MCPとAI別トークンを再利用する．
@@ -10,6 +12,9 @@ Workspace Sync／Resource Graphの完成や外部RAGの導入を待たず，AI�
 | `karte_search` | actorのpolicyで許可されたMarkdownと可視な決定を検索 | なし |
 | `karte_read` | 許可された`doc_id`・決定IDを読取 | なし |
 | `karte_propose_decision` | 機密の決定**候補**をレビュー待ちoutboxへ投入 | 採用しない |
+| `karte_record_decision` | メンバーの申告を添えて決定を記録 | 即時に記録する |
+| `karte_update_decision` | ファイルの版を確認して編集または撤回 | 即時に反映する |
+| `karte_decision_history` | 読み取りが許可された決定の履歴を表示 | なし |
 
 `--shared-context` を**明示した場合だけ**通常のMarkdownも対象とする．
 従来の `karte-mcp --agent-http 127.0.0.1:8791` と，
@@ -254,7 +259,7 @@ doc_id・SHA-256・出典を確認した．片方専用の資料はもう一方�
 
 ### ローカル自動処理で決定を採用する
 
-`--accept-decision` はWorkspaceにアクセスできる端末で実行するCLI操作で，Karte Context Policyの `human:local-human` のレビュー権限を使う．HTTP／STDIOのMCPツールは検索・読取・候補投稿に限られる．
+`--accept-decision` はWorkspaceにアクセスできる端末で実行するCLI操作で，Karte Context Policyの `human:local-human` のレビュー権限を使う．HTTP／STDIOのMCPから保留中の候補を採用することはできない．
 CLIは対話なしで採用するため，人間が採否を確認する試験ではKarteのレビュー画面を使う．
 自動処理では `KARTE_DATA_DIR` に対象Workspaceを設定し，保留中の候補IDを指定する．
 候補IDは `.mdsys/ephy/outbox/pending/` のファイル名から取得できる．
