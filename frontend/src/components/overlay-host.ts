@@ -1,10 +1,8 @@
 import { BaseComponent } from './component-base';
-import { useOverlayStore, useExportStore, useASRStore, useUIStore, useDocStore, useCustomCssStore } from '../stores/index';
+import { useOverlayStore, useExportStore, useASRStore, useUIStore, useDocStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { convertTimestampsToLinks } from '../utils/preview-audio';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 
 export class OverlayHost extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
@@ -416,19 +414,10 @@ export class OverlayHost extends BaseComponent {
             docStore.setMarkdownContent(content);
             docStore.clearUnsavedChanges();
 
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
-            const finalHtml = this.buildPreviewHtml(prepared, html);
-            docStore.setPreviewHtml(finalHtml);
+            await updateDocumentPreview(this.api);
         } catch (error) {
             console.error('Failed to load file after import:', error);
         }
-    }
-
-    private buildPreviewHtml(content: string, html: string): string {
-        const customCss = useCustomCssStore.getState().customCss;
-        const theme = useUIStore.getState().theme;
-        const withCss = applyCustomCssToHtml(content, html, customCss, theme);
-        return convertTimestampsToLinks(withCss);
     }
 
     private async refreshFileList(): Promise<void> {

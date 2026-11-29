@@ -1,12 +1,10 @@
 import { BaseComponent } from './component-base';
-import { useUIStore, useDocStore, useCustomCssStore, useBoardStore } from '../stores/index';
+import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
 import GraphModule from '../graph-d3';
 import type { BoardDocument, WailsAppAPI } from '../types/wails-api';
 import type { GraphData } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { convertTimestampsToLinks } from '../utils/preview-audio';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 
 export class GraphView extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
@@ -188,20 +186,11 @@ export class GraphView extends BaseComponent {
             docStore.clearUnsavedChanges();
 
             // プレビューを更新
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
-            const finalHtml = this.buildPreviewHtml(prepared, html);
-            docStore.setPreviewHtml(finalHtml);
+            await updateDocumentPreview(this.api);
         } catch (error) {
             console.error('Failed to load file:', error);
             useUIStore.getState().setStatusMessage('ファイルの読み込みに失敗しました', 3000);
         }
-    }
-
-    private buildPreviewHtml(content: string, html: string): string {
-        const customCss = useCustomCssStore.getState().customCss;
-        const theme = useUIStore.getState().theme;
-        const withCss = applyCustomCssToHtml(content, html, customCss, theme);
-        return convertTimestampsToLinks(withCss);
     }
 
     private applyBoardDocument(board: BoardDocument): void {
