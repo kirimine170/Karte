@@ -1,0 +1,10 @@
+{
+  "schema_version": "0.2",
+  "id_namespaces": {
+    "employee": {"label": "社員ID", "pattern": "^TEST[0-9]{4}$"}
+  },
+  "default_namespace": "employee",
+  "members": [
+    {"ids": {"employee": "TEST0001"}, "name": "テスト秘書", "kind": "invalid"}
+  ]
+}
