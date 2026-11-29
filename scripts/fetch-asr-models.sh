@@ -4,7 +4,8 @@ set -euo pipefail
 model_name="sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
 archive_name="${model_name}.tar.bz2"
 archive_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${archive_name}"
-archive_sha256="28044b67324f7f831689f0a3761473dd2ade380e93aa53f1dbcd479ef71c40d4"
+# sherpa-onnx release asset 781520826 repackaged the same pinned ONNX files.
+archive_sha256="b2365f521a4e68cef277d37add05e05688e087ebfd93435d53740125a96b24b0"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 project_root="$(cd "${script_dir}/.." && pwd)"
