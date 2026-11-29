@@ -11,6 +11,7 @@ import (
 
 const (
 	Version          = "0.1"
+	Version2         = "0.2"
 	IDPrefix         = "decision-"
 	Directory        = "content/.decision-log"
 	Decided          = "decided"
@@ -31,27 +32,50 @@ type Source struct {
 	SHA256 string `json:"sha256"`
 }
 
+const (
+	Unapproved   = "unapproved"
+	Approved     = "approved"
+	Rejected     = "rejected"
+	SelfDeclared = "self_declared"
+	Local        = "local"
+)
+
+type Approval struct {
+	State string `json:"state"`
+	At    string `json:"at"`
+	By    string `json:"by"`
+	Note  string `json:"note"`
+}
+
 type Record struct {
-	Version                string   `json:"schema_version"`
-	ID                     string   `json:"decision_id"`
-	Date                   string   `json:"date"`
-	Business               string   `json:"business"`
-	BusinessLabel          string   `json:"business_label,omitempty"`
-	Content                string   `json:"content"`
-	Status                 string   `json:"status"`
-	Decider                string   `json:"decider"`
-	Sources                []Source `json:"sources"`
-	Supersedes             string   `json:"supersedes"`
-	ReplacedBy             string   `json:"replaced_by"`
-	Confidence             string   `json:"confidence"`
-	Visibility             string   `json:"visibility"`
-	VisibilityTags         []string `json:"visibility_tags,omitempty"`
-	PublicationRestriction string   `json:"publication_restriction,omitempty"`
-	UpdatedAt              string   `json:"updated_at"`
+	Version                string      `json:"schema_version"`
+	ID                     string      `json:"decision_id"`
+	Date                   string      `json:"date"`
+	Business               string      `json:"business"`
+	BusinessLabel          string      `json:"business_label,omitempty"`
+	Content                string      `json:"content"`
+	Status                 string      `json:"status"`
+	Decider                string      `json:"decider"`
+	Sources                []Source    `json:"sources"`
+	Supersedes             string      `json:"supersedes"`
+	ReplacedBy             string      `json:"replaced_by"`
+	Confidence             string      `json:"confidence"`
+	Visibility             string      `json:"visibility"`
+	VisibilityTags         []string    `json:"visibility_tags,omitempty"`
+	PublicationRestriction string      `json:"publication_restriction,omitempty"`
+	UpdatedAt              string      `json:"updated_at"`
+	Title                  string      `json:"title,omitempty"`
+	Owner                  *MemberRef  `json:"owner,omitempty"`
+	ProposedBy             *MemberRef  `json:"proposed_by,omitempty"`
+	Participants           []MemberRef `json:"participants,omitempty"`
+	Related                []string    `json:"related,omitempty"`
+	Attribution            string      `json:"attribution,omitempty"`
+	Approval               *Approval   `json:"approval,omitempty"`
+	CreatedAt              string      `json:"created_at,omitempty"`
 }
 
 func (r Record) Validate() error {
-	if r.Version != Version || !ValidID(r.ID) {
+	if (r.Version != Version && r.Version != Version2) || !ValidID(r.ID) {
 		return fmt.Errorf("invalid decision identity")
 	}
 	if _, err := time.Parse(time.DateOnly, r.Date); err != nil {
@@ -108,6 +132,52 @@ func (r Record) Validate() error {
 		}
 	default:
 		return fmt.Errorf("invalid decision visibility")
+	}
+	return r.validateVersion()
+}
+
+func (r Record) validateVersion() error {
+	if r.Version == Version {
+		if r.Title != "" || r.Owner != nil || r.ProposedBy != nil || r.Participants != nil || r.Related != nil ||
+			r.Attribution != "" || r.Approval != nil || r.CreatedAt != "" {
+			return fmt.Errorf("decision attribution requires version 0.2")
+		}
+		return nil
+	}
+	if strings.TrimSpace(r.Title) == "" || utf8.RuneCountInString(r.Title) > 200 || r.Owner == nil || r.ProposedBy == nil ||
+		r.Attribution != SelfDeclared || r.Approval == nil || len(r.Participants) > 32 || len(r.Related) > 32 {
+		return fmt.Errorf("invalid version 0.2 decision fields")
+	}
+	if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
+		return fmt.Errorf("decision created_at must use RFC3339")
+	}
+	for _, member := range append([]MemberRef{*r.Owner, *r.ProposedBy}, r.Participants...) {
+		if err := member.validate(); err != nil {
+			return err
+		}
+	}
+	for _, link := range r.Related {
+		if strings.TrimSpace(link) != link || link == "" || utf8.RuneCountInString(link) > 256 ||
+			strings.ContainsAny(link, "\r\n\x00") || (strings.Contains(link, "://") && !ValidSourceURL(link)) {
+			return fmt.Errorf("invalid related decision reference")
+		}
+	}
+	return r.Approval.validate()
+}
+
+func (a Approval) validate() error {
+	switch a.State {
+	case Unapproved, Approved, Rejected:
+	default:
+		return fmt.Errorf("invalid decision approval state")
+	}
+	if a.At != "" {
+		if _, err := time.Parse(time.RFC3339, a.At); err != nil {
+			return fmt.Errorf("decision approval time must use RFC3339")
+		}
+	}
+	if (a.By != "" && !validLabel(a.By)) || utf8.RuneCountInString(a.Note) > 1000 {
+		return fmt.Errorf("invalid decision approval reviewer or note")
 	}
 	return nil
 }

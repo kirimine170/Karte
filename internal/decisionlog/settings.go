@@ -150,6 +150,9 @@ func (s Settings) publicationPairs() [][2]string {
 }
 
 func mentionsBusiness(record Record, name string) bool {
-	text := normalizeName(record.Business + " " + record.BusinessLabel + " " + record.Content)
-	return strings.Contains(text, normalizeName(name))
+	text := record.Business + " " + record.BusinessLabel + " " + record.Content
+	if record.Title != "" {
+		text += " " + record.Title
+	}
+	return strings.Contains(normalizeName(text), normalizeName(name))
 }
