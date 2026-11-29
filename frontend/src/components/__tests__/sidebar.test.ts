@@ -100,6 +100,22 @@ describe('Sidebar', () => {
         expectLogContainsSequence([{ component: 'Sidebar', action: 'file-select' }]);
     });
 
+    it('keeps the same listeners and cleanup functions across 100 refreshes', async () => {
+        sidebar.init();
+        await Promise.resolve();
+        const cleanup = [...sidebar['unsubscribe']];
+        const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+
+        for (let i = 0; i < 100; i++) {
+            await sidebar.refreshFileList();
+        }
+
+        expect(add).not.toHaveBeenCalled();
+        expect(sidebar['unsubscribe']).toEqual(cleanup);
+        sidebar.destroy();
+        expect(sidebar['unsubscribe']).toHaveLength(0);
+    });
+
     it('reflects external additions and deletions without replacing unsaved edits or the search', async () => {
         sidebar.init();
         const button = document.getElementById('fileListRefreshBtn') as HTMLButtonElement;

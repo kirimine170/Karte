@@ -74,7 +74,7 @@ export async function updateAudioPlayerFromContent(
     }
 }
 
-export function setupTimestampLinkHandlers(iframe: HTMLIFrameElement): void {
+export function setupTimestampLinkHandlers(iframe: HTMLIFrameElement, signal?: AbortSignal): void {
     const doc = iframe.contentDocument;
     if (!doc) {
         return;
@@ -92,5 +92,5 @@ export function setupTimestampLinkHandlers(iframe: HTMLIFrameElement): void {
         }
         const parent = iframe.contentWindow?.parent;
         parent?.dispatchEvent(new CustomEvent('karte-timestamp-click', { detail: { timestamp } }));
-    });
+    }, { signal });
 }

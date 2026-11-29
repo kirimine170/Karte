@@ -16,7 +16,7 @@ const MERMAID_CDN = 'https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js';
 const KATEX_CSS = 'https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css';
 const KATEX_JS = 'https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.js';
 
-export function writePreviewFrame(iframe: HTMLIFrameElement, html: string): void {
+export function writePreviewFrame(iframe: HTMLIFrameElement, html: string, signal: AbortSignal): void {
     const doc = iframe.contentDocument;
     if (!doc) {
         return;
@@ -30,21 +30,22 @@ export function writePreviewFrame(iframe: HTMLIFrameElement, html: string): void
         win.__karteMermaidReady = false;
         win.__karteKaTeXReady = false;
     }
-    schedulePreviewEnhancers(iframe);
-    setupTimestampLinkHandlers(iframe);
+    schedulePreviewEnhancers(iframe, signal);
+    setupTimestampLinkHandlers(iframe, signal);
 }
 
-function schedulePreviewEnhancers(iframe: HTMLIFrameElement): void {
+function schedulePreviewEnhancers(iframe: HTMLIFrameElement, signal: AbortSignal): void {
     const win = iframe.contentWindow as PreviewWindow | null;
     const doc = iframe.contentDocument;
     if (!win || !doc) {
         return;
     }
     // Let synchronous scripts attach first.
-    setTimeout(() => {
-        ensureKaTeX(doc, win);
-        ensureMermaid(doc, win);
+    const timer = setTimeout(() => {
+        ensureKaTeX(doc, win, signal);
+        ensureMermaid(doc, win, signal);
     }, 0);
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 }
 
 function ensureMermaidKaTeXStyles(doc: Document): void {
@@ -77,7 +78,7 @@ function ensureMermaidKaTeXStyles(doc: Document): void {
     doc.head?.appendChild(style);
 }
 
-function ensureKaTeX(doc: Document, win: PreviewWindow): void {
+function ensureKaTeX(doc: Document, win: PreviewWindow, signal: AbortSignal): void {
     if (!doc.querySelector(`link[href*="katex"]`)) {
         const link = doc.createElement('link');
         link.rel = 'stylesheet';
@@ -90,23 +91,14 @@ function ensureKaTeX(doc: Document, win: PreviewWindow): void {
         return;
     }
 
-    if (!doc.querySelector(`script[src*="katex"]`)) {
-        const script = doc.createElement('script');
+    const existing = doc.querySelector<HTMLScriptElement>('script[src*="katex"]');
+    const script = existing ?? doc.createElement('script');
+    script.addEventListener('load', () => renderKaTeX(doc, win), { signal, once: true });
+    if (!existing) {
         script.src = KATEX_JS;
         script.async = true;
-        script.onload = () => renderKaTeX(doc, win);
         doc.head?.appendChild(script);
-    } else {
-        waitForKaTeX(win, () => renderKaTeX(doc, win));
     }
-}
-
-function waitForKaTeX(win: PreviewWindow, callback: () => void): void {
-    if (win.katex) {
-        callback();
-        return;
-    }
-    setTimeout(() => waitForKaTeX(win, callback), 50);
 }
 
 function renderKaTeX(doc: Document, win: PreviewWindow): void {
@@ -137,32 +129,23 @@ function renderKaTeX(doc: Document, win: PreviewWindow): void {
     });
 }
 
-function ensureMermaid(doc: Document, win: PreviewWindow): void {
+function ensureMermaid(doc: Document, win: PreviewWindow, signal: AbortSignal): void {
     if (win.mermaid) {
-        renderMermaid(doc, win);
+        renderMermaid(doc, win, signal);
         return;
     }
 
-    if (!doc.querySelector(`script[src*="mermaid"]`)) {
-        const script = doc.createElement('script');
+    const existing = doc.querySelector<HTMLScriptElement>('script[src*="mermaid"]');
+    const script = existing ?? doc.createElement('script');
+    script.addEventListener('load', () => renderMermaid(doc, win, signal), { signal, once: true });
+    if (!existing) {
         script.src = MERMAID_CDN;
         script.async = true;
-        script.onload = () => renderMermaid(doc, win);
         doc.head?.appendChild(script);
-    } else {
-        waitForMermaid(win, () => renderMermaid(doc, win));
     }
 }
 
-function waitForMermaid(win: PreviewWindow, callback: () => void): void {
-    if (win.mermaid) {
-        callback();
-        return;
-    }
-    setTimeout(() => waitForMermaid(win, callback), 50);
-}
-
-function renderMermaid(doc: Document, win: PreviewWindow): void {
+function renderMermaid(doc: Document, win: PreviewWindow, signal: AbortSignal): void {
     if (!win.mermaid || win.__karteMermaidReady) {
         return;
     }
@@ -181,11 +164,11 @@ function renderMermaid(doc: Document, win: PreviewWindow): void {
         sequence: { htmlLabels: true },
     });
     Promise.resolve(win.mermaid.run({ nodes })).finally(() => {
+        if (signal.aborted) return;
         // KaTeX might appear inside Mermaid HTML labels.
         renderKaTeX(doc, win);
-        requestAnimationFrame(() => {
-            resizeMermaidLabels(doc);
-        });
+        const frame = requestAnimationFrame(() => resizeMermaidLabels(doc));
+        signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
     });
 }
 

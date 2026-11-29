@@ -34,6 +34,9 @@ export class EditorLayout extends BaseComponent {
     private cursorOffset?: number;
     private previewDropTarget: HTMLElement | null = null;
     private previewDropHandlersBound = false;
+    private previewDropDoc: Document | null = null;
+    private previewDrop: AbortController | null = null;
+    private previewFrame: AbortController | null = null;
     private previewDragDepth = 0;
     private lastPreviewDropTs = 0;
     private recordingBtn: HTMLButtonElement | null = null;
@@ -416,6 +419,7 @@ export class EditorLayout extends BaseComponent {
                         this.previewPath = undefined;
                         this.cursorOffset = undefined;
                         this.previewFollow.reset();
+                        this.previewFrame?.abort();
                         const isPdf = state.currentPath.toLowerCase().endsWith('.pdf');
                         this.setPdfMode(isPdf);
                         this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
@@ -609,14 +613,20 @@ export class EditorLayout extends BaseComponent {
         const previousDoc = this.preview.contentDocument;
         const restoreTop = this.previewPath === path && previousDoc && supportsPreviewFollow(path, previousDoc)
             ? previousDoc.scrollingElement?.scrollTop : undefined;
-        writePreviewFrame(this.preview, state.previewHtml);
+        this.previewFrame?.abort();
+        const PreviewAbort = this.preview.contentDocument.defaultView?.AbortController ?? AbortController;
+        this.previewFrame = new PreviewAbort();
+        this.previewDrop?.abort();
+        this.previewDropDoc = null;
+        const { signal } = this.previewFrame;
+        writePreviewFrame(this.preview, state.previewHtml, signal);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
         // Textarea values and selection offsets use LF, even when the file does not.
         this.previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
-        if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop);
+        if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop, signal);
         if (doc && this.previewLinks) {
-            setupPreviewLinks(doc, path, this.previewLinks);
+            setupPreviewLinks(doc, path, this.previewLinks, signal);
         }
         this.setupPreviewDropHandlers();
     }
@@ -633,12 +643,16 @@ export class EditorLayout extends BaseComponent {
 
         if (!this.previewDropHandlersBound) {
             this.previewDropHandlersBound = true;
-            this.preview.addEventListener('load', () => this.setupPreviewDropHandlersInternal());
-            this.preview.addEventListener('dragover', (e) => this.handlePreviewDragOver(e));
-            this.preview.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-element'));
+            this.unsubscribe.push(
+                this.addEventListener(this.preview, 'load', () => this.setupPreviewDropHandlersInternal()),
+                this.addEventListener(this.preview, 'dragover', (e) => this.handlePreviewDragOver(e)),
+                this.addEventListener(this.preview, 'drop', (e) => this.handlePreviewDrop(e, 'iframe-element'))
+            );
             if (this.previewBody) {
-                this.previewBody.addEventListener('dragover', (e) => this.handlePreviewDragOver(e));
-                this.previewBody.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-element'));
+                this.unsubscribe.push(
+                    this.addEventListener(this.previewBody, 'dragover', (e) => this.handlePreviewDragOver(e)),
+                    this.addEventListener(this.previewBody, 'drop', (e) => this.handlePreviewDrop(e, 'iframe-element'))
+                );
             }
             this.bindPreviewDragState();
         }
@@ -650,17 +664,18 @@ export class EditorLayout extends BaseComponent {
 
     private setupPreviewDropHandlersInternal(): void {
         const iframeDoc = this.preview?.contentDocument || this.preview?.contentWindow?.document;
-        if (!iframeDoc) {
-            return;
-        }
-        const flaggedDoc = iframeDoc as Document & { __kartePreviewDropSetup?: boolean };
-        if (flaggedDoc.__kartePreviewDropSetup) {
-            return;
-        }
-        flaggedDoc.__kartePreviewDropSetup = true;
+        if (iframeDoc === this.previewDropDoc) return;
 
-        iframeDoc.addEventListener('dragover', (e) => this.handlePreviewDragOver(e));
-        iframeDoc.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-doc'));
+        this.previewDrop?.abort();
+        this.previewDrop = null;
+        this.previewDropDoc = iframeDoc ?? null;
+        if (!iframeDoc) return;
+
+        const PreviewAbort = iframeDoc.defaultView?.AbortController ?? AbortController;
+        this.previewDrop = new PreviewAbort();
+        const { signal } = this.previewDrop;
+        iframeDoc.addEventListener('dragover', (e) => this.handlePreviewDragOver(e), { signal });
+        iframeDoc.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-doc'), { signal });
     }
 
     private setBoardReadOnly(isBoard: boolean): void {
@@ -1657,6 +1672,12 @@ export class EditorLayout extends BaseComponent {
     destroy(): void {
         this.previewRequest++;
         this.previewFollow.cancel();
+        this.previewFrame?.abort();
+        this.previewFrame = null;
+        this.previewDrop?.abort();
+        this.previewDrop = null;
+        this.previewDropDoc = null;
+        this.previewDropHandlersBound = false;
         this.clearPdf();
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
