@@ -457,3 +457,48 @@ func (s *ExperimentEvidenceStore) WriteEvidence(candidateID string, entries map[
 	}
 	return syncEvidenceDirectory(root)
 }
+
+// ReadFigureEvidence snapshots screenshot bytes from the candidate's verified
+// evidence set for the reviewed canonical write.
+func (s *ExperimentEvidenceStore) ReadFigureEvidence(proposal Proposal) (map[string][]byte, error) {
+	if err := proposal.Validate(); err != nil {
+		return nil, err
+	}
+	root, err := s.openManaged(false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	candidate, err := openEvidenceDirectory(root, proposal.CandidateID)
+	if err != nil {
+		return nil, err
+	}
+	defer candidate.Close()
+	if err := verifyEvidenceDirectory(candidate, proposal.CandidateID, proposal.experimentEvidence()); err != nil {
+		return nil, err
+	}
+	images := make(map[string][]byte)
+	total := 0
+	for _, ref := range proposal.SourceRefs {
+		if ref.MediaType == "" {
+			continue
+		}
+		raw, err := readProducerRootFile(candidate, ref.Reference, MaxExperimentFigureBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read figure %s: %w", ref.Reference, err)
+		}
+		total += len(raw)
+		if total > maxFigureTotal {
+			return nil, fmt.Errorf("experiment figures exceed total size limit")
+		}
+		media, err := screenshotMedia(raw)
+		if err != nil {
+			return nil, fmt.Errorf("figure %s: %w", ref.Reference, err)
+		}
+		if media != ref.MediaType || SHA256Bytes(raw) != ref.SHA256 {
+			return nil, fmt.Errorf("figure %s: screenshot media or SHA-256 mismatch", ref.Reference)
+		}
+		images[ref.Reference] = raw
+	}
+	return images, nil
+}
