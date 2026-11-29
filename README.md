@@ -4,7 +4,7 @@ Markdownを正本に、CSVを@importで取り込み、ライブプレビュー�
 
 ## 概要
 
-Karteは、Wailsフレームワークを使用して開発されたクロスプラットフォームのMarkdownエディターです。デスクトップアプリケーションとして、快適なMarkdown編集環境を提供します。
+Karteは、Wails v2を使用して開発されたクロスプラットフォームのMarkdownエディターです。デスクトップアプリケーションとして、快適なMarkdown編集環境を提供します。
 
 ## 機能
 
@@ -13,8 +13,7 @@ Karteは、Wailsフレームワークを使用して開発されたクロスプ�
 - **ライブプレビュー**: Markdownの編集と同時にリアルタイムでプレビューを表示
 - **CSVインポート**: `@import`ディレクティブを使用してCSVファイルをMarkdownに取り込み
 - **テーマ対応**: Light、Dark、High Contrastの3つのテーマをサポート
-- **ファイル管理**: content/ディレクトリ内のMarkdownファイルをサイドバーで管理
-- **ネイティブUI**: 各プラットフォームのネイティブメニューとダイアログ（将来実装予定）
+- **ファイル管理**: データフォルダー内の `content/` にあるMarkdownファイルをサイドバーで管理
 - **クロスプラットフォーム**: Windows、macOS、Linuxで動作
 
 ## Instagram・コルクボード・会計
@@ -25,14 +24,16 @@ Karteは、Wailsフレームワークを使用して開発されたクロスプ�
 
 ### 前提条件
 
-- Go 1.25.0（`go.mod`を正本とする）
-- Node.js 22.22.2（`.node-version`を正本とする）
-- Wails CLI v2
+- Go 1.25.0（[go.mod](go.mod)を正本とする）
+- Node.js 22.22.2（[.node-version](.node-version)を正本とする）
+- Wails CLI v2（Go側のWails依存と同じバージョンを使います）
 
 ### Wails CLIのインストール
 
 ```bash
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
+# リポジトリのルートで実行
+wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
 ```
 
 ### Windows 向けの設定
@@ -70,10 +71,9 @@ go run ./cmd/buildmatrix --targets windows
 
 ### 開発モード
 
-開発中は以下のコマンドで開発モードを起動できます：
+リポジトリのルートで以下を実行します。
 
 ```bash
-cd karte-desktop
 wails dev
 ```
 
@@ -83,18 +83,18 @@ wails dev
 
 ### アプリケーションの使用
 
-1. **プロジェクトの初期化**
-   - Windowsでは`%LOCALAPPDATA%\Karte\karte_data`、macOS／Linuxでは従来どおりアプリケーション隣接の`karte_data`を使用します
-   - `KARTE_DATA_DIR`を設定すると保存先を明示的に上書きできます
-   - Ephy同梱版ではアプリ隣接の`.karte-data-dir`を読み，環境変数がない手動再起動でも同じPersonal Context保管庫を再度開きます
-   - `content/`ディレクトリにMarkdownファイルを配置してください
+以下のファイルパスはデータフォルダーからの相対パスです。
+
+1. **データフォルダーの準備**
+   - 起動時にデータフォルダーを初期化します。保存先は[データフォルダー](#データフォルダー)を参照してください。
+   - データフォルダー内の `content/` にMarkdownファイルを配置してください。
 
 2. **ファイルの編集**
+   - 新しい文書はツールバーの「新規」から作成
    - サイドバーから編集したいMarkdownファイルを選択
    - 左側のエディターでMarkdownを編集
    - 右側にリアルタイムでプレビューが表示されます
    - Ephyなどが追加・削除したファイルは，左上の「一覧を更新」で再起動せず反映できます．検索条件・選択中のファイル・未保存の編集内容は保持します．本文を読み直す場合は，一覧から対象ファイルを選び直してください．
-   - 一覧の更新処理は`Sidebar.refreshFileList()`に集約しています．今回は明示ボタンと既存のapp内イベントから利用し，Ephyからの自動呼出しや外部APIは今後の拡張です．
 
 3. **保存**
    - `Ctrl/Cmd+S`でファイルを保存
@@ -105,12 +105,12 @@ wails dev
    - Light、Dark、High Contrastが利用可能
 
 5. **音声メモの取り込み**
-   - アプリ画面に WAV / MP3 / M4A をドラッグ＆ドロップすると `karte_data/data/audio/` に自動コピー
+   - アプリ画面に WAV / MP3 / M4A をドラッグ＆ドロップすると `data/audio/` に自動コピー
    - 取り込み状況は右上ステータスに表示されます
 
 6. **文字起こし（ASR）**
-   - `karte_data/data/asr/config.json` を有効化してモデルパスを記入すると、取り込み直後に自動で文字起こし
-   - 生成された Markdown は `karte_data/content/transcripts/` 以下に保存され、音声ファイルへのリンクを含みます
+   - `data/asr/config.json` を有効化してモデルパスを記入すると、取り込み直後に自動で文字起こし
+   - 生成された Markdown は `content/transcripts/` 以下に保存され、音声ファイルへのリンクを含みます
 
 ### RAG 評価
 
@@ -135,13 +135,15 @@ python -m unittest scripts.test_rag_poc
 
 ### ASR 設定手順
 
+モデルと設定ファイルのパスはデータフォルダーからの相対パスです。
+
 1. **モデルファイルの配置**
    - main／manual buildとWindows releaseでは`./scripts/fetch-asr-models.sh`が固定したsherpa-onnx release assetを取得し，archiveと3つのONNX fileをSHA-256で検証して初期templateへ配置
    - ローカルで配布成果物を作る場合も，build前に同じscriptを一度実行
-   - Encoder/Decoder/Joiner 形式の Transducer モデル、または Zipformer CTC モデルを `karte_data/data/asr/` などに配置
+   - Encoder/Decoder/Joiner 形式の Transducer モデル、または Zipformer CTC モデルを `data/asr/` などに配置
 
 2. **設定ファイルの編集**
-   - `karte_data/data/asr/config.json` に以下を設定
+   - `data/asr/config.json` に以下を設定
      - `enabled`: `true`
      - `model.tokens` および各モデルファイルパス（相対パス可）
      - `sampleRate` は 16000 を推奨
@@ -156,49 +158,46 @@ python -m unittest scripts.test_rag_poc
 
 ## プロジェクト構成
 
+```text
+Karte/
+├── main.go         # Wailsの起動
+├── app.go          # ファイル編集などのデスクトップ機能
+├── frontend/       # 画面、TypeScript、テスト
+├── internal/
+│   ├── site/        # Markdownからのサイト生成
+│   ├── canonical/   # 文書へのアクセス
+│   ├── runtimepath/ # データフォルダーの解決
+│   ├── contextcore/ # Personal Contextの処理
+│   ├── decisionlog/ # 決定事項ログ
+│   ├── ephyoutbox/  # Ephyとのファイルの受け渡し
+│   ├── accounting/  # 会計
+│   └── asr/         # 文字起こし
+├── cmd/             # ビルド、MCP、評価などのコマンド
+├── architecture/    # 設計文書と判断の記録
+├── schemas/         # 連携データのスキーマ
+├── templates/       # 配布時に使う初期データと設定
+├── build/           # ビルド対象の定義（targets.json）
+└── wails.json       # Wailsの設定
 ```
-karte-desktop/
-├── app.go                 # Wailsアプリケーションのメインロジック
-├── main.go               # アプリケーションエントリーポイント
-├── frontend/             # フロントエンド（HTML/CSS/TypeScript）
-│   ├── index.html       # メインUI
-│   └── src/main.ts      # TypeScriptエントリーポイント
-├── internal/            # 内部パッケージ
-│   ├── site/           # Markdownレンダリング
-│   └── sync/           # ファイル同期（将来のgit統合用）
-├── build/              # ビルド出力
-└── wails.json         # Wails設定ファイル
-```
 
-## ディレクトリ構造
+### データフォルダー
 
-- `content/` … Markdownファイル（文書の正本）
-- `data/` … CSVファイル等のデータ
-- `themes/default/` … レイアウトや共通CSS
-- `public/` … ビルドされたHTMLファイル
-- `.mdsys/` … システム領域（index、drafts等）
+配布版の既定の保存先はWindowsでは `%LOCALAPPDATA%\Karte\karte_data`、macOS／Linuxではアプリと同じ場所にある `karte_data/` です。通常の起動ではアプリの隣にある `.karte-data-dir` が既定の保存先より優先されます。Ephy同梱版では、このファイルを使って手動での再起動後も同じ保管庫を開きます。
 
-AI共有実験：認証済みのChatGPT／Grok Bot向けに `karte-mcp --shared-context` を追加した．既定のDecision MCPは変更せず，明示オプトイン時だけ許可されたWorkspace Markdownも検索・読取できる．アカウント接続，最小権限ポリシー，トンネル構成は [ChatGPT／Grok MCP接続ガイド](architecture/CHATGPT_GROK_KARTE_MCP_QUICKSTART.md) を参照．
+開発時に実行ファイルが `build/bin/` にあり、起動時の作業ディレクトリに `karte_data/` があれば、そのフォルダーを優先します。起動方法を問わず、環境変数 `KARTE_DATA_DIR` で保存先を明示できます。
 
-Ephy連携V1では`.mdsys/ephy/outbox`をreview済みfile exchangeに使用する．Ephyは`content`をread-onlyで参照し，Karteの`Ephy候補`画面で明示的に採用したproposalだけが既存`SaveFile`経路からcanonical Markdownへ反映される．contractと障害回復手順は[`Karte–Ephy reviewed outbox V1`](architecture/KARTE_EPHY_OUTBOX.md)を参照する．
+以下は実行時のデータフォルダーの中に作られます。配布用の初期データは [templates/karte_data_template](templates/karte_data_template) にあります。
+
+- `content/` に文書の正本となるMarkdownを置きます。
+- `data/` にCSV、音声、画像などを置きます。
+- `themes/default/` にレイアウトやCSSを置きます。
+- `public/` に生成したHTMLを出力します。
+- `.mdsys/` に索引やEphyの受け渡しデータなどを保存します。
 
 ## キーボードショートカット
 
-- `Ctrl/Cmd+S`: ファイル保存
-- `Ctrl/Cmd+N`: 新規ファイル（将来実装予定）
-- `Ctrl/Cmd+O`: ファイルを開く（将来実装予定）
-- `Ctrl/Cmd+T`: テーマ切り替え（将来実装予定）
-- `Ctrl/Cmd+P`: プレビュー切り替え（将来実装予定）
-
-## 将来の予定
-
-- **ネイティブメニュー**: 各プラットフォームのネイティブメニューとダイアログの実装
-- **Git統合**: ファイル共有機能をgitベースで実装
-- **検索API**: ファイル名検索→@import挿入機能
-- **差分ビルド**: 依存グラフによる効率的なビルド
-- **Marp連携**: 外部marp-cliとの連携
-- **CSVフィルタ・集計**: より高度なCSV処理機能
-- **ACLメタデータ**: アクセス制御の統合管理
+- `Ctrl/Cmd+S` で編集中のファイルを保存します。
+- PDFを表示しているときは、入力欄からフォーカスを外すと左右の矢印キーでページを移動できます。
 
 ## 開発者向け情報
 
@@ -208,29 +207,37 @@ Karte v1.0.0の公開可否は，[v1.0 release criteria](RELEASE_CRITERIA_V1.md)
 
 ### アーキテクチャ
 
-- **バックエンド**: Go + Wails v2
-- **フロントエンド**: TypeScript + HTML/CSS
-- **Markdown処理**: Goldmark
-- **ビルドシステム**: Wails CLI
+- **バックエンド**はGoとWails v2で動きます。WailsがGoのメソッドとイベントを画面につなぎます。静的サイトのHTMLはKarte Rendererで生成します。
+- **フロントエンド**はTypeScriptとHTML/CSSで画面を構成し、Viteでビルドします。デスクトップ版には、ビルドした `frontend/dist/` が実行ファイルに組み込まれます。
+- **文書とデータ**の正本はデータフォルダーのMarkdownです。CSV、音声、索引なども同じフォルダーで管理します。設計文書はリポジトリの [architecture/](architecture/) にあります。
+
+GoとNode.jsのバージョンは、それぞれ [go.mod](go.mod) と [.node-version](.node-version) に合わせます。Wailsはv2を使い、依存とCLIのバージョンをそろえます。READMEや設計文書には、秘密情報、認証情報、本番データ、実環境の `policy.json` の内容を書きません。
+
+関連文書
+
+- 決定事項ログの仕様。[決定事項ログ v0.2](architecture/KARTE_DECISION_LOG_V0_2.md)
+- 許可された文書をAIから検索・閲覧するための接続手順。Workspaceの文書を共有するには `karte-mcp --shared-context` の明示指定が必要です。[ChatGPT／Grok MCP接続ガイド](architecture/CHATGPT_GROK_KARTE_MCP_QUICKSTART.md)
+- Ephyの候補を確認し、採用した内容をMarkdownに反映する手順と障害回復。[KarteとEphyのoutbox仕様](architecture/KARTE_EPHY_OUTBOX.md)
+- 設計上の判断と理由。[ADR一覧](architecture/adr/README.md)
 
 ### テストの実行と推奨フロー
 
-1. **Go**: バックエンドのユニットテスト。
+1. **Go**のテストをリポジトリのルートで実行します。初回は、Goが埋め込む `frontend/dist/` を作るためにフロントエンドをビルドします。
    ```bash
+   npm --prefix frontend ci
+   VITE_USE_WAILS_STUBS=true npm --prefix frontend run build
    go test ./...
    ```
-2. **Node (フロントエンド)**: Viteで提供されるユニット/コンポーネントテスト（追加する場合は `package.json` にテストスクリプトを用意）。
+2. **フロントエンド**の型チェックとVitestを実行します。依存関係は手順1の `npm ci` で準備します。
    ```bash
    cd frontend
-   npm install
-   npm run test
+   npm run typecheck
+   npm test -- --run
    ```
-3. **Playwright**: E2Eテスト。事前に Playwright をセットアップし、ブラウザをインストールしておきます。
+3. **Playwright**でブラウザーのE2Eテストを実行します。引き続き `frontend/` で実行します。通常のE2E設定では、Wailsの代わりにテスト用のスタブを使ってViteを起動します。
    ```bash
-   cd frontend
-   npm install
-   npx playwright install --with-deps
-   npx playwright test
+   npx playwright install --with-deps chromium
+   npm run e2e
    ```
 
 推奨フローは「Go → Node → Playwright」の順で、ユニットテストから E2E まで段階的に確認します。バックエンドとフロントエンドでインターフェイスが変わった場合、該当レイヤーのテストを優先的に更新してから次の層へ進めます。
@@ -250,7 +257,7 @@ Karte v1.0.0の公開可否は，[v1.0 release criteria](RELEASE_CRITERIA_V1.md)
 
 ### カスタマイズ
 
-- テーマの追加: `frontend/index.html`のCSS変数を編集
+- テーマの追加: `frontend/src/ui.css`のCSS変数を編集
 - 機能の追加: `app.go`にWailsバインディングメソッドを追加
 - UIの変更: `frontend/index.html`と`frontend/src/main.ts`を編集
 
