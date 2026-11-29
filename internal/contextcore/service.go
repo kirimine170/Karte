@@ -20,24 +20,25 @@ import (
 const maxCanonicalDocumentBytes = 2 * 1024 * 1024
 
 type indexedDocument struct {
-	DecisionStatus string
-	DocID          string
-	Title          string
-	Project        string
-	Kind           string
-	Tags           []string
-	Sensitivity    string
-	RelativePath   string
-	UpdatedAt      string
-	SHA256         string
-	Body           string
-	Provenance     []ProvenanceRef
+	DecisionStatus  string
+	DecisionVersion string
+	DocID           string
+	Title           string
+	Project         string
+	Kind            string
+	Tags            []string
+	Sensitivity     string
+	RelativePath    string
+	UpdatedAt       string
+	SHA256          string
+	Body            string
+	Provenance      []ProvenanceRef
 }
 
 type Service struct {
-	dataRoot          string
-	contentRoot       string
-	decisionRecipient string
+	dataRoot                      string
+	contentRoot                   string
+	decisionRecipient             string
 	includeCanonicalWithRecipient bool
 }
 
@@ -112,11 +113,15 @@ func (service *Service) Search(request Request, policy Policy) ([]SearchResult, 
 	results := make([]SearchResult, 0, len(ranked))
 	for _, item := range ranked {
 		document := item.document
+		var body string
+		if document.DecisionVersion == decisionlog.Version2 {
+			body = document.Body
+		}
 		results = append(results, SearchResult{
 			DocID: document.DocID, Title: document.Title, Project: document.Project, Kind: document.Kind,
 			Tags: document.Tags, Sensitivity: document.Sensitivity, RelativePath: document.RelativePath,
 			UpdatedAt: document.UpdatedAt, SHA256: document.SHA256,
-			Snippet: searchSnippet(document, request.Query.Text), Score: item.score, Provenance: document.Provenance,
+			Snippet: searchSnippet(document, request.Query.Text), Body: body, Score: item.score, Provenance: document.Provenance,
 		})
 	}
 	return results, diagnostics, "ok", nil
