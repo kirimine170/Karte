@@ -6,7 +6,6 @@ import type { GraphData } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { applyCustomCssToHtml } from '../utils/custom-css';
 import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { writePreviewFrame } from '../utils/preview-frame';
 import { convertTimestampsToLinks } from '../utils/preview-audio';
 
 export class GraphView extends BaseComponent {
@@ -192,12 +191,6 @@ export class GraphView extends BaseComponent {
             const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
             const finalHtml = this.buildPreviewHtml(prepared, html);
             docStore.setPreviewHtml(finalHtml);
-
-            // iframeに反映
-            const preview = document.getElementById('preview') as HTMLIFrameElement;
-            if (preview) {
-                writePreviewFrame(preview, finalHtml);
-            }
         } catch (error) {
             console.error('Failed to load file:', error);
             useUIStore.getState().setStatusMessage('ファイルの読み込みに失敗しました', 3000);

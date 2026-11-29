@@ -5,6 +5,7 @@ import { eventLogger } from '../utils/event-logger';
 import { applyCustomCssToHtml } from '../utils/custom-css';
 import { renderMarkdownPreview } from '../utils/preview-renderer';
 import { writePreviewFrame } from '../utils/preview-frame';
+import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
 import { convertTimestampsToLinks, updateAudioPlayerFromContent } from '../utils/preview-audio';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PdfLife } from './pdf-life';
@@ -58,7 +59,7 @@ export class EditorLayout extends BaseComponent {
     private pdfBindingBtn: HTMLButtonElement | null = null;
     private pdfBindingMenu: HTMLElement | null = null;
 
-    constructor(api: WailsAppAPI, parent?: HTMLElement) {
+    constructor(api: WailsAppAPI, parent?: HTMLElement, private previewLinks?: PreviewLinks) {
         super(parent);
         this.api = api;
     }
@@ -362,10 +363,13 @@ export class EditorLayout extends BaseComponent {
     }
 
     private subscribeToStores(): void {
-        // UI Store - レイアウトの表示/非表示
+        const previewStatus = document.getElementById('previewStatus');
         this.unsubscribe.push(
-            useUIStore.subscribe((state) => {
+            useUIStore.subscribe((state, previous) => {
                 this.updateLayout(state);
+                if (previewStatus && state.statusMessage !== previous.statusMessage) {
+                    previewStatus.textContent = state.statusMessage === missingDocumentMessage ? state.statusMessage : '';
+                }
             })
         );
 
@@ -521,8 +525,6 @@ export class EditorLayout extends BaseComponent {
             const { prepared, html } = await renderMarkdownPreview(content, this.api, currentPath);
             const finalHtml = this.buildPreviewHtml(prepared, html);
             useDocStore.getState().setPreviewHtml(finalHtml);
-            this.updatePreviewFrame(finalHtml);
-            this.updateAudioPlayer(content);
         } catch (error) {
             console.error('Failed to update preview:', error);
         }
@@ -533,7 +535,16 @@ export class EditorLayout extends BaseComponent {
             return;
         }
         writePreviewFrame(this.preview, html);
+        const doc = this.preview.contentDocument;
+        if (doc && this.previewLinks) {
+            setupPreviewLinks(doc, useDocStore.getState().currentPath, this.previewLinks);
+        }
         this.setupPreviewDropHandlers();
+    }
+
+    scrollPreviewToHeading(heading: string): void {
+        const doc = this.preview?.contentDocument;
+        if (doc) scrollToPreviewHeading(doc, heading);
     }
 
     private setupPreviewDropHandlers(): void {
