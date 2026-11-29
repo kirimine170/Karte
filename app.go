@@ -93,7 +93,7 @@ type App struct {
 	syncManager      *syncpkg.SyncManager
 	vcs              *gitvcs.VCS
 	asrService       *asr.Service
-	realtimeService  *asr.RealtimeService // For real-time ASR with partial text support
+	realtimeService  realtimeRecognizer // For real-time ASR with partial text support
 	asrInitDone      chan struct{}
 	asrMu            sync.Mutex
 	lifetime         appLifetime
@@ -6962,6 +6962,13 @@ func (a *App) resolveLinkTarget(link LinkInfo, currentFile string) string {
 	}
 }
 
+type realtimeRecognizer interface {
+	ProcessAudio([]float32) (string, string, bool)
+	Flush() string
+	Reset()
+	Close()
+}
+
 // recordingSegment holds state for a single speech segment during recording
 type recordingSegment struct {
 	samples          []float32
@@ -7211,7 +7218,7 @@ func (a *App) processRecordingSamples(ctx context.Context, segmentIndex *int) {
 	a.logInfo("[Recording] Processing goroutine started")
 	defer a.logInfo("[Recording] Processing goroutine finished (defer)")
 
-	chunkSize := 160                // 10ms @ 16kHz
+	chunkSize := audio.RecordingFrameSize
 	maxSegmentSamples := 16000 * 15 // 15 seconds max
 	processedSamples := 0
 
@@ -7224,173 +7231,174 @@ func (a *App) processRecordingSamples(ctx context.Context, segmentIndex *int) {
 		}
 	}()
 
-	for {
+	for stopping := false; !stopping; {
 		select {
 		case <-ctx.Done():
 			return
 		case <-a.recordingStopCh:
-			return
+			// The recorder has stopped producing samples. Process the final batch.
+			stopping = true
 		case <-ticker.C:
-			// Process buffered samples (minimize lock time)
-			var newSamples []float32
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				if len(a.recordingSamples) <= processedSamples {
-					return
-				}
-				// Get new samples to process (copy to avoid holding lock)
-				newSamples = make([]float32, len(a.recordingSamples)-processedSamples)
-				copy(newSamples, a.recordingSamples[processedSamples:])
-			}()
+		}
+		if ctx.Err() != nil {
+			return
+		}
 
-			if len(newSamples) == 0 {
-				continue
+		// Process buffered samples (minimize lock time)
+		var newSamples []float32
+		func() {
+			a.recordingMu.Lock()
+			defer a.recordingMu.Unlock()
+			if len(a.recordingSamples) <= processedSamples {
+				return
 			}
+			// Get new samples to process (copy to avoid holding lock)
+			newSamples = make([]float32, len(a.recordingSamples)-processedSamples)
+			copy(newSamples, a.recordingSamples[processedSamples:])
+		}()
 
-			// Process with RealtimeService for partial text (if available)
-			if a.realtimeService != nil {
-				// Process audio chunks with RealtimeService
-				for i := 0; i < len(newSamples); i += chunkSize {
-					select {
-					case <-ctx.Done():
-						return
-					case <-a.recordingStopCh:
-						return
-					default:
-					}
-					end := i + chunkSize
-					if end > len(newSamples) {
-						end = len(newSamples)
-					}
-					chunk := newSamples[i:end]
+		if len(newSamples) == 0 {
+			continue
+		}
 
-					// Process with RealtimeService to get partial/final text
-					partialText, finalText, isFinal := a.realtimeService.ProcessAudio(chunk)
-
-					// Emit partial text event if text changed and write to file
-					if partialText != "" {
-						// Get current timestamp
-						currentSampleIndex := processedSamples + i
-						timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
-						var transcriptPath string
-						func() {
-							a.recordingMu.Lock()
-							defer a.recordingMu.Unlock()
-							transcriptPath = a.recordingTranscriptPath
-						}()
-						runtime.EventsEmit(a.ctx, "recording-transcript-partial", map[string]interface{}{
-							"text":           partialText,
-							"timestamp":      timestamp,
-							"transcriptPath": transcriptPath,
-						})
-
-						// Write partial text to transcript file
-						if transcriptPath != "" {
-							a.appendTranscriptPartial(transcriptPath, partialText)
-						}
-					}
-
-					// Emit final text event if endpoint reached
-					if isFinal && finalText != "" {
-						currentSampleIndex := processedSamples + i
-						timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
-						*segmentIndex++
-						var transcriptPath string
-						func() {
-							a.recordingMu.Lock()
-							defer a.recordingMu.Unlock()
-							transcriptPath = a.recordingTranscriptPath
-						}()
-						runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
-							"text":           finalText,
-							"segmentIndex":   *segmentIndex,
-							"timestamp":      timestamp,
-							"transcriptPath": transcriptPath,
-						})
-						a.logInfo(fmt.Sprintf("[Recording] Final transcript segment %d: %s (timestamp: %.2f)", *segmentIndex, finalText, timestamp))
-
-						// Append to transcript file
-						if transcriptPath != "" {
-							minutes := int(timestamp) / 60
-							seconds := int(timestamp) % 60
-							timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
-							a.appendTranscriptLine(transcriptPath, timestampedLine)
-							a.logInfo(fmt.Sprintf("[Recording] Appended transcript segment %d to file", *segmentIndex))
-						}
-					}
-				}
-			}
-
-			// Process in chunks (for VAD and segment detection - keep existing logic)
+		// Process with RealtimeService for partial text (if available)
+		if a.realtimeService != nil {
+			// Process audio chunks with RealtimeService
 			for i := 0; i < len(newSamples); i += chunkSize {
 				select {
 				case <-ctx.Done():
 					return
-				case <-a.recordingStopCh:
-					return
 				default:
 				}
-
 				end := i + chunkSize
 				if end > len(newSamples) {
 					end = len(newSamples)
 				}
 				chunk := newSamples[i:end]
 
-				// Use VAD to detect speech
-				isSpeech, flush := a.recordingVAD.Process(chunk)
+				// Process with RealtimeService to get partial/final text
+				partialText, finalText, isFinal := a.realtimeService.ProcessAudio(chunk)
 
-				if isSpeech {
-					// Update segment with lock protection
+				// Emit partial text event if text changed and write to file
+				if partialText != "" {
+					// Get current timestamp
+					currentSampleIndex := processedSamples + i
+					timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
+					var transcriptPath string
 					func() {
 						a.recordingMu.Lock()
 						defer a.recordingMu.Unlock()
-						if a.recordingSegment == nil {
-							// Start new segment
-							a.recordingSegment = &recordingSegment{
-								samples:          make([]float32, 0),
-								startSampleIndex: processedSamples + i,
-							}
-						}
-						a.recordingSegment.samples = append(a.recordingSegment.samples, chunk...)
+						transcriptPath = a.recordingTranscriptPath
 					}()
+					runtime.EventsEmit(a.ctx, "recording-transcript-partial", map[string]interface{}{
+						"text":           partialText,
+						"timestamp":      timestamp,
+						"transcriptPath": transcriptPath,
+					})
 
-					// Force flush if segment too long
-					var seg *recordingSegment
-					func() {
-						a.recordingMu.Lock()
-						defer a.recordingMu.Unlock()
-						if a.recordingSegment != nil && len(a.recordingSegment.samples) >= maxSegmentSamples {
-							seg = a.recordingSegment
-							a.recordingSegment = nil
-						}
-					}()
-					// Note: maxSegmentSamples is 15 seconds, so this segment is definitely long enough
-					if seg != nil {
-						a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
-						a.recordingVAD.Reset()
+					// Write partial text to transcript file
+					if transcriptPath != "" {
+						a.appendTranscriptPartial(transcriptPath, partialText)
 					}
 				}
 
-				if flush {
-					var seg *recordingSegment
+				// Emit final text event if endpoint reached
+				if isFinal && finalText != "" {
+					currentSampleIndex := processedSamples + i
+					timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
+					*segmentIndex++
+					var transcriptPath string
 					func() {
 						a.recordingMu.Lock()
 						defer a.recordingMu.Unlock()
-						if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
-							seg = a.recordingSegment
-							a.recordingSegment = nil
-						}
+						transcriptPath = a.recordingTranscriptPath
 					}()
-					if seg != nil {
-						a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
-						a.recordingVAD.Reset()
+					runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
+						"text":           finalText,
+						"segmentIndex":   *segmentIndex,
+						"timestamp":      timestamp,
+						"transcriptPath": transcriptPath,
+					})
+					a.logInfo(fmt.Sprintf("[Recording] Final transcript segment %d: %s (timestamp: %.2f)", *segmentIndex, finalText, timestamp))
+
+					// Append to transcript file
+					if transcriptPath != "" {
+						minutes := int(timestamp) / 60
+						seconds := int(timestamp) % 60
+						timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
+						a.appendTranscriptLine(transcriptPath, timestampedLine)
+						a.logInfo(fmt.Sprintf("[Recording] Appended transcript segment %d to file", *segmentIndex))
 					}
 				}
-
-				processedSamples += len(chunk)
 			}
+		}
+
+		// Process in chunks (for VAD and segment detection - keep existing logic)
+		for i := 0; i < len(newSamples); i += chunkSize {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			end := i + chunkSize
+			if end > len(newSamples) {
+				end = len(newSamples)
+			}
+			chunk := newSamples[i:end]
+
+			// Use VAD to detect speech
+			isSpeech, flush := a.recordingVAD.Process(chunk)
+
+			if isSpeech {
+				// Update segment with lock protection
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment == nil {
+						// Start new segment
+						a.recordingSegment = &recordingSegment{
+							samples:          make([]float32, 0),
+							startSampleIndex: processedSamples + i,
+						}
+					}
+					a.recordingSegment.samples = append(a.recordingSegment.samples, chunk...)
+				}()
+
+				// Force flush if segment too long
+				var seg *recordingSegment
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment != nil && len(a.recordingSegment.samples) >= maxSegmentSamples {
+						seg = a.recordingSegment
+						a.recordingSegment = nil
+					}
+				}()
+				// Note: maxSegmentSamples is 15 seconds, so this segment is definitely long enough
+				if seg != nil {
+					a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
+					a.recordingVAD.Reset()
+				}
+			}
+
+			if flush {
+				var seg *recordingSegment
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
+						seg = a.recordingSegment
+						a.recordingSegment = nil
+					}
+				}()
+				if seg != nil {
+					a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
+					a.recordingVAD.Reset()
+				}
+			}
+
+			processedSamples += len(chunk)
 		}
 	}
 }
@@ -7503,54 +7511,9 @@ func (a *App) StopRecording() (string, error) {
 		}
 	}
 
-	a.stopRecordingProcessor()
-	if err := ctx.Err(); err != nil {
+	if err := a.finishRecordingTranscription(ctx); err != nil {
 		a.cleanupRecording()
 		return "", err
-	}
-
-	// Flush the realtime stream after the processor has stopped.
-	if a.realtimeService != nil {
-		a.logInfo("[Recording] Flushing RealtimeService...")
-		finalText := a.realtimeService.Flush()
-		if finalText != "" {
-			// Get current timestamp
-			var currentSamples int
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				currentSamples = len(a.recordingSamples)
-			}()
-			timestamp := float64(currentSamples) / float64(audio.RecordingSampleRate)
-			var segmentIndex int
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				// Get last segment index (we'll increment it)
-				segmentIndex = 0 // We'll need to track this differently
-			}()
-			var transcriptPath string
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				transcriptPath = a.recordingTranscriptPath
-			}()
-			runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
-				"text":           finalText,
-				"segmentIndex":   segmentIndex,
-				"timestamp":      timestamp,
-				"transcriptPath": transcriptPath,
-			})
-			a.logInfo(fmt.Sprintf("[Recording] Flushed final transcript: %s", finalText))
-
-			// Append to transcript file
-			if transcriptPath != "" {
-				minutes := int(timestamp) / 60
-				seconds := int(timestamp) % 60
-				timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
-				a.appendTranscriptLine(transcriptPath, timestampedLine)
-			}
-		}
 	}
 
 	// Get recorded samples from our buffer (not from recorder, which may be empty)
@@ -7669,6 +7632,58 @@ func (a *App) AllowClose() {
 	// Quit the application
 	// This will trigger OnBeforeClose again, but it will return false because allowCloseFlag is true
 	runtime.Quit(a.ctx)
+}
+
+func (a *App) finishRecordingTranscription(ctx context.Context) error {
+	a.stopRecordingProcessor()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// Flush the realtime stream after the processor has stopped.
+	if a.realtimeService != nil {
+		a.logInfo("[Recording] Flushing RealtimeService...")
+		finalText := a.realtimeService.Flush()
+		if finalText != "" {
+			// Get current timestamp
+			var currentSamples int
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				currentSamples = len(a.recordingSamples)
+			}()
+			timestamp := float64(currentSamples) / float64(audio.RecordingSampleRate)
+			var segmentIndex int
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				// Get last segment index (we'll increment it)
+				segmentIndex = 0 // We'll need to track this differently
+			}()
+			var transcriptPath string
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				transcriptPath = a.recordingTranscriptPath
+			}()
+			runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
+				"text":           finalText,
+				"segmentIndex":   segmentIndex,
+				"timestamp":      timestamp,
+				"transcriptPath": transcriptPath,
+			})
+			a.logInfo(fmt.Sprintf("[Recording] Flushed final transcript: %s", finalText))
+
+			// Append to transcript file
+			if transcriptPath != "" {
+				minutes := int(timestamp) / 60
+				seconds := int(timestamp) % 60
+				timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
+				a.appendTranscriptLine(transcriptPath, timestampedLine)
+			}
+		}
+	}
+	return nil
 }
 
 func (a *App) stopRecordingProcessor() {
