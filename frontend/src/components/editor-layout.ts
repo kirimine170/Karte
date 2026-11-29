@@ -598,7 +598,8 @@ export class EditorLayout extends BaseComponent {
         writePreviewFrame(this.preview, html);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
-        this.previewSource = useDocStore.getState().markdownContent;
+        // Textarea values and selection offsets use LF, even when the file does not.
+        this.previewSource = useDocStore.getState().markdownContent.replace(/\r\n?/g, '\n');
         if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop);
         if (doc && this.previewLinks) {
             setupPreviewLinks(doc, path, this.previewLinks);
