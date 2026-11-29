@@ -14,6 +14,9 @@ import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+const PDF_SCROLL_BUFFER = 2;
+const PDF_CANVAS_LIMIT = 8;
+
 export class EditorLayout extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
     private api: WailsAppAPI;
@@ -57,6 +60,12 @@ export class EditorLayout extends BaseComponent {
     private pdfRenderRequestId = 0;
     private pdfCanvasContainer: HTMLElement | null = null;
     private pdfScrollContainer: HTMLElement | null = null;
+    private pdfSlots: HTMLElement[] = [];
+    private pdfScrollCanvases = new Map<number, HTMLCanvasElement>();
+    private pdfPageRatios = new Map<number, number>();
+    private pdfScrollWidth = 0;
+    private pdfScrollFrame?: number;
+    private pdfScrollObserver?: ResizeObserver;
     private pdfEmpty: HTMLElement | null = null;
     private pdfPageInfo: HTMLElement | null = null;
     private pdfPrevBtn: HTMLButtonElement | null = null;
@@ -200,6 +209,7 @@ export class EditorLayout extends BaseComponent {
 
         if (this.pdfCanvasContainer) {
             this.unsubscribe.push(
+                this.addEventListener(this.pdfCanvasContainer, 'scroll', () => this.schedulePdfScroll()),
                 this.addEventListener(this.pdfCanvasContainer, 'dragover', (e) => {
                     e.preventDefault();
                     useOverlayStore.getState().showDropOverlay();
@@ -670,6 +680,8 @@ export class EditorLayout extends BaseComponent {
     private clearPdf(): void {
         this.pdfLoadRequestId++;
         this.pdfRenderRequestId++;
+        this.clearPdfScroll();
+        this.pdfPageRatios.clear();
         this.pdfDoc = null;
         this.pdfPageCount = 0;
         this.updatePdfPageInfo('');
@@ -722,39 +734,182 @@ export class EditorLayout extends BaseComponent {
             return;
         }
 
-        const requestId = ++this.pdfRenderRequestId;
-        void this.pdfLife.clearPages();
         const isSingle = this.pdfViewMode === 'single';
         const isScroll = this.pdfViewMode === 'scroll';
+        if (isScroll && this.pdfSlots.length) {
+            this.schedulePdfScroll();
+            return;
+        }
+
+        const requestId = ++this.pdfRenderRequestId;
+        this.clearPdfScroll();
+        void this.pdfLife.clearPages();
         const isCoverOnly = this.pdfViewMode === 'spread' && this.pdfCoverEnabled && this.pdfSpreadIndex === 0;
         container.classList.toggle('single', isSingle);
         container.classList.toggle('scroll', isScroll);
         container.classList.toggle('cover-only', isCoverOnly);
         this.hidePdfEmpty();
 
-        const rendering = isScroll
-            ? this.renderScrollPages(requestId, container.clientWidth)
-            : this.renderPagedPdf(requestId, container, isSingle, isCoverOnly);
-        void rendering.catch(error => {
-            if (requestId === this.pdfRenderRequestId) {
-                void this.pdfLife.clearPages();
-                console.error('Failed to render PDF:', error);
-                this.showPdfEmpty('PDFの表示に失敗しました');
+        if (isScroll) {
+            this.setupPdfScroll(container);
+        } else {
+            void this.renderPagedPdf(requestId, container, isSingle, isCoverOnly).catch(error => {
+                if (requestId === this.pdfRenderRequestId) {
+                    this.showPdfRenderError(error);
+                }
+            });
+        }
+    }
+
+    private setupPdfScroll(container: HTMLElement): void {
+        const scroll = this.pdfScrollContainer;
+        if (!scroll) {
+            return;
+        }
+        this.pdfSlots = Array.from({ length: this.pdfPageCount }, (_, index) => {
+            const slot = document.createElement('div');
+            slot.className = 'pdf-page-slot';
+            const ratio = this.pdfPageRatios.get(index + 1);
+            if (ratio !== undefined) {
+                slot.style.aspectRatio = String(ratio);
             }
+            scroll.append(slot);
+            return slot;
+        });
+        container.scrollTop = 0;
+        this.updatePdfPageInfo(`全${this.pdfPageCount}ページ`);
+        if (typeof ResizeObserver !== 'undefined') {
+            this.pdfScrollObserver = new ResizeObserver(() => this.schedulePdfScroll());
+            this.pdfScrollObserver.observe(container);
+        }
+        this.schedulePdfScroll();
+    }
+
+    private clearPdfScroll(): void {
+        if (this.pdfScrollFrame !== undefined) {
+            cancelAnimationFrame(this.pdfScrollFrame);
+            this.pdfScrollFrame = undefined;
+        }
+        this.pdfScrollObserver?.disconnect();
+        this.pdfScrollObserver = undefined;
+        for (const page of this.pdfScrollCanvases.keys()) {
+            this.releasePdfScrollPage(page);
+        }
+        this.pdfSlots.forEach(slot => slot.remove());
+        this.pdfSlots = [];
+        this.pdfScrollWidth = 0;
+    }
+
+    private schedulePdfScroll(): void {
+        if (!this.pdfSlots.length || this.pdfScrollFrame !== undefined) {
+            return;
+        }
+        this.pdfScrollFrame = requestAnimationFrame(() => {
+            this.pdfScrollFrame = undefined;
+            this.renderPdfScroll();
         });
     }
 
-    private async renderScrollPages(requestId: number, width: number): Promise<void> {
-        if (!this.pdfScrollContainer) {
+    private renderPdfScroll(): void {
+        const container = this.pdfCanvasContainer;
+        const width = this.pdfScrollContainer?.clientWidth ?? 0;
+        if (!container || !this.pdfSlots.length || width <= 0 || container.clientHeight <= 0) {
             return;
         }
-        for (let page = 1; page <= this.pdfPageCount && requestId === this.pdfRenderRequestId; page += 1) {
-            const canvas = this.pdfLife.canvas(this.pdfScrollContainer, 'pdf-scroll-canvas');
-            await this.renderPdfPageToCanvas(page, canvas, width, Number.MAX_SAFE_INTEGER, requestId);
+        if (width !== this.pdfScrollWidth) {
+            this.pdfScrollWidth = width;
+            for (const page of this.pdfScrollCanvases.keys()) {
+                this.releasePdfScrollPage(page);
+            }
         }
-        if (requestId === this.pdfRenderRequestId) {
-            this.updatePdfPageInfo(`全${this.pdfPageCount}ページ`);
+
+        const top = container.getBoundingClientRect().top + container.clientTop;
+        const bottom = top + container.clientHeight;
+        // Find the first slot in view without measuring every page on scroll.
+        let first = 0;
+        let end = this.pdfSlots.length - 1;
+        while (first < end) {
+            const middle = Math.floor((first + end) / 2);
+            if (this.pdfSlots[middle]!.getBoundingClientRect().bottom <= top) {
+                first = middle + 1;
+            } else {
+                end = middle;
+            }
         }
+        let last = first;
+        while (last + 1 < this.pdfSlots.length && last - first + 1 < PDF_CANVAS_LIMIT
+            && this.pdfSlots[last + 1]!.getBoundingClientRect().top < bottom) {
+            last++;
+        }
+
+        const start = Math.max(0, first - PDF_SCROLL_BUFFER);
+        end = Math.min(this.pdfSlots.length - 1, last + PDF_SCROLL_BUFFER);
+        const pages: number[] = [];
+        for (let index = first; index <= last; index++) {
+            pages.push(index + 1);
+        }
+        for (let distance = 1; distance <= PDF_SCROLL_BUFFER; distance++) {
+            if (first - distance >= start) {
+                pages.push(first - distance + 1);
+            }
+            if (last + distance <= end) {
+                pages.push(last + distance + 1);
+            }
+        }
+        const wanted = pages.slice(0, PDF_CANVAS_LIMIT);
+
+        // Map order records use. Touch wanted canvases before evicting the oldest.
+        for (const page of this.pdfScrollCanvases.keys()) {
+            if (page - 1 < start || page - 1 > end) {
+                this.releasePdfScrollPage(page);
+            }
+        }
+        for (const page of wanted) {
+            const canvas = this.pdfScrollCanvases.get(page);
+            if (canvas) {
+                this.pdfScrollCanvases.delete(page);
+                this.pdfScrollCanvases.set(page, canvas);
+            }
+        }
+
+        const requestId = this.pdfRenderRequestId;
+        for (const page of wanted) {
+            if (this.pdfScrollCanvases.has(page)) {
+                continue;
+            }
+            if (this.pdfScrollCanvases.size === PDF_CANVAS_LIMIT) {
+                const oldest = this.pdfScrollCanvases.keys().next().value!;
+                this.releasePdfScrollPage(oldest);
+            }
+            const slot = this.pdfSlots[page - 1]!;
+            const canvas = this.pdfLife.canvas(slot, 'pdf-scroll-canvas');
+            this.pdfScrollCanvases.set(page, canvas);
+            const isCurrent = () => this.pdfScrollCanvases.get(page) === canvas;
+            void this.renderPdfPageToCanvas(page, canvas, width, Infinity, requestId, isCurrent, ratio => {
+                if (this.pdfPageRatios.get(page) !== ratio) {
+                    this.pdfPageRatios.set(page, ratio);
+                    slot.style.aspectRatio = String(ratio);
+                    this.schedulePdfScroll();
+                }
+            }).catch(error => {
+                if (isCurrent()) {
+                    this.showPdfRenderError(error);
+                }
+            });
+        }
+    }
+
+    private releasePdfScrollPage(page: number): void {
+        const canvas = this.pdfScrollCanvases.get(page)!;
+        this.pdfScrollCanvases.delete(page);
+        this.pdfLife.release(canvas);
+    }
+
+    private showPdfRenderError(error: unknown): void {
+        this.clearPdfScroll();
+        void this.pdfLife.clearPages();
+        console.error('Failed to render PDF:', error);
+        this.showPdfEmpty('PDFの表示に失敗しました');
     }
 
     private async renderPagedPdf(requestId: number, container: HTMLElement, single: boolean, cover: boolean): Promise<void> {
@@ -812,16 +967,19 @@ export class EditorLayout extends BaseComponent {
         canvas: HTMLCanvasElement,
         maxWidth: number,
         maxHeight: number,
-        requestId: number
+        requestId: number,
+        isCurrent = () => true,
+        onRatio?: (ratio: number) => void
     ): Promise<void> {
         if (!this.pdfDoc) {
             return;
         }
         const page = await this.pdfDoc.getPage(pageNumber);
-        if (requestId !== this.pdfRenderRequestId) {
+        if (requestId !== this.pdfRenderRequestId || !isCurrent()) {
             return;
         }
         const viewport = page.getViewport({ scale: 1 });
+        onRatio?.(viewport.width / viewport.height);
         const scale = Math.min(maxWidth / viewport.width, maxHeight / viewport.height);
         const scaledViewport = page.getViewport({ scale: Math.max(scale, 0.1) });
         canvas.width = Math.floor(scaledViewport.width);
@@ -831,7 +989,7 @@ export class EditorLayout extends BaseComponent {
             return;
         }
         context.clearRect(0, 0, canvas.width, canvas.height);
-        await this.pdfLife.render(page.render({ canvas, canvasContext: context, viewport: scaledViewport }));
+        await this.pdfLife.render(canvas, page.render({ canvas, canvasContext: context, viewport: scaledViewport }));
     }
 
     private handlePdfArrow(direction: 'left' | 'right'): void {
