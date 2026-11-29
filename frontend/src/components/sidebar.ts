@@ -1,3 +1,4 @@
+import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
 import { filterFilesByQuery, buildFileDisplayLabel, type FileItem } from '../logic';
@@ -97,12 +98,16 @@ export class Sidebar extends BaseComponent {
 
         // Doc Store - ファイルリストと検索クエリ
         this.unsubscribe.push(
-            useDocStore.subscribe((state) => {
-                if (this.searchInput && this.searchInput.value !== state.searchQuery) {
-                    this.searchInput.value = state.searchQuery;
-                }
-                this.renderFileList(state.files, state.searchQuery, state.currentPath);
-            })
+            useDocStore.subscribe(
+                ({ files, searchQuery, currentPath }) => [files, searchQuery, currentPath] as const,
+                ([files, searchQuery, currentPath]) => {
+                    if (this.searchInput && this.searchInput.value !== searchQuery) {
+                        this.searchInput.value = searchQuery;
+                    }
+                    this.renderFileList(files, searchQuery, currentPath);
+                },
+                { equalityFn: shallow },
+            )
         );
     }
 

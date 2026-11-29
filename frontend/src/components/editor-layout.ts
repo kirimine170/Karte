@@ -1,3 +1,4 @@
+import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
@@ -130,8 +131,7 @@ export class EditorLayout extends BaseComponent {
                     const target = e.target as HTMLTextAreaElement;
                     const content = target.value;
                     eventLogger.log('EditorLayout', 'editor-input', { contentLength: content.length });
-                    docStore.setMarkdownContent(content);
-                    docStore.setHasUnsavedChanges(true);
+                    docStore.editMarkdown(content);
                     this.updatePreview();
                 })
             );
@@ -395,34 +395,39 @@ export class EditorLayout extends BaseComponent {
 
         // Doc Store - マークダウンコンテンツ
         this.unsubscribe.push(
-            useDocStore.subscribe((state) => {
-                if (state.currentPath !== this.lastPath) {
-                    this.lastPath = state.currentPath;
-                    this.previewRequest++;
-                    this.previewPending = false;
-                    this.previewPath = undefined;
-                    this.cursorOffset = undefined;
-                    this.previewFollow.reset();
-                    const isPdf = state.currentPath.toLowerCase().endsWith('.pdf');
-                    this.setPdfMode(isPdf);
-                    this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
-                    if (isPdf) {
-                        this.updatePdfPreview(state.currentPath);
-                    } else {
-                        this.clearPdf();
+            useDocStore.subscribe(
+                ({ currentPath, markdownContent, previewHtml, previewRevision }) =>
+                    ({ currentPath, markdownContent, previewHtml, previewRevision }),
+                (state) => {
+                    if (state.currentPath !== this.lastPath) {
+                        this.lastPath = state.currentPath;
+                        this.previewRequest++;
+                        this.previewPending = false;
+                        this.previewPath = undefined;
+                        this.cursorOffset = undefined;
+                        this.previewFollow.reset();
+                        const isPdf = state.currentPath.toLowerCase().endsWith('.pdf');
+                        this.setPdfMode(isPdf);
+                        this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
+                        if (isPdf) {
+                            this.updatePdfPreview(state.currentPath);
+                        } else {
+                            this.clearPdf();
+                        }
                     }
-                }
-                if (this.editor && this.editor.value !== state.markdownContent) {
-                    this.editor.value = state.markdownContent;
-                }
-                if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf') && !state.currentPath.toLowerCase().endsWith('.board.md')) {
-                    this.renderPreview(state);
-                    this.updateAudioPlayer(state.markdownContent);
-                } else if (!state.previewHtml) {
-                    this.previewPath = undefined;
-                    this.previewFollow.cancel();
-                }
-            })
+                    if (this.editor && this.editor.value !== state.markdownContent) {
+                        this.editor.value = state.markdownContent;
+                    }
+                    if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf') && !state.currentPath.toLowerCase().endsWith('.board.md')) {
+                        this.renderPreview(state);
+                        this.updateAudioPlayer(state.markdownContent);
+                    } else if (!state.previewHtml) {
+                        this.previewPath = undefined;
+                        this.previewFollow.cancel();
+                    }
+                },
+                { equalityFn: shallow },
+            )
         );
 
         // ASR Store - 録音状態
@@ -583,7 +588,8 @@ export class EditorLayout extends BaseComponent {
         });
     }
 
-    private renderPreview(state: ReturnType<typeof useDocStore.getState>): void {
+    private renderPreview(state: Pick<ReturnType<typeof useDocStore.getState>,
+        'currentPath' | 'markdownContent' | 'previewHtml' | 'previewRevision'>): void {
         const path = state.currentPath;
         const normalizedPath = path.toLowerCase();
         if (!this.preview?.contentDocument || !state.previewHtml || state.previewRevision <= this.renderedRevision ||
@@ -1078,9 +1084,7 @@ export class EditorLayout extends BaseComponent {
         const nextCursor = cursorPos + csvMarkdown.length;
         this.editor.setSelectionRange(nextCursor, nextCursor);
 
-        const docStore = useDocStore.getState();
-        docStore.setMarkdownContent(nextValue);
-        docStore.setHasUnsavedChanges(true);
+        useDocStore.getState().editMarkdown(nextValue);
         this.updatePreview();
     }
 
@@ -1098,9 +1102,7 @@ export class EditorLayout extends BaseComponent {
         this.editor.setSelectionRange(nextCursor, nextCursor);
         this.editor.focus();
 
-        const docStore = useDocStore.getState();
-        docStore.setMarkdownContent(nextValue);
-        docStore.setHasUnsavedChanges(true);
+        useDocStore.getState().editMarkdown(nextValue);
         this.updatePreview();
     }
 
@@ -1117,9 +1119,7 @@ export class EditorLayout extends BaseComponent {
         const nextCursor = cursorPos + imageMarkdown.length;
         this.editor.setSelectionRange(nextCursor, nextCursor);
 
-        const docStore = useDocStore.getState();
-        docStore.setMarkdownContent(nextValue);
-        docStore.setHasUnsavedChanges(true);
+        useDocStore.getState().editMarkdown(nextValue);
         this.updatePreview();
     }
 
@@ -1139,9 +1139,7 @@ export class EditorLayout extends BaseComponent {
         this.editor.setSelectionRange(nextCursor, nextCursor);
         this.editor.focus();
 
-        const docStore = useDocStore.getState();
-        docStore.setMarkdownContent(nextValue);
-        docStore.setHasUnsavedChanges(true);
+        useDocStore.getState().editMarkdown(nextValue);
         this.updatePreview();
     }
 
