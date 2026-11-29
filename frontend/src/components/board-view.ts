@@ -1,3 +1,4 @@
+import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useBoardStore, useDocStore, useUIStore } from '../stores/index';
 import { filterFilesByQuery } from '../logic';
@@ -412,17 +413,19 @@ export class BoardView extends BaseComponent {
             })
         );
         this.unsubscribe.push(
-            useDocStore.subscribe((state, prev) => {
-                if (state.searchQuery !== prev.searchQuery || state.files !== prev.files) {
+            useDocStore.subscribe(
+                ({ files, searchQuery }) => [files, searchQuery] as const,
+                ([files], [previousFiles]) => {
                     const board = useBoardStore.getState().board;
-                    if (board?.path && state.files !== prev.files) {
+                    if (board?.path && files !== previousFiles) {
                         this.refreshTrayMaterials(board.path);
                     }
                     if (useUIStore.getState().activeTab === 'board') {
                         this.render();
                     }
-                }
-            })
+                },
+                { equalityFn: shallow },
+            )
         );
     }
 

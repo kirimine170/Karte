@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { EditorLayout } from '../editor-layout';
+import { GraphView } from '../graph-view';
+import { Sidebar } from '../sidebar';
+import GraphModule from '../../graph-d3';
 import { useUIStore, useDocStore, useASRStore } from '../../stores/index';
 import { clearLogs, expectLogContainsSequence } from '../../test-support/log-verifier';
 import { updateDocumentPreview } from '../../utils/preview-renderer';
@@ -109,6 +112,66 @@ describe('EditorLayout', () => {
             { component: 'EditorLayout', action: 'editor-input' }
         ]);
         editorLayout.destroy();
+    });
+
+    it('publishes an edit once without rebuilding the sidebar or refocusing the graph', async () => {
+        document.body.insertAdjacentHTML('beforeend', '<aside class="side"><div id="tree"></div></aside><div id="graph-container"></div>');
+        const api = {
+            ...mockApi,
+            GetFileList: vi.fn().mockResolvedValue([
+                { path: 'content/test.md', title: 'Test' },
+                { path: 'content/other.md', title: 'Other' },
+            ]),
+            GetGraphData: vi.fn().mockResolvedValue({ nodes: [], edges: [] }),
+        };
+        const layout = new EditorLayout(api);
+        const sidebar = new Sidebar(api);
+        const graph = new GraphView(api);
+        const focus = vi.spyOn(GraphModule.prototype, 'setFocus').mockImplementation(() => {});
+        const notify = vi.fn();
+        let unsubscribe = () => {};
+        try {
+            layout.init();
+            sidebar.init();
+            graph.init();
+            await vi.waitFor(() => {
+                expect(document.querySelector('#tree .item.active')?.getAttribute('data-path')).toBe('content/test.md');
+                expect(focus).toHaveBeenCalledWith({ roots: ['doc:/test.md'], depth: 3 });
+            });
+            focus.mockClear();
+            const tree = document.getElementById('tree')!;
+            const initialItems = [...tree.children];
+            const { documentRevision } = useDocStore.getState();
+            unsubscribe = useDocStore.subscribe(notify);
+
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.value = '# Edited';
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+
+            expect(notify).toHaveBeenCalledTimes(1);
+            expect(notify).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    markdownContent: '# Edited',
+                    hasUnsavedChanges: true,
+                    documentRevision: documentRevision + 1,
+                }),
+                expect.objectContaining({ markdownContent: '# Test', hasUnsavedChanges: false }),
+            );
+            await vi.waitFor(() => expect(useDocStore.getState().previewHtml).toContain('<p>Preview</p>'));
+            expect(tree.children).toHaveLength(initialItems.length);
+            initialItems.forEach((item, index) => expect(tree.children[index]).toBe(item));
+            expect(focus).not.toHaveBeenCalled();
+
+            useDocStore.getState().setCurrentPath('content/other.md');
+            expect(tree.querySelector('.item.active')?.getAttribute('data-path')).toBe('content/other.md');
+            expect(focus).toHaveBeenCalledExactlyOnceWith({ roots: ['doc:/other.md'], depth: 3 });
+        } finally {
+            unsubscribe();
+            graph.destroy();
+            sidebar.destroy();
+            layout.destroy();
+            focus.mockRestore();
+        }
     });
 
     it('writes the initial preview and each later revision once', () => {
