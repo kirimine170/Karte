@@ -60,7 +60,9 @@ go run ./cmd/karte-mcp --agent-http 127.0.0.1:8791
 
 トークンは受信者ごとに発行する。再発行すると旧トークンは無効になる。HTTPクライアントは `POST /mcp` に `Authorization: Bearer <token>` を付ける。遠隔クライアントから使う場合は、ループバックのMCPサーバーの前にHTTPSのリバースプロキシを置く。ローカルのSTDIOクライアントは `KARTE_DECISION_AGENT_TOKEN` にトークンを設定できる。
 
-認証済みのAIは `karte_search`、`karte_read`、`karte_propose_decision` を使う。投稿は非公開の候補としてレビュー一覧に入り、採用、撤回、置換は雫さんがKarteで確定する。AIによる検索、読取、候補投稿はContext監査に受信者別で記録される。
+認証済みのAIがMCPで使える操作は `karte_search`、`karte_read`、`karte_propose_decision`。投稿は非公開の候補としてレビュー一覧に入り、雫さんはKarteで採用、撤回、置換を確定できる。AIによる検索、読取、候補投稿はContext監査に受信者別で記録される。
+
+Workspaceにアクセスできる端末では、Karte Context Policyの `human:local-human` のレビュー権限で候補を対話なしに採用するCLIも使える。[ローカル自動処理の手順](CHATGPT_GROK_KARTE_MCP_QUICKSTART.md#ローカル自動処理で決定を採用する)
 
 ## 受け入れテスト
 

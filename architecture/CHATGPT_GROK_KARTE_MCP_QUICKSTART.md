@@ -70,7 +70,7 @@ Workspaceを分ける場合は `KARTE_DATA_DIR` とそのルートで発行す�
 
 このJSONは`actors`内部に置く**断片**であり，独立したpolicy.jsonではない．
 プロポーザルには`propose` capabilityと事業ID設定が必要．
-提案内容は非公開で，必ずKarte上で人間が採否を決める．
+MCPで受け取った提案は，Karteのレビュー一覧に非公開の保留候補として入る．人間はKarteで内容と共有範囲を確認して採否を決める．
 
 **重要**：AI別設定を同一actorにまとめないこと．
 `agent:chatgpt`と`agent:grok`へ別々のtokenを発行・失効する．
@@ -176,7 +176,7 @@ TLSを使い，接続元の制限と，Authorization・要求本文・応答本�
 | 既存の機密文書へのread | `denied`かそれに準じた非開示結果 |
 | policy変更後の同じread | 直後に新しい権限を適用 |
 | tokenローテーション | 古いtokenではHTTP 401／STDIOでは失敗 |
-| `karte_propose_decision` | private pendingとなり，人間採用までは正本に存在しない |
+| `karte_propose_decision` | 非公開のレビュー待ち候補を登録し，正本への書き込みは採用処理で行う |
 | 複数OS | 同じ合成Workspaceを使ったGo/CI自動テストに成功 |
 
 ### 動作確認用JSON-RPC（トークンの実値は記録しない）
@@ -237,6 +237,11 @@ tunnel-client doctor --profile karte-stdio --explain
 
 ### アカウント設定後の実サービス試験
 
+移設したWindows端末の合成Workspaceで，実際のChatGPTコネクターとGrok Botから共通資料と採用済みの決定を読み取った．
+doc_id・SHA-256・出典を確認した．片方専用の資料はもう一方からの読取を拒否し，その結果をactor別監査と照合した．
+実サービスから候補を投稿し，人間がKarteで採否を確定する手順と，実Workspaceでの接続は個別に確認する．
+[合成Workspaceの接続試験記録（PR #352）](https://github.com/kirimine170/Karte/pull/352)
+
 1. 同じ合成Workspaceに両者向け・ChatGPTのみ・Grok Botのみ・両者非公開のMarkdownと，人間が採用済みの決定を用意する．
 2. ChatGPTとGrok Botそれぞれで対象コネクターを選び，両者向けの資料を検索して `karte_read` を呼ぶ．
    ツール出力で資料ID・SHA-256・出典が一致することを確認する．片方専用と非公開の合成IDを読取し，拒否されることも確認する．
@@ -249,7 +254,9 @@ tunnel-client doctor --profile karte-stdio --explain
 
 ### ローカル自動処理で決定を採用する
 
-ローカル実行権限を持つ自動処理は，`KARTE_DATA_DIR` に対象Workspaceを設定し，保留中の候補IDを指定して採用できる．
+`--accept-decision` はWorkspaceにアクセスできる端末で実行するCLI操作で，Karte Context Policyの `human:local-human` のレビュー権限を使う．HTTP／STDIOのMCPツールは検索・読取・候補投稿に限られる．
+CLIは対話なしで採用するため，人間が採否を確認する試験ではKarteのレビュー画面を使う．
+自動処理では `KARTE_DATA_DIR` に対象Workspaceを設定し，保留中の候補IDを指定する．
 候補IDは `.mdsys/ephy/outbox/pending/` のファイル名から取得できる．
 
 ```powershell
@@ -258,7 +265,6 @@ karte-mcp --accept-decision $CandidateId --share-decision-with agent:grok
 
 コマンドは決定を正本に登録し，採用記録をJSONで返す．同じ候補IDを再実行すると元の採用記録を返す．
 `--share-decision-with` を省略すると候補の共有設定を引き継ぐ．共有先を指定した場合はWorkspaceの読取権限を確認する．
-MCPの `karte_propose_decision` は引き続き候補を登録する入口として使い，採用はローカルの自動処理から呼び出す．
 
 ## 4．セキュリティと現在の限界
 
@@ -270,7 +276,7 @@ MCPの `karte_propose_decision` は引き続き候補を登録する入口とし
 - `--agent-http`は127.0.0.1または::1にのみbind可能．公開HTTPSは別のプロキシ／トンネルが必要．
 - MCPは `2025-06-18` と `2025-03-26` を交渉する．HTTPはステートレスなStreamable HTTPのJSON応答で，GETのSSEにはHTTP 405を返す．
 - 共有モードのツール一覧は現在のcapabilityに従う．クライアントが一覧をキャッシュしていても，呼び出しごとに現在の権限を再評価する．
-- 現時点ではGrok BotおよびChatGPTの**アカウント内での接続完了は未検証**．接続権限やSecretは利用者が設定する．
+- 接続権限やSecretは利用者が設定する．実サービスで確認したWorkspaceの範囲と試験結果は上記の接続試験記録を参照する．
 - 正式な組織外公開にはOAuth 2.1，長期運用監視，レート制限など追加対策が必要．この段階では個人の限定試用を想定する．
 
 ## 5．リリース・ロールバック
