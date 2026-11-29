@@ -3,6 +3,7 @@
 package audio
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -26,11 +27,10 @@ type Recorder struct {
 	stream     *portaudio.Stream
 	running    bool
 	stopCh     chan struct{}
-	stopChMu   sync.Mutex // Protects stopCh from concurrent close
 	callback   func([]float32)
 	sampleCh   chan []float32 // Channel for passing samples to callback goroutine
-	wg         sync.WaitGroup
 	mu         sync.Mutex
+	samplesMu  sync.Mutex
 	samples    []float32      // Buffer for recorded samples
 	callbackWg sync.WaitGroup // WaitGroup for callback goroutine
 }
@@ -52,13 +52,7 @@ func NewRecorder() (*Recorder, error) {
 	}
 
 	fmt.Printf("[Recorder] Creating new recorder instance\n")
-	// Use buffered channel to avoid blocking audio callback
-	// Buffer size: 10 frames (100ms @ 10ms per frame) to handle temporary delays
-	return &Recorder{
-		stopCh:   make(chan struct{}),
-		sampleCh: make(chan []float32, 10),
-		samples:  make([]float32, 0),
-	}, nil
+	return &Recorder{}, nil
 }
 
 // Start begins recording from the microphone
@@ -72,9 +66,13 @@ func (r *Recorder) Start(callback func(samples []float32)) error {
 	}
 
 	fmt.Printf("[Recorder] Starting recording...\n")
+	r.stopCh = make(chan struct{})
+	r.sampleCh = make(chan []float32, 10)
 	r.callback = callback
 	r.running = true
-	r.samples = make([]float32, 0) // Reset samples buffer
+	r.samplesMu.Lock()
+	r.samples = nil
+	r.samplesMu.Unlock()
 
 	// Start callback goroutine to process samples from channel
 	// This separates audio thread from callback execution to avoid CGO issues
@@ -97,17 +95,8 @@ func (r *Recorder) Start(callback func(samples []float32)) error {
 		}
 		// Cleanup callback goroutine if started
 		if callbackStarted {
-			r.stopChMu.Lock()
-			select {
-			case <-r.stopCh:
-				// Already closed
-			default:
-				close(r.stopCh)
-			}
-			r.stopChMu.Unlock()
+			close(r.stopCh)
 			r.callbackWg.Wait()
-			// Recreate stopCh for next attempt
-			r.stopCh = make(chan struct{})
 		}
 		r.running = false
 		return errMsg
@@ -141,17 +130,8 @@ func (r *Recorder) Start(callback func(samples []float32)) error {
 		}
 		// Cleanup callback goroutine if started
 		if callbackStarted {
-			r.stopChMu.Lock()
-			select {
-			case <-r.stopCh:
-				// Already closed
-			default:
-				close(r.stopCh)
-			}
-			r.stopChMu.Unlock()
+			close(r.stopCh)
 			r.callbackWg.Wait()
-			// Recreate stopCh for next attempt
-			r.stopCh = make(chan struct{})
 		}
 		r.running = false
 		return errMsg
@@ -164,33 +144,17 @@ func (r *Recorder) Start(callback func(samples []float32)) error {
 	fmt.Printf("[Recorder] Starting audio stream...\n")
 	if err := r.stream.Start(); err != nil {
 		fmt.Printf("[Recorder] ERROR: Failed to start stream: %v\n", err)
-		r.stream.Close()
+		closeErr := r.stream.Close()
+		r.stream = nil
 		// Cleanup callback goroutine if started
 		if callbackStarted {
-			r.stopChMu.Lock()
-			select {
-			case <-r.stopCh:
-				// Already closed
-			default:
-				close(r.stopCh)
-			}
-			r.stopChMu.Unlock()
+			close(r.stopCh)
 			r.callbackWg.Wait()
-			// Recreate stopCh for next attempt
-			r.stopCh = make(chan struct{})
 		}
 		r.running = false
-		return fmt.Errorf("failed to start stream: %w", err)
+		return errors.Join(fmt.Errorf("failed to start stream: %w", err), closeErr)
 	}
 	fmt.Printf("[Recorder] Audio stream started successfully, recording active\n")
-
-	// Wait for stop in a goroutine
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-		<-r.stopCh
-		fmt.Printf("[Recorder] Stop signal received in goroutine\n")
-	}()
 
 	return nil
 }
@@ -205,12 +169,13 @@ func (r *Recorder) processAudio(in []float32) {
 	default:
 	}
 
-	r.mu.Lock()
+	r.samplesMu.Lock()
+	// Stop holds mu while waiting for PortAudio, so callbacks use samplesMu.
 	// Append to samples buffer
 	frame := make([]float32, len(in))
 	copy(frame, in)
 	r.samples = append(r.samples, frame...)
-	r.mu.Unlock()
+	r.samplesMu.Unlock()
 
 	// Send samples to channel for processing in separate goroutine
 	// Use non-blocking send to avoid blocking audio thread
@@ -258,55 +223,25 @@ func (r *Recorder) callbackLoop() {
 func (r *Recorder) Stop() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-
 	if !r.running {
-		fmt.Printf("[Recorder] Stop called but not running\n")
 		return nil
 	}
 
-	fmt.Printf("[Recorder] Stopping recording...\n")
-	// Safely close stopCh (only once)
-	r.stopChMu.Lock()
-	select {
-	case <-r.stopCh:
-		// Already closed
-		r.stopChMu.Unlock()
-	default:
-		close(r.stopCh)
-		r.stopChMu.Unlock()
-	}
+	close(r.stopCh)
 	r.running = false
-
+	var stopErr, closeErr error
 	if r.stream != nil {
-		fmt.Printf("[Recorder] Stopping audio stream...\n")
-		if err := r.stream.Stop(); err != nil {
-			fmt.Printf("[Recorder] ERROR: Failed to stop stream: %v\n", err)
-			return fmt.Errorf("failed to stop stream: %w", err)
-		}
-		fmt.Printf("[Recorder] Closing audio stream...\n")
-		if err := r.stream.Close(); err != nil {
-			fmt.Printf("[Recorder] ERROR: Failed to close stream: %v\n", err)
-			return fmt.Errorf("failed to close stream: %w", err)
-		}
+		stopErr = r.stream.Stop()
+		closeErr = r.stream.Close()
 		r.stream = nil
-		fmt.Printf("[Recorder] Audio stream closed\n")
 	}
-
-	fmt.Printf("[Recorder] Waiting for goroutines to finish...\n")
-	r.wg.Wait()
-	if r.callback != nil {
-		r.callbackWg.Wait()
-	}
-
-	sampleCount := len(r.samples)
-	duration := float64(sampleCount) / float64(RecordingSampleRate)
-	fmt.Printf("[Recorder] Recording stopped: %d samples (%.2f seconds)\n", sampleCount, duration)
-	return nil
+	r.callbackWg.Wait()
+	return errors.Join(stopErr, closeErr)
 }
 
 // GetSamples returns all recorded samples
 func (r *Recorder) GetSamples() []float32 {
-	r.mu.Lock()
+	r.samplesMu.Lock()
 	defer r.mu.Unlock()
 
 	samples := make([]float32, len(r.samples))
@@ -316,14 +251,12 @@ func (r *Recorder) GetSamples() []float32 {
 
 // GetDuration returns the duration of recorded audio in seconds
 func (r *Recorder) GetDuration() float64 {
-	r.mu.Lock()
+	r.samplesMu.Lock()
 	defer r.mu.Unlock()
 	return float64(len(r.samples)) / float64(RecordingSampleRate)
 }
 
 // Close releases resources
-// Note: PortAudio is not terminated here to allow reuse.
-// It should be terminated only when the application exits.
 func (r *Recorder) Close() error {
 	return r.Stop()
 }

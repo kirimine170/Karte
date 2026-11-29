@@ -69,10 +69,16 @@ func NewSession(config Config) *Session {
 		config: config, store: osCredentialStore{key: "Karte.GoogleDrive"},
 		client: &http.Client{
 			Timeout:       25 * time.Second,
+			Transport:     http.DefaultTransport.(*http.Transport).Clone(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		authorizationEndpoint: authURL, tokenEndpoint: tokenURL, profileEndpoint: userInfoURL,
 	}
+}
+
+// CloseIdleConnections releases the session's idle HTTP connections.
+func (s *Session) CloseIdleConnections() {
+	s.client.CloseIdleConnections()
 }
 
 func (s *Session) read() (credential, error) {
@@ -127,6 +133,9 @@ func (s *Session) SignOut() error {
 func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
 	if s.config.ClientID == "" || s.config.ClientSecret == "" {
 		return Status{}, fmt.Errorf("KarteのGoogle OAuthクライアントが設定されていません")
 	}
@@ -163,8 +172,15 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 		}
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10}
-	defer server.Close()
-	go func() { _ = server.Serve(listener) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.Serve(listener)
+	}()
+	defer func() {
+		_ = server.Close()
+		<-done
+	}()
 	challenge := sha256.Sum256([]byte(verifier))
 	params := url.Values{
 		"response_type": {"code"}, "client_id": {s.config.ClientID},
