@@ -1,11 +1,9 @@
 import { BaseComponent } from './component-base';
-import { useUIStore, useDocStore, useCustomCssStore, useBoardStore } from '../stores/index';
+import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
 import { filterFilesByQuery, buildFileDisplayLabel, type FileItem } from '../logic';
 import type { BoardDocument, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { convertTimestampsToLinks } from '../utils/preview-audio';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 
 export class Sidebar extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
@@ -223,7 +221,7 @@ export class Sidebar extends BaseComponent {
                 eventLogger.log('Sidebar', 'file-load-success', { path, contentLength: content.length });
 
                 // プレビューを更新
-                await this.updatePreview(content, path);
+                await this.updatePreview();
             }
             return true;
         } catch (error) {
@@ -234,21 +232,12 @@ export class Sidebar extends BaseComponent {
         }
     }
 
-    private async updatePreview(content: string, path: string): Promise<void> {
+    private async updatePreview(): Promise<void> {
         try {
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
-            const finalHtml = this.buildPreviewHtml(prepared, html);
-            useDocStore.getState().setPreviewHtml(finalHtml);
+            await updateDocumentPreview(this.api);
         } catch (error) {
             console.error('Failed to update preview:', error);
         }
-    }
-
-    private buildPreviewHtml(content: string, html: string): string {
-        const customCss = useCustomCssStore.getState().customCss;
-        const theme = useUIStore.getState().theme;
-        const withCss = applyCustomCssToHtml(content, html, customCss, theme);
-        return convertTimestampsToLinks(withCss);
     }
 
     private applyBoardDocument(board: BoardDocument): void {
