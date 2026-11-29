@@ -1,7 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { EditorLayout } from '../editor-layout';
 import { useUIStore, useDocStore, useASRStore } from '../../stores/index';
-import { clearLogs, expectLogSequence, expectLogContainsSequence } from '../../test-support/log-verifier';
+import { clearLogs, expectLogContainsSequence } from '../../test-support/log-verifier';
+import { updateDocumentPreview } from '../../utils/preview-renderer';
+
+function watchFrameWrites() {
+    const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+    return {
+        open: vi.spyOn(doc, 'open'),
+        write: vi.spyOn(doc, 'write'),
+        close: vi.spyOn(doc, 'close'),
+    };
+}
 
 // Wails APIのモック
 const mockApi = {
@@ -36,7 +46,6 @@ describe('EditorLayout', () => {
             markdownContent: '# Test',
             previewHtml: '',
             hasUnsavedChanges: false,
-            lastSavedContent: '',
             searchQuery: '',
         });
 
@@ -84,6 +93,7 @@ describe('EditorLayout', () => {
         expectLogContainsSequence([
             { component: 'EditorLayout', action: 'init' }
         ]);
+        editorLayout.destroy();
     });
 
     it('should log editor input events', () => {
@@ -98,6 +108,75 @@ describe('EditorLayout', () => {
         expectLogContainsSequence([
             { component: 'EditorLayout', action: 'editor-input' }
         ]);
+        editorLayout.destroy();
+    });
+
+    it('writes the initial preview and each later revision once', () => {
+        const frame = watchFrameWrites();
+        const store = useDocStore.getState();
+        store.setPreviewHtml('<p>Initial preview</p>');
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+
+        try {
+            for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(1);
+            store.setHasUnsavedChanges(true);
+            useDocStore.setState({ previewHtml: '<p>Uncommitted HTML</p>' });
+            for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(1);
+
+            store.setPreviewHtml('<p>Updated preview</p>');
+            for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(2);
+            expect(frame.write).toHaveBeenLastCalledWith('<p>Updated preview</p>');
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it.each(['report.PDF', 'notes.BOARD.md'])('does not write preview HTML for %s', (path) => {
+        const frame = watchFrameWrites();
+        const store = useDocStore.getState();
+        store.setCurrentPath(path);
+        store.setPreviewHtml('<p>Old HTML</p>');
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+
+        try {
+            store.setPreviewHtml('<p>Still hidden</p>');
+            store.setCurrentPath('content/other.md');
+            for (const method of Object.values(frame)) expect(method).not.toHaveBeenCalled();
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it.each([false, true])('discards a late render after a newer request or a path round trip (%s)', async (changePath) => {
+        const frame = watchFrameWrites();
+        const store = useDocStore.getState();
+        let finishOld!: (html: string) => void;
+        const oldHtml = new Promise<string>((resolve) => { finishOld = resolve; });
+        const api = {
+            ...mockApi,
+            PreviewMarkdown: vi.fn().mockReturnValueOnce(oldHtml).mockResolvedValue('<p>New result</p>'),
+        };
+        const layout = new EditorLayout(api);
+        layout.init();
+
+        try {
+            const oldRequest = updateDocumentPreview(api);
+            await vi.waitFor(() => expect(api.PreviewMarkdown).toHaveBeenCalledTimes(1));
+            if (changePath) {
+                store.setCurrentPath('content/other.md');
+                store.setCurrentPath(store.currentPath);
+            } else {
+                expect(await updateDocumentPreview(api)).toBe(true);
+            }
+            finishOld('<p>Old result</p>');
+            expect(await oldRequest).toBe(false);
+            for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(changePath ? 0 : 1);
+            if (!changePath) expect(frame.write.mock.calls[0]?.[0]).toContain('<p>New result</p>');
+        } finally {
+            layout.destroy();
+        }
     });
 
     it.each(['\r\n', '\r'])('follows the cursor before editing a document with %j line endings', async (newline) => {
@@ -196,6 +275,7 @@ describe('EditorLayout', () => {
         expectLogContainsSequence([
             { component: 'EditorLayout', action: 'recording-start' }
         ]);
+        editorLayout.destroy();
     });
 
     it('synchronizes the ASR status before recording', async () => {

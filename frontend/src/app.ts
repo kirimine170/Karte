@@ -19,9 +19,7 @@ import { getASRStatusPollingDecision, markASRInitializationStopped } from './uti
 import type { BoardDocument, WailsAppAPI, WailsRuntimeAPI } from './types/wails-api';
 import type { Theme } from './types/ui-state';
 import { eventLogger } from './utils/event-logger';
-import { applyCustomCssToHtml } from './utils/custom-css';
-import { renderMarkdownPreview } from './utils/preview-renderer';
-import { convertTimestampsToLinks } from './utils/preview-audio';
+import { updateDocumentPreview } from './utils/preview-renderer';
 import { missingDocumentMessage } from './utils/preview-links';
 
 export class App {
@@ -217,15 +215,14 @@ export class App {
         }
         const content = await this.api.LoadFile(path);
         useDocStore.getState().setCurrentPath(path);
+        useDocStore.getState().clearUnsavedChanges();
         if (path.toLowerCase().endsWith('.pdf')) {
             useDocStore.getState().setMarkdownContent('');
             useDocStore.getState().setPreviewHtml('');
         } else {
             useDocStore.getState().setMarkdownContent(content);
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, path);
-            useDocStore.getState().setPreviewHtml(this.buildPreviewHtml(prepared, html));
+            await updateDocumentPreview(this.api);
         }
-        useDocStore.getState().clearUnsavedChanges();
     }
 
     private applyBoardDocument(board: BoardDocument): void {
@@ -527,9 +524,7 @@ export class App {
         }
 
         try {
-            const content = await this.api.LoadFile(docStore.currentPath);
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, docStore.currentPath);
-            useDocStore.getState().setPreviewHtml(this.buildPreviewHtml(prepared, html));
+            await updateDocumentPreview(this.api, { reload: true });
         } catch (error) {
             console.error('Failed to refresh preview:', error);
         }
@@ -545,13 +540,6 @@ export class App {
         } catch (error) {
             console.error('Failed to load custom CSS:', error);
         }
-    }
-
-    private buildPreviewHtml(content: string, html: string): string {
-        const customCss = useCustomCssStore.getState().customCss;
-        const theme = useUIStore.getState().theme;
-        const withCss = applyCustomCssToHtml(content, html, customCss, theme);
-        return convertTimestampsToLinks(withCss);
     }
 
     private async refreshGraph(): Promise<void> {
