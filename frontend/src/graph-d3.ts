@@ -39,7 +39,13 @@ class GraphD3Module {
 
         this.tooltip = null;
         this.resizeObserver = null;
-        this.handleResize = null;
+        this.tabObserver = null;
+        this.resizeTimeout = null;
+        this.centerTimeout = null;
+        this.focusTimeout = null;
+        this.needsCenter = false;
+        this.visible = false;
+        this.size = null;
 
         this.init();
     }
@@ -87,44 +93,68 @@ class GraphD3Module {
         this.setupEventListeners();
     }
 
-    updateSimulationSize() {
-        // viewBoxなしの実装：コンテナサイズを直接取得してシミュレーションに反映
-        if (!this.container) return;
+    isVisible() {
+        return !document.hidden
+            && (!this.tab || this.tab.classList.contains('active'));
+    }
 
-        const rect = this.container.getBoundingClientRect();
-        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    syncSimulation() {
+        if (!this.simulation) return;
 
-        const width = rect.width;
-        const height = rect.height;
-
-        // シミュレーションのサイズを更新
-        if (this.simulation) {
-            const centerForce = this.simulation.force('center');
-            if (centerForce) {
-                centerForce.x(width / 2).y(height / 2);
+        const visible = this.isVisible();
+        const wasVisible = this.visible;
+        this.visible = visible;
+        if (!visible) {
+            this.simulation.stop();
+            clearTimeout(this.centerTimeout);
+            this.centerTimeout = null;
+            if (this.focusTimeout !== null) {
+                clearTimeout(this.focusTimeout);
+                this.focusTimeout = null;
+                this.needsCenter = true;
             }
+            return;
+        }
+
+        const { width, height } = this.container.getBoundingClientRect();
+        const sizeChanged = width > 0 && height > 0
+            && (width !== this.size?.width || height !== this.size?.height);
+        if (sizeChanged) {
+            this.size = { width, height };
+            this.simulation.force('center').x(width / 2).y(height / 2);
+            this.simulation.alpha(Math.max(0.3, this.simulation.alpha()));
+        }
+
+        if ((sizeChanged || !wasVisible) && this.simulation.alpha() >= this.simulation.alphaMin()) {
+            this.simulation.restart();
+        }
+
+        if (this.needsCenter && this.centerTimeout === null) {
+            this.centerTimeout = setTimeout(() => {
+                this.centerTimeout = null;
+                if (!this.isVisible()) return;
+                this.needsCenter = false;
+                this.centerView();
+            }, 500);
         }
     }
 
     setupEventListeners() {
-        // リサイズイベント（viewBoxなしなので、シミュレーションサイズのみ更新）
-        let resizeTimeout;
-        this.handleResize = (entries) => {
-            clearTimeout(resizeTimeout);
-            resizeTimeout = setTimeout(() => {
-                // シミュレーションサイズを更新（SVGはCSSで自動的に追従）
-                this.updateSimulationSize();
-
-                // シミュレーションを再起動
-                if (this.simulation) {
-                    this.simulation.alpha(0.3).restart();
-                }
-            }, 50);
+        this.handleResize = () => {
+            clearTimeout(this.resizeTimeout);
+            this.resizeTimeout = setTimeout(() => this.syncSimulation(), 50);
         };
+        this.handleVisibility = () => this.syncSimulation();
 
-        window.addEventListener('resize', () => this.handleResize([]));
+        window.addEventListener('resize', this.handleResize);
+        document.addEventListener('visibilitychange', this.handleVisibility);
 
-        // ResizeObserverでコンテナサイズの変化を監視
+        this.tab = this.container.closest('#graph-tab');
+        if (this.tab) {
+            this.tabObserver = new MutationObserver(this.handleVisibility);
+            this.tabObserver.observe(this.tab, { attributes: true, attributeFilter: ['class'] });
+        }
+
         if (typeof ResizeObserver !== 'undefined') {
             this.resizeObserver = new ResizeObserver(this.handleResize);
             this.resizeObserver.observe(this.container);
@@ -186,9 +216,7 @@ class GraphD3Module {
             return edge;
         });
         console.log('Normalized data:', this.data);
-        if (this.data.nodes.length > 0 || this.data.edges.length > 0) {
-            this.render();
-        }
+        this.render();
     }
 
     // Toggle tag nodes visibility
@@ -263,22 +291,30 @@ class GraphD3Module {
             return;
         }
 
+        this.stopSimulation();
+
         // 既存の要素を削除
         this.svg.selectAll('*').remove();
         this.scene = this.svg.append('g').attr('class', 'graph-scene');
 
-        if (!this.data.nodes || !this.data.nodes.length) {
-            console.warn('No nodes to render');
-            return;
+        const visibleNodes = this.data.nodes.filter(node =>
+            this.showTagNodes || (node.kind || node.Kind) !== 'tag'
+        );
+        if (visibleNodes.length === 0) return;
+
+        const nodesById = new Map(visibleNodes.map(node => [node.id || node.ID, node]));
+        const visibleEdges = [];
+        for (const edge of this.data.edges) {
+            if (!this.showTagNodes && (edge.kind || edge.Kind) === 'tag') continue;
+            const source = nodesById.get(edge.source || edge.Source);
+            const target = nodesById.get(edge.target || edge.Target);
+            if (source && target) {
+                visibleEdges.push({ ...edge, source, target });
+            }
         }
 
-        console.log('Starting to render nodes and edges');
-
-        // コンテナサイズをforce simulationに渡すために取得
-        // viewBoxなしなので、ピクセル単位で直接使用
-        const rect = this.container.getBoundingClientRect();
-        const width = rect.width > 0 ? rect.width : (this.container.clientWidth || 800);
-        const height = rect.height > 0 ? rect.height : (this.container.clientHeight || 600);
+        const { width, height } = this.container.getBoundingClientRect();
+        this.size = width > 0 && height > 0 ? { width, height } : null;
 
         // カスタムforce: 枠への斥力
         const self = this;
@@ -286,17 +322,10 @@ class GraphD3Module {
             const margin = 50; // マージン距離
             const strength = 0.3; // 斥力の強度
 
-            // 現在のコンテナサイズを取得（固定値として使用）
-            const rect = self.container.getBoundingClientRect();
-            if (!rect || rect.width <= 0 || rect.height <= 0) return; // 無効なサイズの場合は処理をスキップ
+            if (!self.size) return;
+            const { width: currentWidth, height: currentHeight } = self.size;
 
-            const currentWidth = Math.floor(rect.width);
-            const currentHeight = Math.floor(rect.height);
-
-            if (!self.data || !self.data.nodes) return;
-
-            for (let i = 0; i < self.data.nodes.length; i++) {
-                const node = self.data.nodes[i];
+            for (const node of visibleNodes) {
                 if (node.x == null || node.y == null) continue;
 
                 // ノードの半径を取得
@@ -325,25 +354,16 @@ class GraphD3Module {
             }
         }
 
-        // Force simulationを作成（全ノードを使用）
-        this.simulation = d3.forceSimulation(this.data.nodes)
-            .force('link', d3.forceLink(this.data.edges)
+        this.simulation = d3.forceSimulation(visibleNodes)
+            .stop()
+            .force('link', d3.forceLink(visibleEdges)
                 .id(d => d.id || d.ID)
                 .distance(100)
             )
             .force('charge', d3.forceManyBody().strength(-500))
-            .force('center', d3.forceCenter(width / 2, height / 2).strength(0.1))
+            .force('center', d3.forceCenter((this.size?.width || 800) / 2, (this.size?.height || 600) / 2).strength(0.1))
             .force('collision', d3.forceCollide().radius(30))
             .force('boundary', forceBoundary);
-
-        // エッジを描画（タグエッジの表示/非表示を制御）
-        const visibleEdges = this.data.edges.filter(d => {
-            const kind = d.kind || d.Kind;
-            if (kind === 'tag') {
-                return this.showTagNodes;
-            }
-            return true;
-        });
 
         this.edgeElements = this.scene.append('g')
             .selectAll('line')
@@ -362,15 +382,6 @@ class GraphD3Module {
             .on('mouseout', () => {
                 this.hideTooltip();
             });
-
-        // ノードを描画（タグノードの表示/非表示を制御）
-        const visibleNodes = this.data.nodes.filter(d => {
-            const kind = d.kind || d.Kind;
-            if (kind === 'tag') {
-                return this.showTagNodes;
-            }
-            return true;
-        });
 
         this.nodeElements = this.scene.append('g')
             .selectAll('circle')
@@ -429,23 +440,10 @@ class GraphD3Module {
         // シミュレーションを開始
         this.simulation.on('tick', () => {
             this.edgeElements
-                .attr('x1', d => {
-                    // D3 forceLink converts source/target to node objects, but we may have IDs
-                    const source = typeof d.source === 'object' ? d.source : this.data.nodes.find(n => (n.id || n.ID) === (d.source || d.Source));
-                    return source ? (source.x || 0) : 0;
-                })
-                .attr('y1', d => {
-                    const source = typeof d.source === 'object' ? d.source : this.data.nodes.find(n => (n.id || n.ID) === (d.source || d.Source));
-                    return source ? (source.y || 0) : 0;
-                })
-                .attr('x2', d => {
-                    const target = typeof d.target === 'object' ? d.target : this.data.nodes.find(n => (n.id || n.ID) === (d.target || d.Target));
-                    return target ? (target.x || 0) : 0;
-                })
-                .attr('y2', d => {
-                    const target = typeof d.target === 'object' ? d.target : this.data.nodes.find(n => (n.id || n.ID) === (d.target || d.Target));
-                    return target ? (target.y || 0) : 0;
-                });
+                .attr('x1', d => d.source.x)
+                .attr('y1', d => d.source.y)
+                .attr('x2', d => d.target.x)
+                .attr('y2', d => d.target.y);
 
             this.nodeElements
                 .attr('cx', d => d.x)
@@ -456,40 +454,37 @@ class GraphD3Module {
                 .attr('y', d => d.y);
         });
 
-        // シミュレーション開始後にビューを調整
-        setTimeout(() => {
-            this.centerView();
-            // シミュレーションサイズを更新（SVGはCSSで自動的に追従）
-            this.updateSimulationSize();
-        }, 500);
+        this.needsCenter = true;
+        this.syncSimulation();
     }
 
     drag() {
-        const drag = d3.drag()
+        const simulation = this.simulation;
+        return d3.drag()
             .on('start', (event, d) => {
-                if (!event.active) this.simulation.alphaTarget(0.3).restart();
+                if (simulation !== this.simulation || !this.isVisible()) return;
+                if (!event.active) simulation.alphaTarget(0.3).restart();
                 d.fx = d.x;
                 d.fy = d.y;
             })
             .on('drag', (event, d) => {
+                if (simulation !== this.simulation || !this.isVisible()) return;
                 d.fx = event.x;
                 d.fy = event.y;
-                // リアルタイム斥力を適用
                 this.applyRealTimeRepulsion(d);
             })
             .on('end', (event, d) => {
-                if (!event.active) this.simulation.alphaTarget(0);
+                if (!event.active) simulation.alphaTarget(0);
                 d.fx = null;
                 d.fy = null;
             });
-        return drag;
     }
 
     applyRealTimeRepulsion(draggedNode) {
         const repulsionStrength = 1000;
         const repulsionRadius = 150;
 
-        this.data.nodes.forEach(node => {
+        this.simulation.nodes().forEach(node => {
             if (node.id === draggedNode.id) return;
 
             const dx = draggedNode.x - node.x;
@@ -508,13 +503,11 @@ class GraphD3Module {
     }
 
     centerView() {
-        if (this.data.nodes.length === 0) return;
+        const nodes = this.simulation?.nodes();
+        if (!nodes?.length) return;
 
-        // すべてのノードの重心を計算
-        const sumX = this.data.nodes.reduce((sum, d) => sum + (d.x || 0), 0);
-        const sumY = this.data.nodes.reduce((sum, d) => sum + (d.y || 0), 0);
-        const centerX = sumX / this.data.nodes.length;
-        const centerY = sumY / this.data.nodes.length;
+        const centerX = d3.mean(nodes, node => node.x);
+        const centerY = d3.mean(nodes, node => node.y);
 
         console.log(`Centering view on centroid: (${centerX.toFixed(2)}, ${centerY.toFixed(2)})`);
 
@@ -529,7 +522,7 @@ class GraphD3Module {
 
     applyFocus() {
         // フォーカス機能の実装（簡易版）
-        if (!this.focus.roots || this.focus.roots.length === 0) {
+        if (!this.nodeElements || !this.focus.roots?.length) {
             return;
         }
 
@@ -538,9 +531,15 @@ class GraphD3Module {
             .attr('opacity', d => this.focus.roots.includes(d.id) ? 1 : 0.3)
             .attr('stroke-width', d => this.focus.roots.includes(d.id) ? 3 : 2);
 
-        setTimeout(() => {
-            this.centerView();
-        }, 100);
+        clearTimeout(this.focusTimeout);
+        if (this.isVisible()) {
+            this.focusTimeout = setTimeout(() => {
+                this.focusTimeout = null;
+                if (this.isVisible()) this.centerView();
+            }, 100);
+        } else {
+            this.needsCenter = true;
+        }
     }
 
     showTooltip(event, data) {
@@ -565,8 +564,8 @@ class GraphD3Module {
             `;
         } else {
             // エッジの場合
-            const source = data.source || data.Source || '';
-            const target = data.target || data.Target || '';
+            const source = data.source?.id || data.source?.ID || data.source || data.Source || '';
+            const target = data.target?.id || data.target?.ID || data.target || data.Target || '';
             content = `
                 <div style="font-weight: bold; margin-bottom: 4px;">Link: ${source.split('/').pop() || 'Unknown'} → ${target.split('/').pop() || 'Unknown'}</div>
                 <div><strong>Type:</strong> ${kind || 'N/A'}</div>
@@ -648,20 +647,30 @@ class GraphD3Module {
         console.log('center() called');
     }
 
+    stopSimulation() {
+        this.simulation?.on('tick', null).stop();
+        this.simulation = null;
+        this.nodeElements = null;
+        this.visible = false;
+        clearTimeout(this.centerTimeout);
+        this.centerTimeout = null;
+        clearTimeout(this.focusTimeout);
+        this.focusTimeout = null;
+    }
+
     destroy() {
-        if (this.simulation) {
-            this.simulation.stop();
-        }
-        if (this.tooltip) {
-            this.tooltip.remove();
-        }
-        if (this.handleResize) {
-            window.removeEventListener('resize', this.handleResize);
-        }
-        if (this.resizeObserver) {
-            this.resizeObserver.disconnect();
-            this.resizeObserver = null;
-        }
+        this.nodeElements?.on('.drag', null);
+        this.stopSimulation();
+        clearTimeout(this.resizeTimeout);
+        window.removeEventListener('resize', this.handleResize);
+        document.removeEventListener('visibilitychange', this.handleVisibility);
+        this.resizeObserver?.disconnect();
+        this.tabObserver?.disconnect();
+        this.zoomBehavior?.on('zoom', null);
+        this.svg?.on('.zoom', null).remove();
+        this.svg = null;
+        this.tooltip?.remove();
+        this.eventHandlers = {};
     }
 
     setupZoomBehavior() {
