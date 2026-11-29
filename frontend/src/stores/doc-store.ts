@@ -3,6 +3,7 @@ import type { DocumentState } from '../types/ui-state';
 import type { FileItem } from '../types/wails-api';
 
 interface DocStore extends DocumentState {
+    previewRevision: number;
     // Actions
     setCurrentPath: (path: string) => void;
     setFiles: (files: FileItem[]) => void;
@@ -21,6 +22,7 @@ export const useDocStore = createStore<DocStore>((set) => ({
     hasUnsavedChanges: false,
     markdownContent: '',
     previewHtml: '',
+    previewRevision: 0,
 
     // Actions
     setCurrentPath: (path) => set({ currentPath: path }),
@@ -28,7 +30,7 @@ export const useDocStore = createStore<DocStore>((set) => ({
     setSearchQuery: (query) => set({ searchQuery: query }),
     setHasUnsavedChanges: (hasChanges) => set({ hasUnsavedChanges: hasChanges }),
     setMarkdownContent: (content) => set({ markdownContent: content }),
-    setPreviewHtml: (html) => set({ previewHtml: html }),
+    setPreviewHtml: (html) => set((state) => ({ previewHtml: html, previewRevision: state.previewRevision + 1 })),
     clearUnsavedChanges: () => set({ hasUnsavedChanges: false }),
 }));
 
