@@ -100,11 +100,11 @@ export class GraphView extends BaseComponent {
     private subscribeToStores(): void {
         // Doc Store - 現在のファイルパスが変更されたらグラフを更新
         this.unsubscribe.push(
-            useDocStore.subscribe((state) => {
-                if (state.currentPath && this.graphModule) {
-                    const focusId = state.currentPath.startsWith('content/')
-                        ? `doc:/${state.currentPath.replace('content/', '')}`
-                        : `doc:/${state.currentPath}`;
+            useDocStore.subscribe((state) => state.currentPath, (currentPath) => {
+                if (currentPath && this.graphModule) {
+                    const focusId = currentPath.startsWith('content/')
+                        ? `doc:/${currentPath.replace('content/', '')}`
+                        : `doc:/${currentPath}`;
                     this.graphModule.setFocus({ roots: [focusId], depth: 3 });
                 }
             })
