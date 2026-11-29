@@ -55,6 +55,7 @@
             <button class="tab" data-tab="board">コルクボード</button>
             <button class="tab" data-tab="postlab">Instagram</button>
             <button class="tab" data-tab="accounting">会計</button>
+            <button class="tab" data-tab="eval">Eval</button>
           </div>
           <div class="tab-content active" id="editor-tab">
             <div class="editor-pane">
@@ -91,6 +92,25 @@
           <div class="tab-content" id="board-tab"></div>
           <div class="tab-content" id="postlab-tab"></div>
           <div class="tab-content" id="accounting-tab"></div>
+          <div class="tab-content" id="eval-tab">
+            <section class="eval-panel" aria-labelledby="eval-heading">
+              <h2 id="eval-heading">RAG 評価</h2>
+              <p>合成データで検索順位、アクセス権、出典を検証します。</p>
+              <form id="eval-form">
+                <fieldset class="eval-fields" disabled>
+                  <legend>評価条件</legend>
+                  <label>データセット <select name="dataset" required></select></label>
+                  <label>プロジェクト <select name="project" required></select></label>
+                  <label>Top K <input name="top_k" type="number" min="1" max="20" value="5" required /></label>
+                  <label class="eval-checkbox"><input name="with_answer" type="checkbox" /> 回答も評価する</label>
+                  <button class="btn" type="submit">評価を実行</button>
+                </fieldset>
+              </form>
+              <p id="eval-status" role="status"></p>
+              <button class="btn" id="eval-retry" type="button" hidden>設定を再読み込み</button>
+              <section id="eval-result" aria-label="評価結果"></section>
+            </section>
+          </div>
         </div>
         <div class="preview-pane">
           <div class="preview-pane-header">
