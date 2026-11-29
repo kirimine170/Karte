@@ -3,6 +3,7 @@
 package screenshot
 
 import (
+	"context"
 	"fmt"
 	"image/png"
 	"os"
@@ -17,7 +18,7 @@ import (
 // converts the captured image to WebP, and stores it under
 // <dataDir>/data/image/. It returns the path relative to dataDir
 // (e.g. "data/image/screenshot-YYYYMMDD-HHMMSS.webp").
-func CaptureScreenInteractive(dataDir string) (string, error) {
+func CaptureScreenInteractive(ctx context.Context, dataDir string) (string, error) {
 	if dataDir == "" {
 		return "", fmt.Errorf("dataDir is empty")
 	}
@@ -29,7 +30,8 @@ func CaptureScreenInteractive(dataDir string) (string, error) {
 	tmpFile := filepath.Join(tmpDir, fmt.Sprintf("karte-screenshot-%d.png", time.Now().UnixNano()))
 
 	// Run screencapture in interactive mode.
-	cmd := exec.Command("screencapture", "-i", "-t", "png", tmpFile)
+	defer os.Remove(tmpFile)
+	cmd := exec.CommandContext(ctx, "screencapture", "-i", "-t", "png", tmpFile)
 	if err := cmd.Run(); err != nil {
 		// If the user cancels the capture, screencapture returns a non-zero exit code
 		// and the file may not exist. Treat this as a non-fatal cancellation.
@@ -38,9 +40,6 @@ func CaptureScreenInteractive(dataDir string) (string, error) {
 		}
 		return "", fmt.Errorf("screencapture failed: %w", err)
 	}
-
-	// Ensure temporary file is cleaned up.
-	defer os.Remove(tmpFile)
 
 	f, err := os.Open(tmpFile)
 	if err != nil {

@@ -2,9 +2,12 @@
 
 package screenshot
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // CaptureScreenInteractive is a Linux stub for testing environments.
-func CaptureScreenInteractive(_ string) (string, error) {
+func CaptureScreenInteractive(_ context.Context, _ string) (string, error) {
 	return "", fmt.Errorf("screenshot capture is not supported on Linux test build")
 }

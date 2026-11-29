@@ -3,6 +3,7 @@
 package screenshot
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"image/color"
@@ -41,7 +42,7 @@ func TestCopyClipboardDIBRejectsInvalidSize(t *testing.T) {
 }
 
 func TestWaitForClipboardDIBReportsCancellation(t *testing.T) {
-	_, err := waitForClipboardDIB(0, 0)
+	_, err := waitForClipboardDIB(context.Background(), 0, 0)
 	if !errors.Is(err, errScreenClippingCancelled) {
 		t.Fatalf("waitForClipboardDIB() error = %v, want cancellation", err)
 	}
