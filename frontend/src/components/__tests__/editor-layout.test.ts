@@ -100,6 +100,42 @@ describe('EditorLayout', () => {
         ]);
     });
 
+    it.each(['\r\n', '\r'])('follows the cursor before editing a document with %j line endings', async (newline) => {
+        const content = ['# Start', '', '# End'].join(newline);
+        useDocStore.setState({
+            markdownContent: content,
+            previewHtml: '<!doctype html><html><body><h1>Start</h1><h1>End</h1></body></html>',
+        });
+        const editorLayout = new EditorLayout(mockApi);
+        editorLayout.init();
+
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+            const scrollTo = vi.fn();
+            Object.defineProperties(doc.documentElement, {
+                clientHeight: { value: 300 },
+                scrollHeight: { value: 1200 },
+                scrollTo: { value: scrollTo },
+            });
+            Object.defineProperty(doc, 'scrollingElement', { value: doc.documentElement });
+            doc.querySelector('h1:last-child')!.getBoundingClientRect = () => new DOMRect(0, 700, 100, 30);
+
+            expect(editor.value).toBe('# Start\n\n# End');
+            editor.focus();
+            editor.setSelectionRange(0, 0);
+            const endHeading = editor.value.indexOf('# End');
+            editor.setSelectionRange(endHeading, endHeading);
+            editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true }));
+
+            await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 600, behavior: 'instant' }));
+            expect(useDocStore.getState().markdownContent).toBe(content);
+            expect(useDocStore.getState().hasUnsavedChanges).toBe(false);
+        } finally {
+            editorLayout.destroy();
+        }
+    });
+
     it('keeps document-relative report images resolved after editing', async () => {
         const currentPath = 'content/Reports/Quarterly.md';
         const content = '# Updated results\n\n![Analysis state](assets/state.png)';
