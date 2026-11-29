@@ -1,0 +1,56 @@
+{
+  "schema_version": "0.2",
+  "decision_id": "decision-23c4c894cbf0a66eb5a7130aee1c1545f3a020eb137c5ce0cb25d19affb95ceb",
+  "date": "2026-11-12",
+  "business": "karte",
+  "business_label": "Karte",
+  "title": "合成テストの決定",
+  "content": "合成資料の内容を記録する。",
+  "status": "decided",
+  "decider": "テスト確認担当",
+  "sources": [
+    {
+      "url": "https://example.invalid/source",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "supersedes": "",
+  "replaced_by": "",
+  "confidence": "unverified",
+  "visibility": "private",
+  "visibility_tags": [
+    "internal"
+  ],
+  "owner": {
+    "namespace": "employee",
+    "id": "TEST0001",
+    "name": "テスト秘書",
+    "kind": "bot"
+  },
+  "proposed_by": {
+    "namespace": "employee",
+    "id": "TEST0001",
+    "name": "テスト秘書",
+    "kind": "bot"
+  },
+  "participants": [
+    {
+      "namespace": "",
+      "id": "",
+      "name": "未登録のテスト担当"
+    }
+  ],
+  "related": [
+    "test-doc-1",
+    "https://example.invalid/doc"
+  ],
+  "attribution": "self_declared",
+  "approval": {
+    "state": "unapproved",
+    "at": "",
+    "by": "",
+    "note": ""
+  },
+  "created_at": "2026-11-12T12:30:01.123Z",
+  "updated_at": "2026-11-12T12:30:01.123Z"
+}
