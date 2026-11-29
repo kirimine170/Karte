@@ -1,13 +1,12 @@
 import { BaseComponent } from './component-base';
-import { useUIStore, useDocStore, useASRStore, useOverlayStore, useCustomCssStore } from '../stores/index';
+import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 import { writePreviewFrame } from '../utils/preview-frame';
 import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
 import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
-import { convertTimestampsToLinks, updateAudioPlayerFromContent } from '../utils/preview-audio';
+import { updateAudioPlayerFromContent } from '../utils/preview-audio';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PdfLife } from './pdf-life';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -26,6 +25,7 @@ export class EditorLayout extends BaseComponent {
     private previewPath?: string;
     private previewSource?: string;
     private previewRequest = 0;
+    private renderedRevision = -1;
     private previewPending = false;
     private cursorOffset?: number;
     private previewDropTarget: HTMLElement | null = null;
@@ -132,7 +132,7 @@ export class EditorLayout extends BaseComponent {
                     eventLogger.log('EditorLayout', 'editor-input', { contentLength: content.length });
                     docStore.setMarkdownContent(content);
                     docStore.setHasUnsavedChanges(true);
-                    this.updatePreview(content);
+                    this.updatePreview();
                 })
             );
         }
@@ -395,7 +395,7 @@ export class EditorLayout extends BaseComponent {
 
         // Doc Store - マークダウンコンテンツ
         this.unsubscribe.push(
-            useDocStore.subscribe((state, previous) => {
+            useDocStore.subscribe((state) => {
                 if (state.currentPath !== this.lastPath) {
                     this.lastPath = state.currentPath;
                     this.previewRequest++;
@@ -416,9 +416,7 @@ export class EditorLayout extends BaseComponent {
                     this.editor.value = state.markdownContent;
                 }
                 if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf') && !state.currentPath.toLowerCase().endsWith('.board.md')) {
-                    if (state.previewRevision !== previous.previewRevision || state.previewHtml !== previous.previewHtml) {
-                        this.updatePreviewFrame(state.previewHtml);
-                    }
+                    this.renderPreview(state);
                     this.updateAudioPlayer(state.markdownContent);
                 } else if (!state.previewHtml) {
                     this.previewPath = undefined;
@@ -455,9 +453,7 @@ export class EditorLayout extends BaseComponent {
         if (this.editor) {
             this.editor.value = docStore.markdownContent;
         }
-        if (docStore.previewHtml && !isPdf && !docStore.currentPath.toLowerCase().endsWith('.board.md')) {
-            this.updatePreviewFrame(docStore.previewHtml);
-        }
+        this.renderPreview(docStore);
     }
 
     private updateLayout(uiState: ReturnType<typeof useUIStore.getState>): void {
@@ -548,7 +544,7 @@ export class EditorLayout extends BaseComponent {
         });
     }
 
-    private async updatePreview(content: string): Promise<void> {
+    private async updatePreview(): Promise<void> {
         const currentPath = useDocStore.getState().currentPath;
         const normalizedPath = currentPath.toLowerCase();
         if (normalizedPath.endsWith('.pdf') || normalizedPath.endsWith('.board.md')) {
@@ -558,10 +554,10 @@ export class EditorLayout extends BaseComponent {
         this.previewPending = true;
         this.previewFollow.cancel();
         try {
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, currentPath);
-            const state = useDocStore.getState();
-            if (request !== this.previewRequest || state.markdownContent !== content) return;
-            state.setPreviewHtml(this.buildPreviewHtml(prepared, html));
+            const committed = await updateDocumentPreview(this.api, {
+                isCurrent: () => request === this.previewRequest,
+            });
+            if (!committed || request !== this.previewRequest) return;
             this.previewPending = false;
             this.schedulePreviewFollow();
         } catch (error) {
@@ -587,19 +583,21 @@ export class EditorLayout extends BaseComponent {
         });
     }
 
-    private updatePreviewFrame(html: string): void {
-        if (!this.preview) {
-            return;
-        }
-        const path = useDocStore.getState().currentPath;
+    private renderPreview(state: ReturnType<typeof useDocStore.getState>): void {
+        const path = state.currentPath;
+        const normalizedPath = path.toLowerCase();
+        if (!this.preview?.contentDocument || !state.previewHtml || state.previewRevision <= this.renderedRevision ||
+            normalizedPath.endsWith('.pdf') || normalizedPath.endsWith('.board.md')) return;
+
+        this.renderedRevision = state.previewRevision;
         const previousDoc = this.preview.contentDocument;
         const restoreTop = this.previewPath === path && previousDoc && supportsPreviewFollow(path, previousDoc)
             ? previousDoc.scrollingElement?.scrollTop : undefined;
-        writePreviewFrame(this.preview, html);
+        writePreviewFrame(this.preview, state.previewHtml);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
         // Textarea values and selection offsets use LF, even when the file does not.
-        this.previewSource = useDocStore.getState().markdownContent.replace(/\r\n?/g, '\n');
+        this.previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
         if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop);
         if (doc && this.previewLinks) {
             setupPreviewLinks(doc, path, this.previewLinks);
@@ -647,13 +645,6 @@ export class EditorLayout extends BaseComponent {
 
         iframeDoc.addEventListener('dragover', (e) => this.handlePreviewDragOver(e));
         iframeDoc.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-doc'));
-    }
-
-    private buildPreviewHtml(content: string, html: string): string {
-        const customCss = useCustomCssStore.getState().customCss;
-        const theme = useUIStore.getState().theme;
-        const withCss = applyCustomCssToHtml(content, html, customCss, theme);
-        return convertTimestampsToLinks(withCss);
     }
 
     private setBoardReadOnly(isBoard: boolean): void {
@@ -1090,7 +1081,7 @@ export class EditorLayout extends BaseComponent {
         const docStore = useDocStore.getState();
         docStore.setMarkdownContent(nextValue);
         docStore.setHasUnsavedChanges(true);
-        this.updatePreview(nextValue);
+        this.updatePreview();
     }
 
     private insertCsvAfterElement(path: string, element: Element): void {
@@ -1110,7 +1101,7 @@ export class EditorLayout extends BaseComponent {
         const docStore = useDocStore.getState();
         docStore.setMarkdownContent(nextValue);
         docStore.setHasUnsavedChanges(true);
-        this.updatePreview(nextValue);
+        this.updatePreview();
     }
 
     private insertImageAtCursor(path: string, name: string): void {
@@ -1129,7 +1120,7 @@ export class EditorLayout extends BaseComponent {
         const docStore = useDocStore.getState();
         docStore.setMarkdownContent(nextValue);
         docStore.setHasUnsavedChanges(true);
-        this.updatePreview(nextValue);
+        this.updatePreview();
     }
 
     private async insertImageAfterElement(path: string, name: string, element: Element): Promise<void> {
@@ -1151,7 +1142,7 @@ export class EditorLayout extends BaseComponent {
         const docStore = useDocStore.getState();
         docStore.setMarkdownContent(nextValue);
         docStore.setHasUnsavedChanges(true);
-        this.updatePreview(nextValue);
+        this.updatePreview();
     }
 
     private findMarkdownPositionFromElement(element: Element, markdownContent: string): number {

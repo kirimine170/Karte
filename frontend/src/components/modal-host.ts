@@ -3,9 +3,7 @@ import { useModalStore, useDocStore, useUIStore, useCustomCssStore } from '../st
 import type { WailsAppAPI } from '../types/wails-api';
 import type { ConflictResolutionStrategy } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { convertTimestampsToLinks } from '../utils/preview-audio';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 
 export class ModalHost extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
@@ -579,11 +577,7 @@ export class ModalHost extends BaseComponent {
             useDocStore.getState().setMarkdownContent(content);
             useDocStore.getState().clearUnsavedChanges();
 
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, newFilePath);
-            const theme = useUIStore.getState().theme;
-            const customCss = useCustomCssStore.getState().customCss;
-            const withCss = applyCustomCssToHtml(prepared, html, customCss, theme);
-            useDocStore.getState().setPreviewHtml(convertTimestampsToLinks(withCss));
+            await updateDocumentPreview(this.api);
 
             useUIStore.getState().setStatusMessage('新規ファイルを作成しました', 2000);
         } catch (error) {
@@ -636,7 +630,7 @@ export class ModalHost extends BaseComponent {
             useCustomCssStore.getState().setCustomCss(css);
             modalStore.hideCustomCssModal();
             useUIStore.getState().setStatusMessage('カスタムCSSを保存しました', 2000);
-            await this.refreshPreviewWithCustomCss(css);
+            await this.refreshPreviewWithCustomCss();
         } catch (error) {
             console.error('Failed to save custom CSS:', error);
             useUIStore.getState().setStatusMessage('カスタムCSSの保存に失敗しました', 3000);
@@ -649,7 +643,7 @@ export class ModalHost extends BaseComponent {
             useModalStore.getState().setCustomCssModalValue('');
             useCustomCssStore.getState().setCustomCss('');
             useUIStore.getState().setStatusMessage('カスタムCSSをクリアしました', 2000);
-            await this.refreshPreviewWithCustomCss('');
+            await this.refreshPreviewWithCustomCss();
         } catch (error) {
             console.error('Failed to clear custom CSS:', error);
             useUIStore.getState().setStatusMessage('カスタムCSSのクリアに失敗しました', 3000);
@@ -691,11 +685,7 @@ export class ModalHost extends BaseComponent {
             useDocStore.getState().setCurrentPath(result.markdownPath);
             useDocStore.getState().setMarkdownContent(content);
             useDocStore.getState().clearUnsavedChanges();
-            const { prepared, html } = await renderMarkdownPreview(content, this.api, result.markdownPath);
-            const theme = useUIStore.getState().theme;
-            const customCss = useCustomCssStore.getState().customCss;
-            const withCss = applyCustomCssToHtml(prepared, html, customCss, theme);
-            useDocStore.getState().setPreviewHtml(convertTimestampsToLinks(withCss));
+            await updateDocumentPreview(this.api);
 
             modalStore.hideWebClipModal();
             const warningSuffix = result.warnings.length > 0 ? `（警告 ${result.warnings.length} 件）` : '';
@@ -715,17 +705,10 @@ export class ModalHost extends BaseComponent {
         }
     }
 
-    private async refreshPreviewWithCustomCss(customCss: string): Promise<void> {
-        const docStore = useDocStore.getState();
-        if (!docStore.currentPath || docStore.currentPath.toLowerCase().endsWith('.pdf')) {
-            return;
-        }
+    private async refreshPreviewWithCustomCss(): Promise<void> {
+        if (!useDocStore.getState().currentPath) return;
         try {
-            const { prepared, html } = await renderMarkdownPreview(docStore.markdownContent, this.api, docStore.currentPath);
-            const theme = useUIStore.getState().theme;
-            const withCss = applyCustomCssToHtml(prepared, html, customCss, theme);
-            const finalHtml = convertTimestampsToLinks(withCss);
-            docStore.setPreviewHtml(finalHtml);
+            await updateDocumentPreview(this.api);
         } catch (error) {
             console.error('Failed to refresh preview after custom CSS update:', error);
         }

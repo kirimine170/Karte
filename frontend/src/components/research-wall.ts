@@ -1,8 +1,6 @@
-import { useBoardStore, useDocStore, useUIStore, useModalStore, useCustomCssStore } from '../stores/index';
+import { useBoardStore, useDocStore, useUIStore, useModalStore } from '../stores/index';
 import type { BoardDocument, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
-import { renderMarkdownPreview } from '../utils/preview-renderer';
-import { applyCustomCssToHtml } from '../utils/custom-css';
-import { convertTimestampsToLinks } from '../utils/preview-audio';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 // @ts-ignore Renderer models are shared with the standalone PoC and have no native dependencies．
 import { fromKarteBoard, toKarteBoard, validateBoard } from '../../../examples/crazy-wall/model.mjs';
 
@@ -165,13 +163,11 @@ export class ResearchWall {
         const editPath = await this.api.EditResearchResource(path);
         if (!editPath) throw new Error('この資料の編集先が見つかりません．');
         const content = await this.api.LoadFile(editPath);
-        let html = '';
-        if (resource.kind !== 'pdf') {
-            const preview = await renderMarkdownPreview(content, this.api, editPath);
-            html = convertTimestampsToLinks(applyCustomCssToHtml(preview.prepared, preview.html, useCustomCssStore.getState().customCss, useUIStore.getState().theme));
-        }
-        doc.setCurrentPath(editPath); doc.setMarkdownContent(content); doc.setPreviewHtml(html); doc.clearUnsavedChanges();
+        doc.setCurrentPath(editPath);
+        doc.setMarkdownContent(content);
+        doc.clearUnsavedChanges();
         useUIStore.getState().setActiveTab('editor');
+        if (resource.kind !== 'pdf') await updateDocumentPreview(this.api);
         useUIStore.getState().setStatusMessage('編集後は「ボード」タブで資料の更新を確認できます．', 4500);
     }
     private onMessage = (event: MessageEvent): void => {
