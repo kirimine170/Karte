@@ -2,6 +2,7 @@ package decisionlog
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -13,9 +14,22 @@ const (
 	AgentChatGPT = "agent:chatgpt"
 )
 
-func ValidAgent(tag string) bool {
-	return tag == AgentGrok || tag == AgentMuse || tag == AgentChatGPT
+var agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,31}$`)
+
+// BaseAgent returns the visibility group for a valid agent ID, or "" for an invalid ID.
+func BaseAgent(id string) string {
+	family, name, named := strings.Cut(strings.TrimPrefix(id, "agent:"), ":")
+	if !strings.HasPrefix(id, "agent:") || (named && !agentName.MatchString(name)) {
+		return ""
+	}
+	switch base := "agent:" + family; base {
+	case AgentGrok, AgentMuse, AgentChatGPT:
+		return base
+	}
+	return ""
 }
+
+func ValidAgent(id string) bool { return BaseAgent(id) != "" }
 
 func validateVisibilityTags(tags []string) error {
 	if len(tags) > 16 || (slices.Contains(tags, Private) && len(tags) != 1) {
@@ -24,7 +38,7 @@ func validateVisibilityTags(tags []string) error {
 	seen := make(map[string]bool, len(tags))
 	for _, tag := range tags {
 		business, businessTag := strings.CutPrefix(tag, "business:")
-		valid := tag == Public || tag == Internal || tag == Private || ValidAgent(tag) ||
+		valid := tag == Public || tag == Internal || tag == Private || BaseAgent(tag) == tag && tag != "" ||
 			(businessTag && businessPattern.MatchString(business))
 		if !valid || seen[tag] {
 			return fmt.Errorf("invalid or duplicate decision visibility tag")

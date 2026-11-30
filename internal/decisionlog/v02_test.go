@@ -158,7 +158,8 @@ func TestDecisionHistoryRecoversInterruptedAppend(t *testing.T) {
 	root := t.TempDir()
 	now := time.Date(2026, 11, 12, 12, 30, 0, 0, time.UTC)
 	authorize := func(Record, bool) error { return nil }
-	input := RecordInput{Member: "TEST0001", Business: "karte", Title: "合成の決定", Content: "合成の本文",
+	member := "TEST0001"
+	input := RecordInput{Member: &member, Business: "karte", Title: "合成の決定", Content: "合成の本文",
 		Date: "2026-11-12", Sources: []Source{{"https://example.invalid/test", strings.Repeat("a", 64)}}, RequestID: "test-create"}
 	for _, path := range []string{MembersPath, RequestMetaPath, historyDir, changePath} {
 		if !IsStoragePath(path) {
