@@ -1,6 +1,6 @@
 # Karte 決定ログ v0.2
 
-Grok Botは、共有のMCPトークンで決定を記録できる。Karteは接続元を `agent:grok` として記録し、Botが申告した名前やIDも残す。記録した時点で状態は「決定」か「未決」になる。承認がなくても検索や読み取りができる。見える範囲はこれまでどおりワークスペースのポリシーで決まる。
+Grok Botは、共有のMCPトークンでも、自分専用のトークンでも決定を記録できる。Karteは接続元と、書いたメンバーの名前やIDを残す。記録した時点で状態は「決定」か「未決」になる。承認がなくても検索や読み取りができる。見える範囲はこれまでどおりワークスペースのポリシーで決まる。
 
 既存の v0.1 と、提案を人が採用する手順も使える。データの移行は不要。
 [v0.1 の手順](KARTE_DECISION_LOG_V0_1.md)
@@ -34,9 +34,24 @@ Grok Botは、共有のMCPトークンで決定を記録できる。Karteは接�
 
 名簿にない名前でも記録できる。申告された名前と `unknown_member` を残す。普段の事業を名簿に登録してあり、その範囲から外れる場合は `outside_usual` が付く。名簿ファイルがなければ空の名簿として扱い、社員IDと帝国IDの設定が使える。
 
-同じトークンを持つBotは、他のメンバーの名前も申告できる。履歴の `self_declared` は本人確認をしていない印。記録の `proposed_by` は申告した提案者、`owner` は実行する担当者、`decider` は決定者を示す。決定者には決定ログ設定の確認担当者名を使い、設定が空なら既定の名前を使う。
+共有トークンを持つBotは、他のメンバーの名前も申告できる。履歴の `self_declared` は本人確認をしていない印。記録の `proposed_by` は提案者、`owner` は実行する担当者、`decider` は決定者を示す。決定者には決定ログ設定の確認担当者名を使い、設定が空なら既定の名前を使う。
 
 [メンバー名簿の形式](../schemas/decision-log/v0.2/members.schema.json) · [決定の形式](../schemas/decision-log/v0.2/record.schema.json)
+
+## Botごとにトークンを分ける
+
+`KARTE_DATA_DIR` に対象ワークスペースを指定して、端末で実行する。
+
+```sh
+karte-mcp --issue-decision-token agent:grok:teikoku
+karte-mcp --revoke-decision-token agent:grok:teikoku
+```
+
+発行したトークンは発行時に一度だけ表示される。同じIDで発行し直すと、前のトークンは使えなくなる。取り消しは指定したIDだけに効く。名前の先頭は半角の小文字か数字で、2文字目からは `_` も使える。名前は32文字まで。
+
+名簿の該当メンバーに `"agents": ["agent:grok:teikoku"]` を追加すると、日報と決定の記録、更新、提案で `member` を省ける。指定した場合は、名簿で同じ人を指している必要がある。違う人や名簿にない名前は `member_mismatch` で受け付けない。同じ接続元IDは名簿の1人だけに登録できる。確認できたときは履歴に `verified`、日報に `self_declared: false` が付く。人が提案者を訂正したときは、その変更を履歴に残す。共有トークンや名簿と結びついていないトークンでは、これまでどおり自己申告になる。
+
+Grok Botが見られる決定は、全員が同じ `agent:grok` の公開先タグで判定する。権限も通常は `agent:grok` の設定を使う。`policy.json` の `actors` に専用のIDを追加したときは、そのIDの設定を使う。変更履歴と監査には、実際に使ったBotの接続元IDが残る。
 
 ## MCP から記録する
 
@@ -45,8 +60,8 @@ Grok Botは、共有のMCPトークンで決定を記録できる。Karteは接�
 
 | ツール | 動作 |
 | --- | --- |
-| `karte_record_decision` | `member`、`business`、`title`、`content`、`date` と出典を渡す。状態の初期値は `decided`。担当者を省くと提案者が担当する。参加者と関連文書も指定できる。 |
-| `karte_update_decision` | 決定ID、現在のファイルの `base_sha256` と `member` を渡す。`edit` で編集、`withdraw` で撤回する。v0.1 は撤回できる。 |
+| `karte_record_decision` | `business`、`title`、`content`、`date` と出典を渡す。名簿と結びついていないトークンでは `member` も渡す。状態の初期値は `decided`。担当者を省くと提案者が担当する。参加者と関連文書も指定できる。 |
+| `karte_update_decision` | 決定ID、現在のファイルの `base_sha256` を渡す。名簿と結びついていないトークンでは `member` も渡す。`edit` で編集、`withdraw` で撤回する。v0.1 は撤回できる。 |
 | `karte_decision_history` | `read` 権限で見える決定の概要、ファイルの `sha256`、置換のつながり、変更履歴を返す。 |
 
 出典は1件以上必要。出典ごとにHTTPS URLとSHA-256を渡す。関連文書には文書IDかHTTPS URLを使う。決定を置き換えるときは、新しい記録に `supersedes` と置換元の `base_sha256` を渡す。置換済みの決定は編集できない。編集と置換で版がずれたら `conflict` が返る。対象が見える場合はファイルの現在の `sha256` も返る。更新には記録、更新、変更履歴の応答にあるファイルのハッシュを使う。撤回済みの v0.2 は編集で状態を変更できる。
