@@ -72,12 +72,13 @@ func decisionTools() []map[string]any {
 	}
 }
 
-type decisionToolError struct {
+type toolError struct {
+	Status string `json:"status,omitempty"`
 	Code   string `json:"code"`
 	SHA256 string `json:"sha256,omitempty"`
 }
 
-func (err *decisionToolError) Error() string { return err.Code }
+func (err *toolError) Error() string { return err.Code }
 
 func (s *Server) decisionCall(name string, raw json.RawMessage) (any, error) {
 	var record decisionlog.RecordInput
@@ -137,13 +138,13 @@ func (s *Server) decisionCall(name string, raw json.RawMessage) (any, error) {
 		switch {
 		case errors.As(err, &conflict):
 			status, code = "conflict", "conflict"
-			err = &decisionToolError{Code: code, SHA256: conflict.SHA256}
+			err = &toolError{Code: code, SHA256: conflict.SHA256}
 		case errors.Is(err, decisionlog.ErrDecisionNotFound):
 			status, code = "denied", "not_found"
-			err = &decisionToolError{Code: code}
+			err = &toolError{Code: code}
 		case errors.Is(err, decisionlog.ErrAgentUnauthorized):
 			status, code = "denied", "unauthorized"
-			err = &decisionToolError{Code: code}
+			err = &toolError{Code: code}
 		}
 	}
 	if auditErr := contextcore.RecordAudit(s.dataRoot, correlation, actor, operation, status, count, code); auditErr != nil {

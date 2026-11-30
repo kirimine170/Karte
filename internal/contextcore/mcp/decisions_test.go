@@ -133,7 +133,7 @@ func TestDecisionV02MCPFlow(t *testing.T) {
 			}
 			changed := maps.Clone(args)
 			changed["content"] = "別の合成本文"
-			if conflict := decisionResult[decisionToolError](t, call(recordTool, changed), true); conflict.Code != "conflict" {
+			if conflict := decisionResult[toolError](t, call(recordTool, changed), true); conflict.Code != "conflict" {
 				t.Fatalf("changed retry accepted: %+v", conflict)
 			}
 			found := decisionResult[SearchOutput](t, call("karte_search", map[string]any{
@@ -164,7 +164,7 @@ func TestDecisionV02MCPFlow(t *testing.T) {
 				"decision_id": first.ID, "base_sha256": first.SHA256, "member": " 未登録のテスト Bot ", "action": "edit",
 				"title": "編集後の合成の決定", "participants": []string{"TEST0001"}, "request_id": "test-edit",
 			}
-			if conflict := decisionResult[decisionToolError](t, call(updateTool, edit), true); conflict.Code != "conflict" || conflict.SHA256 != history.SHA256 {
+			if conflict := decisionResult[toolError](t, call(updateTool, edit), true); conflict.Code != "conflict" || conflict.SHA256 != history.SHA256 {
 				t.Fatalf("stale update returned %+v", conflict)
 			}
 			edit["base_sha256"] = history.SHA256
@@ -184,7 +184,7 @@ func TestDecisionV02MCPFlow(t *testing.T) {
 
 			replace := newDecisionArgs("置換の合成の決定")
 			replace["member"], replace["supersedes"], replace["base_sha256"] = "TEST0002", first.ID, first.SHA256
-			if conflict := decisionResult[decisionToolError](t, call(recordTool, replace), true); conflict.Code != "conflict" || conflict.SHA256 != edited.SHA256 {
+			if conflict := decisionResult[toolError](t, call(recordTool, replace), true); conflict.Code != "conflict" || conflict.SHA256 != edited.SHA256 {
 				t.Fatalf("stale replacement returned %+v", conflict)
 			}
 			replace["base_sha256"], replace["request_id"] = edited.SHA256, "test-replace"
@@ -203,7 +203,7 @@ func TestDecisionV02MCPFlow(t *testing.T) {
 				t.Fatalf("incorrect replacement history: %+v, %+v", old, newHistory)
 			}
 			withdraw := map[string]any{"decision_id": first.ID, "base_sha256": edited.SHA256, "member": "TEST0001", "action": "withdraw"}
-			if conflict := decisionResult[decisionToolError](t, call(updateTool, withdraw), true); conflict.Code != "conflict" {
+			if conflict := decisionResult[toolError](t, call(updateTool, withdraw), true); conflict.Code != "conflict" {
 				t.Fatalf("changed superseded decision: %+v", conflict)
 			}
 			withdraw["decision_id"], withdraw["base_sha256"] = next.ID, next.SHA256
@@ -220,7 +220,7 @@ func TestDecisionV02MCPFlow(t *testing.T) {
 			missing := decisionlog.IDPrefix + strings.Repeat("0", 64)
 			invisible := call(historyTool, map[string]any{"decision_id": private.ID})
 			if nonexistent := call(historyTool, map[string]any{"decision_id": missing}); nonexistent != invisible ||
-				decisionResult[decisionToolError](t, invisible, true).Code != "not_found" {
+				decisionResult[toolError](t, invisible, true).Code != "not_found" {
 				t.Fatalf("history leaked an invisible decision: %+v, %+v", invisible, nonexistent)
 			}
 			if reply := decisionRequest(t, handler, tokens[decisionlog.AgentMuse], historyTool, map[string]any{"decision_id": first.ID}); reply != invisible {
