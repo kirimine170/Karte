@@ -1,0 +1,20 @@
+[
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"KARTE api"}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"日本","top_k":1}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"青","tags":[" TEAM ","青"]}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"AGENTS note","sensitivity":"public"}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"API","projects":["other"]}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"not found"}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"KarteSharingSample"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"alpha"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"private"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"hidden"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"other"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"unknown"}},
+  {"agent":"agent:muse","name":"karte_search","arguments":{"query":"API","projects":["*"],"sensitivity":"restricted"}},
+  {"agent":"agent:muse","name":"karte_read","arguments":{"doc_id":"alpha"}},
+  {"agent":"agent:muse:nomatch","name":"karte_search","arguments":{"query":"API"}},
+  {"agent":"agent:muse:nomatch","name":"karte_read","arguments":{"doc_id":"alpha"}},
+  {"agent":"agent:grok:synthetic","name":"karte_read","arguments":{"doc_id":"alpha","query":"unknown argument"}},
+  {"agent":"agent:grok:synthetic","name":"karte_search","arguments":{"query":"API","top_k":0}}
+]
