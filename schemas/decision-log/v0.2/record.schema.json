@@ -94,7 +94,7 @@
         ]
       }
     },
-    "attribution": {"const": "self_declared"},
+    "attribution": {"enum": ["self_declared", "verified", "local"]},
     "approval": {"$ref": "#/$defs/approval"},
     "created_at": {"type": "string", "format": "date-time"}
   },
