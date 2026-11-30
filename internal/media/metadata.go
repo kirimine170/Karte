@@ -67,7 +67,7 @@ func (s Service) GetImageMetadata(imagePath string) (string, error) {
 			s.logError(fmt.Sprintf("Failed to read tags from WebP chunk: %v", err))
 		} else if len(webpTags) > 0 {
 			// Merge WebP tags with existing metadata tags
-			existingTags := extractTagsFromMetadata(metadataMap)
+			existingTags := ExtractTagsFromMetadata(metadataMap)
 			// Combine and deduplicate
 			tagMap := make(map[string]bool)
 			for _, tag := range existingTags {
@@ -198,7 +198,7 @@ func (s Service) SaveImageMetadata(imagePath, yamlContent string) (bool, error) 
 	}
 
 	// Extract tags from metadata and save to WebP chunk
-	tags := extractTagsFromMetadata(metadataMap)
+	tags := ExtractTagsFromMetadata(metadataMap)
 	// Check if the image is a WebP file
 	imageAbsPath := filepath.Join(s.DataDir, filepath.FromSlash(relImagePath))
 	if strings.ToLower(filepath.Ext(relImagePath)) == ".webp" {
@@ -288,9 +288,9 @@ func normalizeMetadataMap(value interface{}) (map[string]interface{}, bool) {
 	}
 }
 
-// extractTagsFromMetadata extracts tags from metadata map
+// ExtractTagsFromMetadata extracts tags from metadata map
 // Supports both string (comma-separated) and array formats
-func extractTagsFromMetadata(metadataMap map[string]interface{}) []string {
+func ExtractTagsFromMetadata(metadataMap map[string]interface{}) []string {
 	if metadataMap == nil {
 		return []string{}
 	}

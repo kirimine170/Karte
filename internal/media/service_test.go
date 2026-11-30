@@ -52,6 +52,7 @@ func TestGalleryLists(t *testing.T) {
 	wantImages := []string{
 		"content/clips/assets/sample/diagram.JPG",
 		"content/clips/assets/sample/figure.webp",
+		"data/image/original.png",
 		"data/image/shared.WEBP",
 	}
 	if !slices.Equal(imagePaths, wantImages) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type CSVItem struct {
 	ModTime time.Time `json:"modTime"`
 }
 
+var importedImageNamePattern = regexp.MustCompile(`^\d{8}-\d{6}_`)
+
 // GetImageList returns image files from the shared image directory and Web Clip assets.
 func (s Service) GetImageList() []ImageItem {
 	var images []ImageItem
@@ -46,20 +49,26 @@ func (s Service) GetImageList() []ImageItem {
 			if info.IsDir() {
 				return nil
 			}
-			if strings.ToLower(filepath.Ext(info.Name())) != ".webp" || s.isDecisionPath(p) {
+			ext := filepath.Ext(info.Name())
+			if !isSupportedImageExt(info.Name()) || s.isDecisionPath(p) {
 				return nil
 			}
 
 			rel, _ := filepath.Rel(s.DataDir, p)
 			rel = filepath.ToSlash(rel)
-			metadataPath := strings.TrimSuffix(rel, ".webp") + ".yaml"
+			var originalPath string
+			if strings.EqualFold(ext, ".webp") {
+				originalPath = s.findOriginalImagePath(rel)
+			} else if importedImageNamePattern.MatchString(info.Name()) && fileExists(strings.TrimSuffix(p, ext)+".webp") {
+				return nil
+			}
 			imageItem := ImageItem{
 				Path:         rel,
 				Name:         info.Name(),
 				Size:         info.Size(),
 				ModTime:      info.ModTime(),
-				MetadataPath: metadataPath,
-				OriginalPath: s.findOriginalImagePath(rel),
+				MetadataPath: metadataPathFromImage(rel),
+				OriginalPath: originalPath,
 			}
 			images = append(images, imageItem)
 			s.logInfo(fmt.Sprintf("Found image: %s", imageItem.Path))
@@ -201,7 +210,7 @@ func (s Service) findOriginalImagePath(webpRelPath string) string {
 	if webpRelPath == "" {
 		return ""
 	}
-	base := strings.TrimSuffix(webpRelPath, ".webp")
+	base := strings.TrimSuffix(webpRelPath, filepath.Ext(webpRelPath))
 	for _, ext := range backupImageExtCandidates {
 		candidate := base + ext
 		abs := filepath.Join(s.DataDir, filepath.FromSlash(candidate))
