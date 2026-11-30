@@ -1,5 +1,7 @@
 # Karte MCP：ChatGPT／Grok Bot接続ガイド（限定試用）
 
+[Windows で Grok Bot に Karte の作業フォルダを共有する手順](KARTE_BOT_SHARING_SETUP.md)
+
 Grok Botから直接記録する場合は `record` 権限を付ける。[決定ログ v0.2 の設定と使い方](KARTE_DECISION_LOG_V0_2.md)
 
 ## 目的と現在の実装範囲
