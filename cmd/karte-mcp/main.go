@@ -107,13 +107,13 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 		return 0
 	}
 	if *httpAddress != "" {
+		options := mcp.AgentHTTPOptions{SharedContext: *sharedContext, LogRequestMeta: *logMeta}
+		var err error
 		if *check {
-			fmt.Fprintln(stderr, "karte-mcp: use --agent-http without --check")
-			return 2
+			err = mcp.CheckAgentHTTP(dataDir, *httpAddress, options)
+		} else {
+			err = mcp.ServeAgentHTTP(ctx, dataDir, *httpAddress, options)
 		}
-		err := mcp.ServeAgentHTTP(ctx, dataDir, *httpAddress, mcp.AgentHTTPOptions{
-			SharedContext: *sharedContext, LogRequestMeta: *logMeta,
-		})
 		if err != nil {
 			fmt.Fprintf(stderr, "karte-mcp: %v\n", err)
 			return 1
