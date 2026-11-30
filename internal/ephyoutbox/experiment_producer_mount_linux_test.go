@@ -110,7 +110,7 @@ func TestProducerWriteMountsRejectManagedDescendants(t *testing.T) {
 }
 
 func TestProducerWriteHandlesRequireDataMount(t *testing.T) {
-	data := t.TempDir()
+	data := producerTestDir(t)
 	root, err := os.OpenRoot(data)
 	if err != nil {
 		t.Fatal(err)
