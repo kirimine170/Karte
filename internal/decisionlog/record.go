@@ -37,6 +37,7 @@ const (
 	Approved     = "approved"
 	Rejected     = "rejected"
 	SelfDeclared = "self_declared"
+	Verified     = "verified"
 	Local        = "local"
 )
 
@@ -145,8 +146,11 @@ func (r Record) validateVersion() error {
 		return nil
 	}
 	if strings.TrimSpace(r.Title) == "" || utf8.RuneCountInString(r.Title) > 200 || r.Owner == nil || r.ProposedBy == nil ||
-		r.Attribution != SelfDeclared || r.Approval == nil || len(r.Participants) > 32 || len(r.Related) > 32 {
+		(r.Attribution != SelfDeclared && r.Attribution != Verified && r.Attribution != Local) || r.Approval == nil || len(r.Participants) > 32 || len(r.Related) > 32 {
 		return fmt.Errorf("invalid version 0.2 decision fields")
+	}
+	if r.Attribution == Verified && r.ProposedBy.ID == "" {
+		return fmt.Errorf("verified attribution requires a member ID")
 	}
 	if _, err := time.Parse(time.RFC3339, r.CreatedAt); err != nil {
 		return fmt.Errorf("decision created_at must use RFC3339")
