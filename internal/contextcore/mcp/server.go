@@ -315,6 +315,9 @@ func (s *Server) dispatch(encoder *json.Encoder, line string) error {
 			}
 			tools = append(tools, proposalTool())
 			tools = append(tools, decisionTools()...)
+			if s.sharedContext {
+				tools = append(tools, reportToolInfo())
+			}
 			scope, policy, err := s.currentScope()
 			if err != nil {
 				return s.encodeError(encoder, req.ID, -32603, "agent authorization unavailable")
@@ -327,6 +330,7 @@ func (s *Server) dispatch(encoder *json.Encoder, line string) error {
 				recordTool:               contextcore.CapabilityRecord,
 				updateTool:               contextcore.CapabilityRecord,
 				historyTool:              contextcore.CapabilityRead,
+				reportTool:               contextcore.CapabilityWrite,
 			}
 			tools = slices.DeleteFunc(tools, func(tool map[string]any) bool {
 				name, _ := tool["name"].(string)
@@ -393,6 +397,11 @@ func (s *Server) handleToolCall(encoder *json.Encoder, req request) error {
 			return s.encodeError(encoder, req.ID, -32602, "unknown tool")
 		}
 		payload, err = s.proposeDecision(call.Arguments)
+	case reportTool:
+		if s.agentToken == "" {
+			return s.encodeError(encoder, req.ID, -32602, "unknown tool")
+		}
+		payload, err = s.writeReport(call.Arguments)
 	case recordTool, updateTool, historyTool:
 		if s.agentToken == "" {
 			return s.encodeError(encoder, req.ID, -32602, "unknown tool")
@@ -407,7 +416,7 @@ func (s *Server) handleToolCall(encoder *json.Encoder, req request) error {
 		// Redact filesystem details from error messages for security
 		// Log the detailed error for local diagnostics but return a sanitized message to the client
 		message := "processing failed"
-		if toolErr, ok := err.(*decisionToolError); ok {
+		if toolErr, ok := err.(*toolError); ok {
 			data, _ := json.Marshal(toolErr)
 			message = string(data)
 		} else {
