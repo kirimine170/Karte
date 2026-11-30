@@ -1,0 +1,7 @@
+#!/bin/sh
+set +x
+set -eu
+script_dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/unix/karte-sharing-lib.sh
+. "$script_dir/../unix/karte-sharing-lib.sh"
+karte_sharing "$script_dir" linux "$@"

@@ -1,0 +1,11 @@
+{
+  "protocol_version": "1.0",
+  "actors": {
+    "agent:grok": {
+      "capabilities": ["search", "read", "write", "record"],
+      "sensitivity_ceiling": "internal",
+      "projects": ["agents"],
+      "provenance_types": ["canonical"]
+    }
+  }
+}
