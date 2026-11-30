@@ -24,6 +24,7 @@ type Progress struct {
 }
 
 type WorkerManager struct {
+	ctx        context.Context
 	runtimeDir string
 	dataDir    string
 	timeout    time.Duration
@@ -32,12 +33,13 @@ type WorkerManager struct {
 	healthMu   sync.RWMutex
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
+	stdout     io.ReadCloser
 	scanner    *bufio.Scanner
 	health     domain.OCRHealth
 }
 
-func NewWorkerManager(runtimeDir, dataDir string, timeout time.Duration, onProgress func(Progress)) *WorkerManager {
-	return &WorkerManager{runtimeDir: runtimeDir, dataDir: dataDir, timeout: timeout, onProgress: onProgress, health: domain.OCRHealth{Status: "unknown", Engine: "yomitoku", Version: "0.13.1", Message: "OCRワーカーは未起動です"}}
+func NewWorkerManager(ctx context.Context, runtimeDir, dataDir string, timeout time.Duration, onProgress func(Progress)) *WorkerManager {
+	return &WorkerManager{ctx: ctx, runtimeDir: runtimeDir, dataDir: dataDir, timeout: timeout, onProgress: onProgress, health: domain.OCRHealth{Status: "unknown", Engine: "yomitoku", Version: "0.13.1", Message: "OCRワーカーは未起動です"}}
 }
 
 func (m *WorkerManager) Health(context.Context) domain.OCRHealth {
@@ -63,6 +65,9 @@ func (m *WorkerManager) Start(ctx context.Context) error {
 }
 
 func (m *WorkerManager) startLocked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m.cmd != nil && m.cmd.Process != nil {
 		return nil
 	}
@@ -74,7 +79,8 @@ func (m *WorkerManager) startLocked(ctx context.Context) error {
 	}
 	script := workerScript(m.runtimeDir)
 	start := time.Now()
-	cmd := exec.CommandContext(context.Background(), python, "-u", script)
+	cmd := exec.CommandContext(m.ctx, python, "-u", script)
+	cmd.WaitDelay = time.Second
 	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
 	cmd.Env = append(cmd.Env,
 		"HF_HUB_DISABLE_XET=1",
@@ -99,6 +105,7 @@ func (m *WorkerManager) startLocked(ctx context.Context) error {
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdin.Close()
 		return err
 	}
 	cmd.Stderr = io.Discard
@@ -108,6 +115,7 @@ func (m *WorkerManager) startLocked(ctx context.Context) error {
 	}
 	m.cmd = cmd
 	m.stdin = stdin
+	m.stdout = stdout
 	m.scanner = bufio.NewScanner(stdout)
 	m.scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	readyCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
@@ -237,6 +245,8 @@ func (m *WorkerManager) readLine(ctx context.Context) ([]byte, error) {
 	case r := <-ch:
 		return r.b, r.err
 	case <-ctx.Done():
+		_ = m.stdout.Close()
+		<-ch
 		return nil, ctx.Err()
 	}
 }
@@ -251,6 +261,7 @@ func (m *WorkerManager) stopLocked() {
 	}
 	m.cmd = nil
 	m.stdin = nil
+	m.stdout = nil
 	m.scanner = nil
 }
 func (m *WorkerManager) Close() error { m.mu.Lock(); defer m.mu.Unlock(); m.stopLocked(); return nil }

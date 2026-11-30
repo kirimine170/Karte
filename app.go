@@ -83,7 +83,6 @@ type App struct {
 	accountingService *accounting.Service
 	googleSession     *googlesync.Session
 	googleDriveMu     sync.Mutex
-	googleDriveCancel context.CancelFunc
 
 	ephyV2ConfigRoot string
 	ctx              context.Context
@@ -94,8 +93,10 @@ type App struct {
 	syncManager      *syncpkg.SyncManager
 	vcs              *gitvcs.VCS
 	asrService       *asr.Service
-	realtimeService  *asr.RealtimeService // For real-time ASR with partial text support
+	realtimeService  realtimeRecognizer // For real-time ASR with partial text support
 	asrInitDone      chan struct{}
+	asrMu            sync.Mutex
+	lifetime         appLifetime
 	// Recording fields
 	recorder                *audio.Recorder
 	recordingMu             sync.Mutex
@@ -103,9 +104,10 @@ type App struct {
 	recordingSamples        []float32 // Buffer for recording samples
 	recordingVAD            *audio.SimpleVAD
 	recordingSegment        *recordingSegment
-	recordingWg             sync.WaitGroup // WaitGroup for recording processing goroutine
-	recordingStopCh         chan struct{}  // Channel to stop recording processing
-	recordingTranscriptPath string         // Path to transcript file (created at start)
+	recordingDone           chan struct{}
+	recordingOp             sync.Mutex
+	recordingStopCh         chan struct{} // Channel to stop recording processing
+	recordingTranscriptPath string        // Path to transcript file (created at start)
 	// NOTE: Multi-window support requires Wails v3 (currently in development)
 	// Uncomment when upgrading to Wails v3:
 	// presenter windows keyed by document id (e.g., "content/xxx.md")
@@ -118,7 +120,6 @@ type App struct {
 	webClipConversionMu      sync.Mutex
 	webClipConversionQueue   []webClipConversionJob
 	webClipConversionRunning bool
-	webClipConversionClosing bool
 
 	ephySaveFile     func(path, content string) error
 	ephyWriteReceipt func(store *ephyoutbox.Store, receipt ephyoutbox.Receipt) error
@@ -407,7 +408,12 @@ func (a *App) CaptureScreenInteractive() (string, error) {
 	}
 
 	a.logInfo("CaptureScreenInteractive: start")
-	path, err := screenshot.CaptureScreenInteractive(a.dataDir)
+	ctx, ok := a.beginWork()
+	if !ok {
+		return "", ctx.Err()
+	}
+	defer a.lifetime.work.Done()
+	path, err := screenshot.CaptureScreenInteractive(ctx, a.dataDir)
 	if err != nil {
 		a.logError(fmt.Sprintf("CaptureScreenInteractive failed: %v", err))
 		return "", err
@@ -517,7 +523,13 @@ func NewAppWithFileSystem(fs FileSystem) *App {
 // startup is called when the app starts. The context is saved
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
+	a.lifetime.mu.Lock()
 	a.ctx = ctx
+	a.lifetime.mu.Unlock()
+	if _, ok := a.beginWork(); !ok {
+		return
+	}
+	defer a.lifetime.work.Done()
 	// NOTE: Multi-window support requires Wails v3 (currently in development)
 	// Uncomment when upgrading to Wails v3:
 	// if a.presenters == nil {
@@ -629,22 +641,24 @@ func (a *App) startup(ctx context.Context) {
 		a.logError(fmt.Sprintf("Failed to initialize Personal Context processor: %v", processorErr))
 	} else {
 		a.contextProcessor = processor
-		go a.runContextProcessor(ctx)
+		a.launchWork(a.runContextProcessor)
 	}
 
-	driveCtx, cancelDrive := context.WithCancel(ctx)
-	a.googleDriveCancel = cancelDrive
-	go a.runGoogleDecisionSync(driveCtx)
+	a.launchWork(a.runGoogleDecisionSync)
 
+	a.asrMu.Lock()
 	a.asrInitDone = make(chan struct{})
-	go func() {
+	a.asrMu.Unlock()
+	if !a.launchWork(func(context.Context) {
+		defer close(a.asrInitDone)
 		if err := a.initASRService(); err != nil {
 			a.logError("ASR initialization failed")
-		} else if a.asrService != nil || a.realtimeService != nil {
+		} else if a.GetASRStatus().Initialized {
 			a.logInfo("ASR service initialized")
 		}
+	}) {
 		close(a.asrInitDone)
-	}()
+	}
 
 	a.logInfo(fmt.Sprintf("Karte started. root=%s dataDir=%s exeDir=%s", a.root, a.dataDir, exeDir))
 
@@ -658,7 +672,7 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) runContextProcessor(ctx context.Context) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
-	for {
+	for ctx.Err() == nil {
 		if summary, err := a.ProcessContextRequests(); err != nil {
 			a.logError(fmt.Sprintf("Personal Context request processing failed: %v", err))
 		} else if summary.Processed > 0 || summary.Failed > 0 {
@@ -700,34 +714,6 @@ func (a *App) ProcessContextRequests() (contextcore.ProcessSummary, error) {
 	legacy.Processed += current.Processed + current.Recovered
 	legacy.Failed += current.Failed
 	return legacy, err
-}
-
-// shutdown is invoked by Wails when the app is closing.
-func (a *App) shutdown(ctx context.Context) {
-	if a.googleDriveCancel != nil {
-		a.googleDriveCancel()
-	}
-	a.webClipConversionMu.Lock()
-	a.webClipConversionClosing = true
-	a.webClipConversionMu.Unlock()
-
-	if a.asrService != nil {
-		a.asrService.Close()
-		a.asrService = nil
-	}
-	if a.realtimeService != nil {
-		a.realtimeService.Close()
-		a.realtimeService = nil
-	}
-	// Cleanup recording if active
-	if a.isRecording {
-		a.cleanupRecording()
-	}
-	if strings.TrimSpace(a.dataDir) != "" {
-		if err := runtimepath.RemoveRuntimePID(a.dataDir, os.Getpid()); err != nil {
-			a.logError(fmt.Sprintf("Failed to remove runtime identity: %v", err))
-		}
-	}
 }
 
 // initializeDataDirectory creates and initializes the karte_data directory structure
@@ -1584,7 +1570,7 @@ func (a *App) enqueueWebClipAssetConversion(markdownPath, assetDir string) {
 
 	a.webClipConversionMu.Lock()
 	defer a.webClipConversionMu.Unlock()
-	if a.webClipConversionClosing {
+	if a.workContext().Err() != nil {
 		return
 	}
 	a.webClipConversionQueue = append(a.webClipConversionQueue, webClipConversionJob{
@@ -1595,14 +1581,18 @@ func (a *App) enqueueWebClipAssetConversion(markdownPath, assetDir string) {
 		return
 	}
 	a.webClipConversionRunning = true
-	go a.runWebClipConversionQueue()
+	if !a.launchWork(a.runWebClipConversionQueue) {
+		a.webClipConversionQueue = nil
+		a.webClipConversionRunning = false
+	}
 }
 
-func (a *App) runWebClipConversionQueue() {
-	time.Sleep(3 * time.Second)
+func (a *App) runWebClipConversionQueue(ctx context.Context) {
+	waitDelay(ctx, 3*time.Second)
 	for {
 		a.webClipConversionMu.Lock()
-		if len(a.webClipConversionQueue) == 0 {
+		if ctx.Err() != nil || len(a.webClipConversionQueue) == 0 {
+			a.webClipConversionQueue = nil
 			a.webClipConversionRunning = false
 			a.webClipConversionMu.Unlock()
 			return
@@ -1611,7 +1601,7 @@ func (a *App) runWebClipConversionQueue() {
 		a.webClipConversionQueue = a.webClipConversionQueue[1:]
 		a.webClipConversionMu.Unlock()
 
-		if err := a.processWebClipConversionJob(job, 250*time.Millisecond); err != nil {
+		if err := a.processWebClipConversionJob(job, 250*time.Millisecond); err != nil && ctx.Err() == nil {
 			a.logError(fmt.Sprintf("Web Clip image conversion failed for %s: %v", job.AssetDir, err))
 		}
 	}
@@ -1639,9 +1629,13 @@ func (a *App) processWebClipConversionJob(job webClipConversionJob, interImageDe
 		return fmt.Errorf("stat clip asset dir: %w", err)
 	}
 
+	ctx := a.workContext()
 	replacements := []imagePathReplacement{}
 	imageManifest := a.loadWebClipImageManifest(assetAbs)
 	err := filepath.Walk(assetAbs, func(p string, info os.FileInfo, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
 		if err != nil {
 			a.logError(fmt.Sprintf("Error walking web clip conversion path %s: %v", p, err))
 			return nil
@@ -1708,7 +1702,7 @@ func (a *App) processWebClipConversionJob(job webClipConversionJob, interImageDe
 			"source":        "web_clip",
 		})
 		if interImageDelay > 0 {
-			time.Sleep(interImageDelay)
+			waitDelay(ctx, interImageDelay)
 		}
 		return nil
 	})
@@ -1723,6 +1717,9 @@ func (a *App) processWebClipConversionJob(job webClipConversionJob, interImageDe
 		return err
 	} else if updated {
 		a.emitEvent("file-changed", job.MarkdownPath)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := a.BuildSite(); err != nil {
 			a.logError(fmt.Sprintf("Failed to build site after Web Clip image conversion: %v", err))
 		}
@@ -4359,20 +4356,18 @@ func (a *App) importPdfFromReader(originalName string, src io.Reader) (string, e
 }
 
 func (a *App) startTranscriptionJob(absAudioPath, relAudioPath string) {
-	if ready := a.waitForASRReady(); !ready {
-		a.logInfo("ASR service not configured; skipping transcription")
-		return
-	}
-	if a.asrService == nil {
-		a.logInfo("Offline ASR service not configured; skipping file transcription for streaming model")
-		return
-	}
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	a.launchWork(func(ctx context.Context) {
+		if !a.waitForASRReady(ctx) || a.asrService == nil {
+			a.logInfo("Offline ASR service not configured; skipping file transcription")
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		defer cancel()
 
 		transcriptPath, err := a.startStreamingTranscription(ctx, absAudioPath, relAudioPath)
+		if a.workContext().Err() != nil {
+			return
+		}
 		if err != nil {
 			a.logError(fmt.Sprintf("ASR failed for %s: %v", relAudioPath, err))
 			runtime.EventsEmit(a.ctx, "audio-transcribed", map[string]interface{}{
@@ -4386,7 +4381,7 @@ func (a *App) startTranscriptionJob(absAudioPath, relAudioPath string) {
 			"audioPath":      relAudioPath,
 			"transcriptPath": transcriptPath,
 		})
-	}()
+	})
 }
 
 func (a *App) startStreamingTranscription(ctx context.Context, absAudioPath, relAudioPath string) (string, error) {
@@ -4683,30 +4678,37 @@ func (a *App) initASRService() error {
 		if err != nil {
 			return err
 		}
+		a.asrMu.Lock()
 		a.realtimeService = svc
+		a.asrMu.Unlock()
 		return nil
 	}
 	svc, err := asr.NewService(cfg)
 	if err != nil {
 		return err
 	}
+	a.asrMu.Lock()
 	a.asrService = svc
+	a.asrMu.Unlock()
 	return nil
 }
 
-func (a *App) waitForASRReady() bool {
-	if a.asrService != nil || a.realtimeService != nil {
-		return true
+func (a *App) waitForASRReady(ctx context.Context) bool {
+	a.asrMu.Lock()
+	done := a.asrInitDone
+	a.asrMu.Unlock()
+	if done != nil {
+		timer := time.NewTimer(30 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		}
 	}
-	if a.asrInitDone == nil {
-		return false
-	}
-	select {
-	case <-a.asrInitDone:
-		return a.asrService != nil || a.realtimeService != nil
-	case <-time.After(30 * time.Second):
-		return a.asrService != nil || a.realtimeService != nil
-	}
+	return ctx.Err() == nil && a.GetASRStatus().Initialized
 }
 
 // ASRStatus represents the current status of the ASR service
@@ -4717,6 +4719,8 @@ type ASRStatus struct {
 
 // GetASRStatus returns the current initialization status of the ASR service
 func (a *App) GetASRStatus() ASRStatus {
+	a.asrMu.Lock()
+	defer a.asrMu.Unlock()
 	initialized := a.asrService != nil || a.realtimeService != nil
 
 	initializing := false
@@ -5368,6 +5372,11 @@ func (a *App) ExportPreviewHTML(relativePath string) (string, error) {
 
 // ExportPDF renders the authorized canonical document as PDF and returns its path.
 func (a *App) ExportPDF(relativePath string) (pdfURL string, err error) {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return "", ctx.Err()
+	}
+	defer a.lifetime.work.Done()
 	html, err := a.renderAuthorizedDocumentForExport(relativePath)
 	if err != nil {
 		return "", err
@@ -5383,7 +5392,7 @@ func (a *App) ExportPDF(relativePath string) (pdfURL string, err error) {
 		}
 	}()
 
-	pdfPath, err := a.exportPDFInternal(html)
+	pdfPath, err := a.exportPDFInternal(ctx, html)
 	if err != nil {
 		a.logError("ExportPDF failed")
 		runtime.EventsEmit(a.ctx, "pdf-export-error", map[string]interface{}{
@@ -5408,7 +5417,7 @@ func (a *App) ExportPDF(relativePath string) (pdfURL string, err error) {
 		"size":    info.Size(),
 	})
 
-	if err := a.openPDFInViewer(pdfPath); err != nil {
+	if err := a.openPDFInViewer(ctx, pdfPath); err != nil {
 		a.logError("PDF open failed")
 		runtime.EventsEmit(a.ctx, "pdf-open-error", map[string]interface{}{
 			"error": "pdf_open_failed",
@@ -5418,7 +5427,10 @@ func (a *App) ExportPDF(relativePath string) (pdfURL string, err error) {
 	return url, nil
 }
 
-func (a *App) openPDFInViewer(pdfPath string) error {
+func (a *App) openPDFInViewer(ctx context.Context, pdfPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pdfPath = strings.TrimSpace(pdfPath)
 	if pdfPath == "" {
 		return fmt.Errorf("empty pdf path")
@@ -5438,14 +5450,14 @@ func (a *App) openPDFInViewer(pdfPath string) error {
 		return fmt.Errorf("not a pdf file: %s", pathToOpen)
 	}
 	a.logInfo("Opening exported PDF with default app")
-	if err := openPDFWithDefaultApp(pathToOpen); err != nil {
+	if err := openPDFWithDefaultApp(ctx, pathToOpen); err != nil {
 		return fmt.Errorf("open pdf: %w", err)
 	}
 	return nil
 }
 
 // exportPDFInternal performs the actual PDF export work
-func (a *App) exportPDFInternal(html string) (string, error) {
+func (a *App) exportPDFInternal(ctx context.Context, html string) (string, error) {
 	html = a.injectPDFRenderHelpers(html)
 	printoutSpec := printout.ParseFromHTML(html)
 	pageDOMCount := countPrintPageSections(html)
@@ -5530,7 +5542,7 @@ func (a *App) exportPDFInternal(html string) (string, error) {
 	})
 
 	a.logInfo("ExportPDF: Calling KarteRenderer.ExportHTMLPDF...")
-	if err := exportHTMLToPDFWithRenderer(a.ctx, html, pdfPath); err != nil {
+	if err := exportHTMLToPDFWithRenderer(ctx, html, pdfPath); err != nil {
 		a.logError("ExportPDF renderer failed")
 		return "", fmt.Errorf("PDF export failed: %w", err)
 	}
@@ -6950,6 +6962,13 @@ func (a *App) resolveLinkTarget(link LinkInfo, currentFile string) string {
 	}
 }
 
+type realtimeRecognizer interface {
+	ProcessAudio([]float32) (string, string, bool)
+	Flush() string
+	Reset()
+	Close()
+}
+
 // recordingSegment holds state for a single speech segment during recording
 type recordingSegment struct {
 	samples          []float32
@@ -6959,6 +6978,16 @@ type recordingSegment struct {
 // StartRecording starts real-time recording with transcription
 // Uses the recognizer type that matches the configured model.
 func (a *App) StartRecording() error {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return ctx.Err()
+	}
+	defer a.lifetime.work.Done()
+	a.recordingOp.Lock()
+	defer a.recordingOp.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	a.logInfo("[Recording] StartRecording called")
 	a.recordingMu.Lock()
 	defer a.recordingMu.Unlock()
@@ -6970,7 +6999,7 @@ func (a *App) StartRecording() error {
 
 	// Wait for ASR to be ready
 	a.logInfo("[Recording] Waiting for ASR service to be ready...")
-	if !a.waitForASRReady() {
+	if !a.waitForASRReady(ctx) {
 		a.logError("[Recording] ASR service not ready")
 		return fmt.Errorf("ASR service not ready")
 	}
@@ -7007,7 +7036,6 @@ func (a *App) StartRecording() error {
 		a.logInfo("[Recording] Model appears to be offline-only (no streaming indicators in filename). Skipping RealtimeService initialization.")
 		a.logInfo("[Recording] Partial text will not be available, but recording will continue with offline ASR.")
 		// Continue without RealtimeService - we'll use offline ASR only
-		a.realtimeService = nil
 	} else {
 		a.logInfo("[Recording] Model appears to be streaming-capable. Initializing RealtimeService...")
 		a.logInfo("[Recording] Calling asr.NewRealtimeService...")
@@ -7041,13 +7069,13 @@ func (a *App) StartRecording() error {
 			a.logError(fmt.Sprintf("[Recording] Failed to initialize RealtimeService: %v", serviceErr))
 			a.logInfo("[Recording] Continuing without RealtimeService - will use offline ASR only")
 			// Don't fail - continue without RealtimeService
-			a.realtimeService = nil
 		} else if realtimeService == nil {
 			a.logError("[Recording] NewRealtimeService returned nil (no error)")
 			a.logInfo("[Recording] Continuing without RealtimeService - will use offline ASR only")
-			a.realtimeService = nil
 		} else {
+			a.asrMu.Lock()
 			a.realtimeService = realtimeService
+			a.asrMu.Unlock()
 			a.logInfo("[Recording] RealtimeService initialized successfully")
 		}
 	}
@@ -7073,7 +7101,6 @@ func (a *App) StartRecording() error {
 	a.recordingSamples = make([]float32, 0)
 	a.recordingVAD = audio.DefaultSimpleVAD()
 	a.recordingSegment = nil
-	a.recordingStopCh = make(chan struct{})
 	segmentIndex := 0
 
 	// Create transcript file at start (before recording starts)
@@ -7137,22 +7164,20 @@ func (a *App) StartRecording() error {
 
 	// Start recording with callback that buffers samples
 	a.logInfo("[Recording] Starting audio recording...")
+	a.recordingMu.Unlock()
 	err = recorder.Start(func(samples []float32) {
-		// This callback runs in audio thread - only buffer samples, no CGO calls
+		if ctx.Err() != nil {
+			return
+		}
 		a.recordingMu.Lock()
 		a.recordingSamples = append(a.recordingSamples, samples...)
 		a.recordingMu.Unlock()
 
-		// Calculate input level (RMS) for microphone indicator
-		// This is safe to do in audio thread as it's just math
-		rms := calculateRMS(samples)
-		// Emit input level event (use goroutine to avoid blocking audio thread)
-		go func() {
-			runtime.EventsEmit(a.ctx, "recording-input-level", map[string]interface{}{
-				"level": rms,
-			})
-		}()
+		runtime.EventsEmit(a.ctx, "recording-input-level", map[string]interface{}{
+			"level": calculateRMS(samples),
+		})
 	})
+	a.recordingMu.Lock()
 
 	if err != nil {
 		recorder.Close()
@@ -7172,11 +7197,11 @@ func (a *App) StartRecording() error {
 	a.recorder = recorder
 	a.isRecording = true
 
-	// Start processing goroutine that handles ASR (runs outside audio thread)
-	a.recordingWg.Add(1)
+	a.recordingStopCh = make(chan struct{})
+	a.recordingDone = make(chan struct{})
 	go func() {
-		defer a.recordingWg.Done()
-		a.processRecordingSamples(&segmentIndex)
+		defer close(a.recordingDone)
+		a.processRecordingSamples(ctx, &segmentIndex)
 	}()
 
 	runtime.EventsEmit(a.ctx, "recording-started", map[string]interface{}{
@@ -7189,312 +7214,196 @@ func (a *App) StartRecording() error {
 
 // processRecordingSamples processes buffered samples using VAD and ASR
 // This runs in a separate goroutine to avoid CGO calls in audio thread
-func (a *App) processRecordingSamples(segmentIndex *int) {
+func (a *App) processRecordingSamples(ctx context.Context, segmentIndex *int) {
 	a.logInfo("[Recording] Processing goroutine started")
 	defer a.logInfo("[Recording] Processing goroutine finished (defer)")
 
-	chunkSize := 160                // 10ms @ 16kHz
+	chunkSize := audio.RecordingFrameSize
 	maxSegmentSamples := 16000 * 15 // 15 seconds max
 	processedSamples := 0
 
 	ticker := time.NewTicker(100 * time.Millisecond) // Process every 100ms
+	defer ticker.Stop()
 	defer func() {
-		a.logInfo("[Recording] Stopping ticker...")
-		ticker.Stop()
-		a.logInfo("[Recording] Ticker stopped")
+		if ctx.Err() == nil && a.recordingSegment != nil {
+			seg := a.recordingSegment
+			a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
+		}
 	}()
 
-	for {
+	for stopping := false; !stopping; {
 		select {
-		case <-a.recordingStopCh:
-			// Stop ticker first to avoid processing new samples
-			a.logInfo("[Recording] Processing goroutine received stop signal in main select")
-			ticker.Stop()
-			a.logInfo("[Recording] Ticker stopped after stop signal")
-
-			// Get segment data without holding lock for long
-			var seg *recordingSegment
-			var startIdx int
-			var samplesCopy []float32
-			func() {
-				// Use a separate lock scope to minimize lock time
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
-					seg = a.recordingSegment
-					startIdx = seg.startSampleIndex
-					samplesCopy = make([]float32, len(seg.samples))
-					copy(samplesCopy, seg.samples)
-					a.recordingSegment = nil // Clear immediately
-				}
-			}()
-
-			// Finalize any remaining segment in background to avoid blocking exit
-			// Only process if segment is long enough (minimum 0.1 seconds = 1600 samples)
-			if seg != nil && len(samplesCopy) > 0 {
-				minSamples := 1600 // 0.1 seconds at 16kHz
-				if len(samplesCopy) >= minSamples {
-					a.logInfo(fmt.Sprintf("[Recording] Finalizing remaining segment before exit (async, %d samples)", len(samplesCopy)))
-					// Run finalization in background to avoid blocking exit
-					go func() {
-						a.finalizeRecordingSegment(segmentIndex, startIdx, samplesCopy)
-					}()
-				} else {
-					a.logInfo(fmt.Sprintf("[Recording] Skipping remaining segment (too short: %d samples, minimum: %d)", len(samplesCopy), minSamples))
-				}
-			} else {
-				a.logInfo("[Recording] No remaining segment to finalize")
-			}
-			a.logInfo("[Recording] Processing goroutine exiting (return statement)")
+		case <-ctx.Done():
 			return
+		case <-a.recordingStopCh:
+			// The recorder has stopped producing samples. Process the final batch.
+			stopping = true
 		case <-ticker.C:
-			// Check if we should stop before processing
-			select {
-			case <-a.recordingStopCh:
-				// Stop signal received, exit immediately
-				a.logInfo("[Recording] Processing goroutine received stop signal in ticker select")
-				ticker.Stop()
+		}
+		if ctx.Err() != nil {
+			return
+		}
 
-				// Get segment data without holding lock for long
-				var seg *recordingSegment
-				var startIdx int
-				var samplesCopy []float32
-				func() {
-					a.recordingMu.Lock()
-					defer a.recordingMu.Unlock()
-					if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
-						seg = a.recordingSegment
-						startIdx = seg.startSampleIndex
-						samplesCopy = make([]float32, len(seg.samples))
-						copy(samplesCopy, seg.samples)
-						a.recordingSegment = nil
-					}
-				}()
-
-				// Only process if segment is long enough (minimum 0.1 seconds = 1600 samples)
-				if seg != nil && len(samplesCopy) > 0 {
-					minSamples := 1600 // 0.1 seconds at 16kHz
-					if len(samplesCopy) >= minSamples {
-						go func() {
-							a.finalizeRecordingSegment(segmentIndex, startIdx, samplesCopy)
-						}()
-					} else {
-						a.logInfo(fmt.Sprintf("[Recording] Skipping segment (too short: %d samples, minimum: %d)", len(samplesCopy), minSamples))
-					}
-				}
-				a.logInfo("[Recording] Processing goroutine exiting from ticker select")
+		// Process buffered samples (minimize lock time)
+		var newSamples []float32
+		func() {
+			a.recordingMu.Lock()
+			defer a.recordingMu.Unlock()
+			if len(a.recordingSamples) <= processedSamples {
 				return
-			default:
-				// Continue processing
 			}
+			// Get new samples to process (copy to avoid holding lock)
+			newSamples = make([]float32, len(a.recordingSamples)-processedSamples)
+			copy(newSamples, a.recordingSamples[processedSamples:])
+		}()
 
-			// Process buffered samples (minimize lock time)
-			var newSamples []float32
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				if len(a.recordingSamples) <= processedSamples {
-					return
-				}
-				// Get new samples to process (copy to avoid holding lock)
-				newSamples = make([]float32, len(a.recordingSamples)-processedSamples)
-				copy(newSamples, a.recordingSamples[processedSamples:])
-			}()
+		if len(newSamples) == 0 {
+			continue
+		}
 
-			if len(newSamples) == 0 {
-				continue
-			}
-
-			// Process with RealtimeService for partial text (if available)
-			if a.realtimeService != nil {
-				// Process audio chunks with RealtimeService
-				for i := 0; i < len(newSamples); i += chunkSize {
-					end := i + chunkSize
-					if end > len(newSamples) {
-						end = len(newSamples)
-					}
-					chunk := newSamples[i:end]
-
-					// Process with RealtimeService to get partial/final text
-					partialText, finalText, isFinal := a.realtimeService.ProcessAudio(chunk)
-
-					// Emit partial text event if text changed and write to file
-					if partialText != "" {
-						// Get current timestamp
-						currentSampleIndex := processedSamples + i
-						timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
-						var transcriptPath string
-						func() {
-							a.recordingMu.Lock()
-							defer a.recordingMu.Unlock()
-							transcriptPath = a.recordingTranscriptPath
-						}()
-						runtime.EventsEmit(a.ctx, "recording-transcript-partial", map[string]interface{}{
-							"text":           partialText,
-							"timestamp":      timestamp,
-							"transcriptPath": transcriptPath,
-						})
-
-						// Write partial text to transcript file
-						if transcriptPath != "" {
-							a.appendTranscriptPartial(transcriptPath, partialText)
-						}
-					}
-
-					// Emit final text event if endpoint reached
-					if isFinal && finalText != "" {
-						currentSampleIndex := processedSamples + i
-						timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
-						*segmentIndex++
-						var transcriptPath string
-						func() {
-							a.recordingMu.Lock()
-							defer a.recordingMu.Unlock()
-							transcriptPath = a.recordingTranscriptPath
-						}()
-						runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
-							"text":           finalText,
-							"segmentIndex":   *segmentIndex,
-							"timestamp":      timestamp,
-							"transcriptPath": transcriptPath,
-						})
-						a.logInfo(fmt.Sprintf("[Recording] Final transcript segment %d: %s (timestamp: %.2f)", *segmentIndex, finalText, timestamp))
-
-						// Append to transcript file
-						if transcriptPath != "" {
-							minutes := int(timestamp) / 60
-							seconds := int(timestamp) % 60
-							timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
-							a.appendTranscriptLine(transcriptPath, timestampedLine)
-							a.logInfo(fmt.Sprintf("[Recording] Appended transcript segment %d to file", *segmentIndex))
-						}
-					}
-				}
-			}
-
-			// Process in chunks (for VAD and segment detection - keep existing logic)
+		// Process with RealtimeService for partial text (if available)
+		if a.realtimeService != nil {
+			// Process audio chunks with RealtimeService
 			for i := 0; i < len(newSamples); i += chunkSize {
-				// Check stop signal periodically during processing
 				select {
-				case <-a.recordingStopCh:
-					a.logInfo("[Recording] Processing goroutine received stop signal during chunk processing")
-					ticker.Stop()
-
-					// Get segment data without holding lock for long
-					var seg *recordingSegment
-					var startIdx int
-					var samplesCopy []float32
-					func() {
-						a.recordingMu.Lock()
-						defer a.recordingMu.Unlock()
-						if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
-							seg = a.recordingSegment
-							startIdx = seg.startSampleIndex
-							samplesCopy = make([]float32, len(seg.samples))
-							copy(samplesCopy, seg.samples)
-							a.recordingSegment = nil
-						}
-					}()
-
-					// Only process if segment is long enough (minimum 0.1 seconds = 1600 samples)
-					if seg != nil && len(samplesCopy) > 0 {
-						minSamples := 1600 // 0.1 seconds at 16kHz
-						if len(samplesCopy) >= minSamples {
-							go func() {
-								a.finalizeRecordingSegment(segmentIndex, startIdx, samplesCopy)
-							}()
-						} else {
-							a.logInfo(fmt.Sprintf("[Recording] Skipping segment (too short: %d samples, minimum: %d)", len(samplesCopy), minSamples))
-						}
-					}
-					a.logInfo("[Recording] Processing goroutine exiting from chunk processing")
+				case <-ctx.Done():
 					return
 				default:
-					// Continue processing
 				}
-
 				end := i + chunkSize
 				if end > len(newSamples) {
 					end = len(newSamples)
 				}
 				chunk := newSamples[i:end]
 
-				// Use VAD to detect speech
-				isSpeech, flush := a.recordingVAD.Process(chunk)
+				// Process with RealtimeService to get partial/final text
+				partialText, finalText, isFinal := a.realtimeService.ProcessAudio(chunk)
 
-				if isSpeech {
-					// Update segment with lock protection
+				// Emit partial text event if text changed and write to file
+				if partialText != "" {
+					// Get current timestamp
+					currentSampleIndex := processedSamples + i
+					timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
+					var transcriptPath string
 					func() {
 						a.recordingMu.Lock()
 						defer a.recordingMu.Unlock()
-						if a.recordingSegment == nil {
-							// Start new segment
-							a.recordingSegment = &recordingSegment{
-								samples:          make([]float32, 0),
-								startSampleIndex: processedSamples + i,
-							}
-						}
-						a.recordingSegment.samples = append(a.recordingSegment.samples, chunk...)
+						transcriptPath = a.recordingTranscriptPath
 					}()
+					runtime.EventsEmit(a.ctx, "recording-transcript-partial", map[string]interface{}{
+						"text":           partialText,
+						"timestamp":      timestamp,
+						"transcriptPath": transcriptPath,
+					})
 
-					// Force flush if segment too long
-					var seg *recordingSegment
-					func() {
-						a.recordingMu.Lock()
-						defer a.recordingMu.Unlock()
-						if a.recordingSegment != nil && len(a.recordingSegment.samples) >= maxSegmentSamples {
-							seg = a.recordingSegment
-							a.recordingSegment = nil
-						}
-					}()
-					// Note: maxSegmentSamples is 15 seconds, so this segment is definitely long enough
-					if seg != nil {
-						startIdx := seg.startSampleIndex
-						samplesCopy := make([]float32, len(seg.samples))
-						copy(samplesCopy, seg.samples)
-						go func() {
-							a.finalizeRecordingSegment(segmentIndex, startIdx, samplesCopy)
-						}()
-						a.recordingVAD.Reset()
+					// Write partial text to transcript file
+					if transcriptPath != "" {
+						a.appendTranscriptPartial(transcriptPath, partialText)
 					}
 				}
 
-				if flush {
-					var seg *recordingSegment
+				// Emit final text event if endpoint reached
+				if isFinal && finalText != "" {
+					currentSampleIndex := processedSamples + i
+					timestamp := float64(currentSampleIndex) / float64(audio.RecordingSampleRate)
+					*segmentIndex++
+					var transcriptPath string
 					func() {
 						a.recordingMu.Lock()
 						defer a.recordingMu.Unlock()
-						if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
-							seg = a.recordingSegment
-							a.recordingSegment = nil
-						}
+						transcriptPath = a.recordingTranscriptPath
 					}()
-					// Only process if segment is long enough (minimum 0.1 seconds = 1600 samples)
-					if seg != nil {
-						startIdx := seg.startSampleIndex
-						samplesCopy := make([]float32, len(seg.samples))
-						copy(samplesCopy, seg.samples)
-						minSamples := 1600 // 0.1 seconds at 16kHz
-						if len(samplesCopy) >= minSamples {
-							go func() {
-								a.finalizeRecordingSegment(segmentIndex, startIdx, samplesCopy)
-							}()
-						} else {
-							a.logInfo(fmt.Sprintf("[Recording] Skipping VAD flush segment (too short: %d samples, minimum: %d)", len(samplesCopy), minSamples))
-						}
-						a.recordingVAD.Reset()
+					runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
+						"text":           finalText,
+						"segmentIndex":   *segmentIndex,
+						"timestamp":      timestamp,
+						"transcriptPath": transcriptPath,
+					})
+					a.logInfo(fmt.Sprintf("[Recording] Final transcript segment %d: %s (timestamp: %.2f)", *segmentIndex, finalText, timestamp))
+
+					// Append to transcript file
+					if transcriptPath != "" {
+						minutes := int(timestamp) / 60
+						seconds := int(timestamp) % 60
+						timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
+						a.appendTranscriptLine(transcriptPath, timestampedLine)
+						a.logInfo(fmt.Sprintf("[Recording] Appended transcript segment %d to file", *segmentIndex))
 					}
 				}
-
-				processedSamples += len(chunk)
 			}
+		}
+
+		// Process in chunks (for VAD and segment detection - keep existing logic)
+		for i := 0; i < len(newSamples); i += chunkSize {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			end := i + chunkSize
+			if end > len(newSamples) {
+				end = len(newSamples)
+			}
+			chunk := newSamples[i:end]
+
+			// Use VAD to detect speech
+			isSpeech, flush := a.recordingVAD.Process(chunk)
+
+			if isSpeech {
+				// Update segment with lock protection
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment == nil {
+						// Start new segment
+						a.recordingSegment = &recordingSegment{
+							samples:          make([]float32, 0),
+							startSampleIndex: processedSamples + i,
+						}
+					}
+					a.recordingSegment.samples = append(a.recordingSegment.samples, chunk...)
+				}()
+
+				// Force flush if segment too long
+				var seg *recordingSegment
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment != nil && len(a.recordingSegment.samples) >= maxSegmentSamples {
+						seg = a.recordingSegment
+						a.recordingSegment = nil
+					}
+				}()
+				// Note: maxSegmentSamples is 15 seconds, so this segment is definitely long enough
+				if seg != nil {
+					a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
+					a.recordingVAD.Reset()
+				}
+			}
+
+			if flush {
+				var seg *recordingSegment
+				func() {
+					a.recordingMu.Lock()
+					defer a.recordingMu.Unlock()
+					if a.recordingSegment != nil && len(a.recordingSegment.samples) > 0 {
+						seg = a.recordingSegment
+						a.recordingSegment = nil
+					}
+				}()
+				if seg != nil {
+					a.finalizeRecordingSegment(segmentIndex, seg.startSampleIndex, seg.samples)
+					a.recordingVAD.Reset()
+				}
+			}
+
+			processedSamples += len(chunk)
 		}
 	}
 }
 
 // finalizeRecordingSegment processes a completed speech segment with ASR
-// Note: This function should be called with segment data as arguments,
-// as it may be called asynchronously after recordingSegment has been cleared
 func (a *App) finalizeRecordingSegment(segmentIndex *int, startSampleIndex int, samples []float32) {
 	// Add panic recovery to prevent crashes
 	defer func() {
@@ -7563,6 +7472,16 @@ func (a *App) finalizeRecordingSegment(segmentIndex *int, startSampleIndex int, 
 
 // StopRecording stops recording and saves the audio file and transcript
 func (a *App) StopRecording() (string, error) {
+	ctx, ok := a.beginWork()
+	if !ok {
+		return "", ctx.Err()
+	}
+	defer a.lifetime.work.Done()
+	a.recordingOp.Lock()
+	defer a.recordingOp.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	a.logInfo("[Recording] StopRecording called")
 
 	// Check if recording first (without holding lock)
@@ -7592,77 +7511,9 @@ func (a *App) StopRecording() (string, error) {
 		}
 	}
 
-	// Flush RealtimeService before stopping processing
-	if a.realtimeService != nil {
-		a.logInfo("[Recording] Flushing RealtimeService...")
-		finalText := a.realtimeService.Flush()
-		if finalText != "" {
-			// Get current timestamp
-			var currentSamples int
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				currentSamples = len(a.recordingSamples)
-			}()
-			timestamp := float64(currentSamples) / float64(audio.RecordingSampleRate)
-			var segmentIndex int
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				// Get last segment index (we'll increment it)
-				segmentIndex = 0 // We'll need to track this differently
-			}()
-			var transcriptPath string
-			func() {
-				a.recordingMu.Lock()
-				defer a.recordingMu.Unlock()
-				transcriptPath = a.recordingTranscriptPath
-			}()
-			runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
-				"text":           finalText,
-				"segmentIndex":   segmentIndex,
-				"timestamp":      timestamp,
-				"transcriptPath": transcriptPath,
-			})
-			a.logInfo(fmt.Sprintf("[Recording] Flushed final transcript: %s", finalText))
-
-			// Append to transcript file
-			if transcriptPath != "" {
-				minutes := int(timestamp) / 60
-				seconds := int(timestamp) % 60
-				timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
-				a.appendTranscriptLine(transcriptPath, timestampedLine)
-			}
-		}
-	}
-
-	// Stop processing goroutine
-	a.logInfo("[Recording] Stopping processing goroutine...")
-	if a.recordingStopCh != nil {
-		a.logInfo("[Recording] Closing recordingStopCh...")
-		close(a.recordingStopCh)
-		a.logInfo("[Recording] recordingStopCh closed, waiting for goroutine...")
-
-		// Wait with timeout to avoid hanging
-		done := make(chan struct{})
-		go func() {
-			a.logInfo("[Recording] Wait goroutine: calling recordingWg.Wait()...")
-			a.recordingWg.Wait()
-			a.logInfo("[Recording] Wait goroutine: recordingWg.Wait() completed")
-			close(done)
-		}()
-
-		select {
-		case <-done:
-			a.logInfo("[Recording] Processing goroutine stopped successfully")
-		case <-time.After(5 * time.Second):
-			a.logError("[Recording] Timeout waiting for processing goroutine to stop (5 seconds)")
-			a.logError("[Recording] This may indicate the goroutine is blocked or waiting on a lock")
-		}
-		a.recordingStopCh = nil
-		a.logInfo("[Recording] recordingStopCh set to nil")
-	} else {
-		a.logInfo("[Recording] Processing goroutine already stopped (recordingStopCh is nil)")
+	if err := a.finishRecordingTranscription(ctx); err != nil {
+		a.cleanupRecording()
+		return "", err
 	}
 
 	// Get recorded samples from our buffer (not from recorder, which may be empty)
@@ -7698,7 +7549,7 @@ func (a *App) StopRecording() (string, error) {
 
 	audioPath := filepath.Join(audioDir, filename)
 	a.logInfo(fmt.Sprintf("[Recording] Encoding audio to M4A: %s", audioPath))
-	if err := audio.EncodePCMToM4A(context.Background(), samples, audio.RecordingSampleRate, audioPath); err != nil {
+	if err := audio.EncodePCMToM4A(ctx, samples, audio.RecordingSampleRate, audioPath); err != nil {
 		a.logError(fmt.Sprintf("[Recording] Failed to encode audio: %v", err))
 		a.cleanupRecording()
 		return "", fmt.Errorf("failed to encode audio: %w", err)
@@ -7766,8 +7617,8 @@ func (a *App) IsRecording() bool {
 
 // checkUnsavedBeforeClose emits an event to JS to check for unsaved changes
 // JS will show a modal and call AllowClose() if user confirms closing
-func (a *App) checkUnsavedBeforeClose() {
-	runtime.EventsEmit(a.ctx, "check-unsaved-before-close", nil)
+func (a *App) checkUnsavedBeforeClose(ctx context.Context) {
+	runtime.EventsEmit(ctx, "check-unsaved-before-close", nil)
 }
 
 // AllowClose is called by JS after user confirms closing (save/discard)
@@ -7783,42 +7634,88 @@ func (a *App) AllowClose() {
 	runtime.Quit(a.ctx)
 }
 
-// cleanupRecording cleans up recording resources
-func (a *App) cleanupRecording() {
-	a.logInfo("[Recording] cleanupRecording called")
-
-	var recorder *audio.Recorder
-	func() {
-		a.recordingMu.Lock()
-		defer a.recordingMu.Unlock()
-		recorder = a.recorder
-		a.recorder = nil
-		a.recordingSamples = nil
-		a.recordingVAD = nil
-		a.recordingSegment = nil
-		a.recordingTranscriptPath = ""
-		a.isRecording = false
-	}()
-
-	if recorder != nil {
-		a.logInfo("[Recording] Closing audio recorder...")
-		recorder.Close()
-		a.logInfo("[Recording] Audio recorder closed")
+func (a *App) finishRecordingTranscription(ctx context.Context) error {
+	a.stopRecordingProcessor()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
-	// The recognizer is shared across recordings and is closed during app
-	// shutdown. Reset its stream here so another recording can start.
-	func() {
-		a.recordingMu.Lock()
-		defer a.recordingMu.Unlock()
-		if a.realtimeService != nil {
-			a.logInfo("[Recording] Resetting RealtimeService...")
-			a.realtimeService.Reset()
-			a.logInfo("[Recording] RealtimeService reset")
-		}
-	}()
+	// Flush the realtime stream after the processor has stopped.
+	if a.realtimeService != nil {
+		a.logInfo("[Recording] Flushing RealtimeService...")
+		finalText := a.realtimeService.Flush()
+		if finalText != "" {
+			// Get current timestamp
+			var currentSamples int
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				currentSamples = len(a.recordingSamples)
+			}()
+			timestamp := float64(currentSamples) / float64(audio.RecordingSampleRate)
+			var segmentIndex int
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				// Get last segment index (we'll increment it)
+				segmentIndex = 0 // We'll need to track this differently
+			}()
+			var transcriptPath string
+			func() {
+				a.recordingMu.Lock()
+				defer a.recordingMu.Unlock()
+				transcriptPath = a.recordingTranscriptPath
+			}()
+			runtime.EventsEmit(a.ctx, "recording-transcript-final", map[string]interface{}{
+				"text":           finalText,
+				"segmentIndex":   segmentIndex,
+				"timestamp":      timestamp,
+				"transcriptPath": transcriptPath,
+			})
+			a.logInfo(fmt.Sprintf("[Recording] Flushed final transcript: %s", finalText))
 
-	a.logInfo("[Recording] Cleanup completed")
+			// Append to transcript file
+			if transcriptPath != "" {
+				minutes := int(timestamp) / 60
+				seconds := int(timestamp) % 60
+				timestampedLine := fmt.Sprintf("**%02d:%02d** %s", minutes, seconds, finalText)
+				a.appendTranscriptLine(transcriptPath, timestampedLine)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) stopRecordingProcessor() {
+	if a.recordingDone != nil {
+		close(a.recordingStopCh)
+		<-a.recordingDone
+		a.recordingDone = nil
+		a.recordingStopCh = nil
+	}
+}
+
+// cleanupRecording runs after recording operations have been serialized.
+func (a *App) cleanupRecording() {
+	if a.recorder != nil {
+		if err := a.recorder.Close(); err != nil {
+			a.logError(fmt.Sprintf("Failed to close recorder: %v", err))
+		}
+	}
+	a.stopRecordingProcessor()
+
+	a.recordingMu.Lock()
+	a.recorder = nil
+	a.recordingSamples = nil
+	a.recordingVAD = nil
+	a.recordingSegment = nil
+	a.recordingTranscriptPath = ""
+	wasRecording := a.isRecording
+	a.isRecording = false
+	a.recordingMu.Unlock()
+	if wasRecording && a.workContext().Err() == nil && a.realtimeService != nil {
+		a.realtimeService.Reset()
+	}
 }
 
 // resizeImageIfNeeded resizes an image if its longer edge exceeds maxWidth, maintaining aspect ratio

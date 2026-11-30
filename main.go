@@ -32,8 +32,6 @@ func main() {
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 		OnBeforeClose: func(ctx context.Context) (prevent bool) {
-			app.ctx = ctx
-
 			// Check if closing is allowed (set by AllowClose())
 			app.allowCloseMu.Lock()
 			allowClose := app.allowCloseFlag
@@ -49,7 +47,7 @@ func main() {
 
 			// Emit event to JS to check unsaved changes
 			// JS will show modal and call AllowClose() if user confirms
-			app.checkUnsavedBeforeClose()
+			app.checkUnsavedBeforeClose(ctx)
 			return true // Prevent closing by default, JS will handle it
 		},
 		Bind: []interface{}{

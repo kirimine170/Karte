@@ -2,9 +2,13 @@
 
 package main
 
-import "golang.org/x/sys/windows"
+import (
+	"context"
 
-func openPDFWithDefaultApp(path string) error {
+	"golang.org/x/sys/windows"
+)
+
+func openPDFWithDefaultApp(_ context.Context, path string) error {
 	verb, err := windows.UTF16PtrFromString("open")
 	if err != nil {
 		return err

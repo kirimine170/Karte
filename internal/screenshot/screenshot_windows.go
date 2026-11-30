@@ -3,6 +3,7 @@
 package screenshot
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -42,9 +43,12 @@ var (
 // CaptureScreenInteractive opens the Windows 11 screen clipping UI. Windows
 // handles region selection, monitor coordinates, and DPI scaling; Karte reads
 // the resulting DIB from the clipboard and stores a lossless WebP image.
-func CaptureScreenInteractive(dataDir string) (string, error) {
+func CaptureScreenInteractive(ctx context.Context, dataDir string) (string, error) {
 	if dataDir == "" {
 		return "", fmt.Errorf("dataDir is empty")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	sequence, _, _ := procGetClipboardSequenceNumber.Call()
 	cmd := exec.Command("explorer.exe", "ms-screenclip:")
@@ -53,7 +57,7 @@ func CaptureScreenInteractive(dataDir string) (string, error) {
 	}
 	_ = cmd.Process.Release()
 
-	dib, err := waitForClipboardDIB(uint32(sequence), windowsCaptureTimeout)
+	dib, err := waitForClipboardDIB(ctx, uint32(sequence), windowsCaptureTimeout)
 	if errors.Is(err, errScreenClippingCancelled) {
 		return "", nil
 	}
@@ -90,16 +94,22 @@ func CaptureScreenInteractive(dataDir string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func waitForClipboardDIB(initialSequence uint32, timeout time.Duration) ([]byte, error) {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+func waitForClipboardDIB(ctx context.Context, initialSequence uint32, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
 		sequence, _, _ := procGetClipboardSequenceNumber.Call()
 		if uint32(sequence) != initialSequence {
 			if dib, err := readClipboardDIB(); err == nil {
 				return dib, nil
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+		}
 	}
 	return nil, errScreenClippingCancelled
 }
