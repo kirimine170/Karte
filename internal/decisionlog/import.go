@@ -293,7 +293,12 @@ func DecodeProposal(proposal ephyoutbox.Proposal) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	if record.Version != Version || proposal.Operation != "create" || proposal.Placement.Kind != "decision" ||
+	actor, _ := proposal.ProposedFrontmatter["submitted_by"].(string)
+	if record.Version == Version2 && (!ValidAgent(actor) || record.Attribution == Local ||
+		(record.Attribution == Verified && BaseAgent(actor) == actor)) {
+		return Record{}, fmt.Errorf("invalid decision proposal attribution")
+	}
+	if proposal.Operation != "create" || proposal.Placement.Kind != "decision" ||
 		proposal.Placement.Project != record.Business || proposal.Sensitivity != record.ContextSensitivity() ||
 		proposal.CandidateID != record.ID || record.ID != decisionID(record.Business, record.Content) ||
 		(record.Status != Open && record.Status != Decided) {
@@ -350,6 +355,7 @@ func queue(w *canonical.Writer, store *ephyoutbox.Store, records []Record, agent
 		}
 		pendingPath := pendingDirectory + "/" + record.ID + ".json"
 		var expected *string
+		submittedBy := agent
 		oldBytes, err := w.ReadLimit(pendingPath, 2*1024*1024)
 		switch {
 		case err == nil:
@@ -365,6 +371,7 @@ func queue(w *canonical.Writer, store *ephyoutbox.Store, records []Record, agent
 			if err != nil {
 				return result, err
 			}
+			submittedBy, _ = oldProposal.ProposedFrontmatter["submitted_by"].(string)
 			migrated := false
 			if old.Decider == "local-human" {
 				settings, err := LoadSettings(w)
@@ -391,8 +398,8 @@ func queue(w *canonical.Writer, store *ephyoutbox.Store, records []Record, agent
 		if err != nil {
 			return result, err
 		}
-		if agent != "" {
-			proposal.ProposedFrontmatter["submitted_by"] = agent
+		if submittedBy != "" {
+			proposal.ProposedFrontmatter["submitted_by"] = submittedBy
 		}
 		data, err := json.MarshalIndent(proposal, "", "  ")
 		if err != nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"karte/internal/canonical"
+	"karte/internal/decisionlog"
 )
 
 const AuditVersion = "1.0"
@@ -29,6 +30,7 @@ type AuditEvent struct {
 	EventID           string `json:"event_id"`
 	CorrelationSHA256 string `json:"correlation_sha256"`
 	ActorType         string `json:"actor_type"`
+	ActorID           string `json:"actor_id,omitempty"`
 	ActorIDSHA256     string `json:"actor_id_sha256,omitempty"`
 	Operation         string `json:"operation"`
 	Status            string `json:"status"`
@@ -53,16 +55,20 @@ func NewAuditEvent(correlation string, actor Actor, operation, status string, re
 		return AuditEvent{}, fmt.Errorf("audit recorded_at must be RFC3339")
 	}
 	correlationHash := sha256.Sum256([]byte(correlation))
-	actorIDHash := sha256.Sum256([]byte(strings.TrimSpace(actor.ID)))
+	actorID := ""
+	if base := decisionlog.BaseAgent(actor.ID); actorType == "tool" && base != "" && base != actor.ID {
+		actorID = actor.ID
+	}
+	actorIDHash := canonical.Hash([]byte(strings.TrimSpace(actor.ID)))
 	eventSeed := strings.Join([]string{
-		hex.EncodeToString(correlationHash[:]), actorType, hex.EncodeToString(actorIDHash[:]),
+		hex.EncodeToString(correlationHash[:]), actorType, actorIDHash,
 		operation, status, fmt.Sprintf("%d", resultCount), errorCode,
 	}, "\x00")
 	eventHash := sha256.Sum256([]byte(eventSeed))
 	return AuditEvent{
 		AuditVersion: AuditVersion, EventID: hex.EncodeToString(eventHash[:]),
 		CorrelationSHA256: hex.EncodeToString(correlationHash[:]), ActorType: actorType,
-		ActorIDSHA256: hex.EncodeToString(actorIDHash[:]), Operation: operation, Status: status,
+		ActorID: actorID, ActorIDSHA256: actorIDHash, Operation: operation, Status: status,
 		ResultCount: resultCount, ErrorCode: errorCode, RecordedAt: recordedAt,
 	}, nil
 }
@@ -84,6 +90,12 @@ func (store *Store) WriteAudit(event AuditEvent) error {
 		!auditActors[event.ActorType] || !auditHashPattern.MatchString(event.ActorIDSHA256) || !auditOperations[event.Operation] ||
 		!auditStatuses[event.Status] || event.ResultCount < 0 || event.ErrorCode != "" && !auditCodePattern.MatchString(event.ErrorCode) {
 		return fmt.Errorf("invalid context audit event")
+	}
+	if event.ActorID != "" {
+		base := decisionlog.BaseAgent(event.ActorID)
+		if event.ActorType != "tool" || base == "" || base == event.ActorID || canonical.Hash([]byte(event.ActorID)) != event.ActorIDSHA256 {
+			return fmt.Errorf("invalid context audit actor")
+		}
 	}
 	if _, err := time.Parse(time.RFC3339, event.RecordedAt); err != nil {
 		return fmt.Errorf("invalid context audit event")
