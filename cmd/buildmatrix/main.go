@@ -53,6 +53,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to select targets: %v", err)
 	}
+	distributionClientJSON := []byte(strings.TrimSpace(os.Getenv(distributionClientEnv)))
+	if err := os.Unsetenv(distributionClientEnv); err != nil {
+		log.Fatalf("failed to clear Google Drive build configuration from child process environment: %v", err)
+	}
 
 	if *prepFlag {
 		if err := runPrep(ctx); err != nil {
@@ -81,7 +85,7 @@ func main() {
 			log.Fatalf("failed to clean %s: %v", binDir, err)
 		}
 
-		if err := runWailsBuild(ctx, t); err != nil {
+		if err := runWailsBuild(ctx, t, distributionClientJSON); err != nil {
 			log.Fatalf("wails build failed for %s: %v", t.Name, err)
 		}
 
@@ -90,6 +94,9 @@ func main() {
 		}
 		if err := buildKarteMCPBinary(ctx, projectRoot, t); err != nil {
 			log.Fatalf("failed to build karte-mcp for %s: %v", t.Name, err)
+		}
+		if err := packageKarteAgentFiles(projectRoot, t.ArtifactDir); err != nil {
+			log.Fatalf("failed to package Karte agent files for %s: %v", t.Name, err)
 		}
 		if isWindowsTarget(t) {
 			if err := packageTemplateIntoArtifact(projectRoot, t.ArtifactDir); err != nil {
@@ -222,7 +229,7 @@ func ensurePortAudioOnDarwin(ctx context.Context) error {
 	return runCommand(ctx, ".", nil, "brew", "install", "portaudio")
 }
 
-func runWailsBuild(ctx context.Context, t target) error {
+func runWailsBuild(ctx context.Context, t target, distributionClientJSON []byte) error {
 	args := []string{"build", "-platform", t.Platform}
 	args = append(args, t.Flags...)
 	env := t.Env
@@ -233,6 +240,11 @@ func runWailsBuild(ctx context.Context, t target) error {
 			fmt.Printf("WARN: failed to configure Windows build PATH: %v\n", err)
 		}
 	}
+	env, cleanup, err := withGoogleDriveOAuthBuildConfig(env, distributionClientJSON)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	return runCommand(ctx, ".", env, "wails", args...)
 }
 
@@ -664,6 +676,25 @@ func packageTemplateIntoAppBundle(projectRoot, artifactDir string) error {
 		return fmt.Errorf("remove temporary template dir %s: %w", templateDir, err)
 	}
 
+	return nil
+}
+
+func packageKarteAgentFiles(projectRoot, artifactDir string) error {
+	for _, name := range []string{
+		"architecture/KARTE_AGENT_SETUP.md",
+		"architecture/KARTE_CONTEXT_PROTOCOL_V1.md",
+		"architecture/GOOGLE_DRIVE_OAUTH_PROTOTYPE.md",
+		"architecture/GOOGLE_DRIVE_FOLDER_SYNC_TEST.md",
+		"skills/karte/SKILL.md",
+		"templates/karte_mcp_example/.mdsys/context/v1/policy.json",
+		"templates/karte_mcp_example/.mdsys/context/v1/mcp-scope.json",
+		"templates/karte_mcp_example/content/projects/demo/notes/quickstart.md",
+	} {
+		rel := filepath.FromSlash(name)
+		if err := copyFile(filepath.Join(projectRoot, rel), filepath.Join(artifactDir, rel)); err != nil {
+			return fmt.Errorf("copy %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
