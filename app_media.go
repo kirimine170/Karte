@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"karte/internal/media"
@@ -149,9 +148,4 @@ func (a *App) createAssetHandler() http.Handler {
 			defaultHandler.ServeHTTP(w, r)
 		}
 	})
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
