@@ -58,14 +58,22 @@ func Apply(templateDir, dataDir string) error {
 	}
 	if migrating {
 		previous.Files = make(map[string]string)
+		// Keep an interrupted first install distinct from a completed version.
+		previous.Version = fmt.Sprintf("%x", sha256.Sum256([]byte("partial:"+current.Version)))
 	}
 	if previous.Protected == nil {
 		previous.Protected = make(map[string]bool)
 	}
 
 	for _, path := range slices.Sorted(maps.Keys(current.Files)) {
+		baseline, protected := previous.Files[path], previous.Protected[path]
 		if err := applyFile(source, target, path, current.Files[path], &previous); err != nil {
 			return fmt.Errorf("apply template %q: %w", path, err)
+		}
+		if baseline != previous.Files[path] || protected != previous.Protected[path] {
+			if err := writeManifest(target, previous); err != nil {
+				return fmt.Errorf("record template %q: %w", path, err)
+			}
 		}
 	}
 	previous.Version = current.Version
@@ -87,19 +95,22 @@ func applyFile(source, target *os.Root, path, hash string, installed *manifest) 
 	case protected || !info.Mode().IsRegular():
 		protect(installed, path)
 		return nil
-	case baseline == hash:
-		return nil
 	default:
 		actual, err := hashFile(target, name)
 		if err != nil {
 			return err
 		}
-		if actual == hash {
+		_, hasBaseline := installed.Files[path]
+		if !hasBaseline && actual == hash {
+			// First install: an unedited managed file matches this template.
 			installed.Files[path] = hash
 			return nil
 		}
 		if actual != baseline {
 			protect(installed, path)
+			return nil
+		}
+		if baseline == hash {
 			return nil
 		}
 	}

@@ -2,6 +2,7 @@ package templateoverlay
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -79,6 +80,25 @@ func TestApplyMigratesExistingData(t *testing.T) {
 	expectFile(t, target, "themes/missing.css", "new template")
 	expectFile(t, target, "themes/different.css", "user edit")
 	expectFile(t, target, "data/asr/config.json", "old template")
+}
+
+func TestApplyProtectsEditMatchingNewTemplate(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	putFile(t, source, "theme.css", "A")
+	apply(t, source, target)
+
+	putFile(t, target, "theme.css", "B")
+	putFile(t, source, "theme.css", "B")
+	unchanged := watchFiles(t, target, "theme.css")
+	apply(t, source, target)
+	if installed := installedManifest(t, target); !installed.Protected["theme.css"] || installed.Files["theme.css"] != "" {
+		t.Fatalf("matching edit was not recorded as protected: %+v", installed)
+	}
+
+	putFile(t, source, "theme.css", "C")
+	apply(t, source, target)
+	unchanged()
+	expectFile(t, target, "theme.css", "B")
 }
 
 func TestApplySameVersionDoesNotWrite(t *testing.T) {
@@ -183,34 +203,88 @@ func TestApplyFallsBackWhenLinkFails(t *testing.T) {
 	expectFile(t, target, "existing.css", "user file")
 }
 
-func TestApplyFailureKeepsInstalledManifest(t *testing.T) {
+func TestApplyFailureKeepsInstalledVersion(t *testing.T) {
 	source, target := t.TempDir(), t.TempDir()
 	putFile(t, source, "a.css", "old template")
 	apply(t, source, target)
-	before := readFile(t, target, manifestPath)
+	before := installedManifest(t, target)
 
 	putFile(t, source, "a.css", "new template")
 	putFile(t, source, "blocked/theme.css", "added template")
+	if err := WriteManifest(source); err != nil {
+		t.Fatal(err)
+	}
+	packaged := installedManifest(t, source)
 	putFile(t, target, "blocked", "user file")
 	if err := Apply(source, target); err == nil {
 		t.Fatal("expected a destination error")
 	}
 	expectFile(t, target, "a.css", "new template")
 	expectFile(t, target, "blocked", "user file")
-	if !bytes.Equal(before, readFile(t, target, manifestPath)) {
-		t.Fatal("installed manifest changed despite the failure")
+	partial := installedManifest(t, target)
+	if partial.Version != before.Version || partial.Files["a.css"] != packaged.Files["a.css"] || partial.Files["blocked/theme.css"] != "" {
+		t.Fatalf("unexpected manifest after failure: %+v", partial)
 	}
 
 	if err := os.Remove(filepath.Join(target, "blocked")); err != nil {
 		t.Fatal(err)
 	}
-	putFile(t, target, "a.css", "user edit after failure")
+	putFile(t, target, "a.css", "old template")
+	unchanged := watchFiles(t, target, "a.css")
 	apply(t, source, target)
 	expectFile(t, target, "blocked/theme.css", "added template")
-	expectFile(t, target, "a.css", "user edit after failure")
-	if bytes.Equal(before, readFile(t, target, manifestPath)) {
-		t.Fatal("installed manifest did not advance after retry")
+	installed := installedManifest(t, target)
+	if installed.Version != packaged.Version || !installed.Protected["a.css"] || installed.Files["a.css"] != "" {
+		t.Fatalf("unexpected manifest after retry: %+v", installed)
 	}
+	putFile(t, source, "a.css", "next template")
+	if err := WriteManifest(source); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, source, target)
+	unchanged()
+	expectFile(t, target, "a.css", "old template")
+}
+
+func TestApplyRetriesFirstInstall(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	putFile(t, source, "a.css", "first template")
+	putFile(t, source, "b.css", "first template")
+	putFile(t, source, "blocked/theme.css", "first template")
+	putFile(t, target, "b.css", "first template")
+	putFile(t, target, "blocked", "user file")
+	if err := WriteManifest(source); err != nil {
+		t.Fatal(err)
+	}
+	packaged := installedManifest(t, source)
+	if err := Apply(source, target); err == nil {
+		t.Fatal("expected a destination error")
+	}
+	partial := installedManifest(t, target)
+	if !validHash(partial.Version) || partial.Version == packaged.Version ||
+		partial.Files["a.css"] != packaged.Files["a.css"] ||
+		partial.Files["b.css"] != packaged.Files["b.css"] || partial.Protected["b.css"] {
+		t.Fatalf("unexpected manifest after first install failed: %+v", partial)
+	}
+
+	if err := os.Remove(filepath.Join(target, "blocked")); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := watchFiles(t, target, "a.css", "b.css")
+	apply(t, source, target)
+	unchanged()
+	if installed := installedManifest(t, target); installed.Version != packaged.Version {
+		t.Fatalf("retry did not complete the first install: %+v", installed)
+	}
+	expectFile(t, target, "blocked/theme.css", "first template")
+	putFile(t, source, "a.css", "next template")
+	putFile(t, source, "b.css", "next template")
+	if err := WriteManifest(source); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, source, target)
+	expectFile(t, target, "a.css", "next template")
+	expectFile(t, target, "b.css", "next template")
 }
 
 func TestApplyDoesNotFollowDestinationSymlink(t *testing.T) {
@@ -258,6 +332,15 @@ func readFile(t *testing.T, root, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func installedManifest(t *testing.T, root string) manifest {
+	t.Helper()
+	var installed manifest
+	if err := json.Unmarshal(readFile(t, root, manifestPath), &installed); err != nil {
+		t.Fatal(err)
+	}
+	return installed
 }
 
 func expectFile(t *testing.T, root, name, want string) {
