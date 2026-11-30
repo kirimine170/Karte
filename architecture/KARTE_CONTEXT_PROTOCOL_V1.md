@@ -69,9 +69,9 @@ Ephy同梱版のlauncherは，選択した絶対`KARTE_DATA_DIR`を`Karte.app`�
 
 Karteは起動後，現在のPIDを`KARTE_DATA_DIR/.mdsys/runtime/karte.pid`へatomicに公開し，正常終了時は自分がownerである場合だけ削除する．Ephy launcherは実行ファイルのpathだけでなく，期待するdata root内のPID markerと実process identityが一致するKarteだけを再利用する．同じbundleが別data rootで動作中の場合はそのprocessを流用せず，期待root用のinstanceを起動する．`karte.pid`はprocess discovery用のephemeral markerであり，document identity，lock，authorization，またはcanonical stateではない．
 
-## MCP facade（read-only）
+## MCP facade
 
-KarteはMCP（Model Context Protocol）対応のread-only facadeを提供する．`karte-mcp`バイナリはSTDIOでJSON-RPC 2.0を話す．このfacadeは既存のcontextcore serviceとpolicyを使い，呼出しごとにpolicyとscope markerを再読込してから認可する．検索・読取と監査はcontextcoreと同じ保存形式を使う．
+KarteはMCP（Model Context Protocol）対応の読み取り専用STDIO接続を提供する．`karte-mcp`バイナリはSTDIOでJSON-RPC 2.0を話す．このfacadeは既存のcontextcore serviceとpolicyを使い，呼出しごとにpolicyとscope markerを再読込してから認可する．検索・読取と監査はcontextcoreと同じ保存形式を使う．
 
 ### 起動
 
@@ -133,7 +133,39 @@ markerのactorはpolicyのactor名と一致させ，capabilitiesはこの順序�
 
 ### 非公開
 
-MCP facadeはwrite，propose，export，learnを公開しない．auditはcontextcoreのaudit storeに同一形式で書かれる．
+STDIO接続はwrite，propose，export，learnを公開しない．auditはcontextcoreのaudit storeに同一形式で書かれる．
+
+### Botが日報を書く
+
+`--agent-http --shared-context` で接続し、Botの接続名に `write` 権限があると `karte_write_report` が使えます。
+`.mdsys/context/v1/policy.json` の `actors` にある対象の設定へ、次のように `write` と `agents` を追加します。
+既に許可している権限やプロジェクトは残してください。
+
+```json
+{
+  "agent:grok": {
+    "sensitivity_ceiling": "internal",
+    "projects": ["agents"],
+    "capabilities": ["search", "read", "write"]
+  }
+}
+```
+
+| 引数 | 内容 |
+| --- | --- |
+| `member` | 必須。決定ログ v0.2 の名簿にある名前、別名、ID。保存には帝国IDを優先し、なければ名簿の既定の種類のIDを使います。 |
+| `date` | 必須。日報の日付を `YYYY-MM-DD` で指定します。 |
+| `content` | 必須。Markdown本文。UTF-8で256 KiBまで。先頭にメタ情報の区切りを付けると拒否されます。 |
+| `title` | 省くと「表示名 の日報 YYYY-MM-DD」になります。 |
+| `sensitivity` | `public` または `internal`。省くと `internal`。接続元に許可された範囲で指定します。 |
+| `tags` | 追加するタグ。16個まで。`report` と `daily` はKarteが付けます。 |
+| `base_sha256` | 更新に必須。今の日報の `sha256` を指定します。新しく書くときは省きます。 |
+
+日報は `content/agents/<メンバーID>/reports/<日付>.md` に、メンバーと日付ごとに1件保存されます。
+Karteは申告されたメンバー名と接続元の両方を記録します。申告された名前の本人確認は行いません。
+成功時は `status`、`doc_id`、`relative_path`、`sha256`、`action`（`created` または `updated`）を返します。
+対象の日報への書き込みが許可されていて、既存ファイルと版が合わない場合は `conflict` と現在の `sha256` を返します。
+`agents` の検索と読み取りが許可されていれば、保存した日報を検索し、`doc_id` で読めます。
 
 ## Compatibility
 

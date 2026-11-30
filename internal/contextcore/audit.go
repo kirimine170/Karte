@@ -20,7 +20,7 @@ var (
 	auditCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
 	auditHashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	auditActors      = map[string]bool{"ephy": true, "human": true, "tool": true, "unknown": true}
-	auditOperations  = map[string]bool{"search": true, "read": true, "propose": true, "record": true, "update": true, "history": true, "review": true, "export": true, "learn": true, "invalid": true}
+	auditOperations  = map[string]bool{"search": true, "read": true, "propose": true, "record": true, "write": true, "update": true, "history": true, "review": true, "export": true, "learn": true, "invalid": true}
 	auditStatuses    = map[string]bool{"allowed": true, "denied": true, "ok": true, "not_found": true, "invalid": true, "conflict": true, "error": true}
 )
 
