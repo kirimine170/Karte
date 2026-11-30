@@ -24,6 +24,7 @@ import (
 	"karte/internal/job"
 	"karte/internal/runtimepath"
 	syncpkg "karte/internal/sync"
+	"karte/internal/templateoverlay"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -414,7 +415,7 @@ func (a *App) initializeDataDirectory() error {
 
 	// Try to overlay template contents (if available)
 	if templatePath := a.findTemplatePath(); templatePath != "" {
-		if err := a.copyTemplateToDataDir(templatePath); err != nil {
+		if err := templateoverlay.Apply(templatePath, a.dataDir); err != nil {
 			a.logError(fmt.Sprintf("Failed to overlay template %s: %v", templatePath, err))
 		} else {
 			a.logInfo(fmt.Sprintf("Overlaid karte_data_template from %s", templatePath))
@@ -521,72 +522,6 @@ func (a *App) findTemplatePath() string {
 		}
 	}
 	return ""
-}
-
-// copyTemplateToDataDir overlays karte_data_template onto karte_data.
-// Existing user files are preserved (not overwritten) for user-owned areas.
-func (a *App) copyTemplateToDataDir(templatePath string) error {
-	return filepath.Walk(templatePath, func(srcPath string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-
-		// Calculate relative path from template root
-		relPath, err := filepath.Rel(templatePath, srcPath)
-		if err != nil {
-			return err
-		}
-
-		// Skip root directory
-		if relPath == "." {
-			return nil
-		}
-
-		dstPath := filepath.Join(a.dataDir, relPath)
-
-		if info.IsDir() {
-			return os.MkdirAll(dstPath, info.Mode())
-		}
-
-		if !a.shouldOverwriteTemplateFile(relPath) {
-			return nil
-		}
-
-		// Copy file (overwrite to ensure template updates)
-		srcFile, err := os.Open(srcPath)
-		if err != nil {
-			return err
-		}
-		defer srcFile.Close()
-
-		dstFile, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode())
-		if err != nil {
-			return err
-		}
-		defer dstFile.Close()
-
-		_, err = io.Copy(dstFile, srcFile)
-		return err
-	})
-}
-
-// shouldOverwriteTemplateFile decides whether template file should overwrite user data.
-func (a *App) shouldOverwriteTemplateFile(relPath string) bool {
-	normalized := filepath.ToSlash(relPath)
-	// Preserve user-authored markdown/content/audio if file already exists
-	if strings.HasPrefix(normalized, "content/") || strings.HasPrefix(normalized, "data/audio/") {
-		if _, err := os.Stat(filepath.Join(a.dataDir, relPath)); err == nil {
-			return false
-		}
-	}
-	// Preserve user-configured ASR config.json if it already exists
-	if normalized == "data/asr/config.json" {
-		if _, err := os.Stat(filepath.Join(a.dataDir, relPath)); err == nil {
-			return false
-		}
-	}
-	// Everything else (themes, ASR models, default configs) gets overwritten
-	return true
 }
 
 // initializeGitRepository initializes git repository in karte_data

@@ -194,6 +194,8 @@ Karte/
 
 以下は実行時のデータフォルダーの中に作られます。配布用の初期データは [templates/karte_data_template](templates/karte_data_template) にあります。
 
+起動時に配布テンプレートの版を確認し、版が変わったときはファイルのハッシュを比べて差分だけを適用します。この版への初回起動では、既存のファイルをそのまま残し、足りないファイルだけを追加します。その後も、`content/`、`data/audio/`、`data/asr/config.json` と、ユーザーが編集したファイルは上書きしません。
+
 - `content/` に文書の正本となるMarkdownを置きます。
 - `data/` にCSV、音声、画像などを置きます。
 - `themes/default/` にレイアウトやCSSを置きます。
