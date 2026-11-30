@@ -259,5 +259,5 @@ func (a *App) renderAuthorizedDocumentForExport(relativePath string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("document export render failed")
 	}
-	return html, nil
+	return a.embedExperimentFigures(relativePath, html)
 }

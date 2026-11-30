@@ -9,6 +9,7 @@ const mockApi = {
     GetFileList: vi.fn(),
     LoadFile: vi.fn(),
     PreviewMarkdown: vi.fn(),
+    RenameFile: vi.fn(),
 } as any;
 
 describe('ModalHost Web Clip', () => {
@@ -95,6 +96,25 @@ describe('ModalHost Web Clip', () => {
             <button id="imageSystemMetadataSaveBtn"></button>
             <div id="imageSystemMetadataStatus"></div>
         `;
+    });
+
+    it('renames a nested document in its current folder', async () => {
+        const oldPath = 'content/projects/demo/report.md';
+        const newPath = 'content/projects/demo/renamed.md';
+        mockApi.RenameFile.mockResolvedValue(true);
+        mockApi.GetFileList.mockResolvedValue([{ path: newPath, title: 'Report' }]);
+        useDocStore.getState().setCurrentPath(oldPath);
+
+        const host = new ModalHost(mockApi);
+        host.init();
+        useModalStore.getState().showRenameFileModal(oldPath);
+        useModalStore.getState().setRenameFileModalValue('renamed');
+
+        document.getElementById('confirmRenameBtn')?.click();
+
+        await waitFor(() => expect(useDocStore.getState().currentPath).toBe(newPath));
+        expect(mockApi.RenameFile).toHaveBeenCalledWith(oldPath, newPath);
+        expect(useModalStore.getState().renameFileModal.visible).toBe(false);
     });
 
     it('imports a web clip and opens the generated markdown', async () => {

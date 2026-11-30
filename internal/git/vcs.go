@@ -113,6 +113,11 @@ func (v *VCS) ensureGitignore() error {
 
 // CommitFile commits a single file
 func (v *VCS) CommitFile(relativePath, message string) error {
+	return v.CommitFiles(message, relativePath)
+}
+
+// CommitFiles commits the document and its related files in one revision.
+func (v *VCS) CommitFiles(message string, paths ...string) error {
 	if v.repo == nil {
 		return fmt.Errorf("repository not initialized")
 	}
@@ -122,12 +127,14 @@ func (v *VCS) CommitFile(relativePath, message string) error {
 		return fmt.Errorf("failed to get worktree: %v", err)
 	}
 
-	if err := v.CheckAutomaticCommit(relativePath); err != nil {
+	if err := v.checkAutomaticCommit(paths); err != nil {
 		return err
 	}
 	// Add file to staging
-	if _, err := worktree.Add(relativePath); err != nil {
-		return fmt.Errorf("failed to stage file: %v", err)
+	for _, path := range paths {
+		if _, err := worktree.Add(path); err != nil {
+			return fmt.Errorf("failed to stage file: %w", err)
+		}
 	}
 
 	// Check if there are changes
@@ -137,8 +144,14 @@ func (v *VCS) CommitFile(relativePath, message string) error {
 	}
 
 	// Only commit if there are changes
-	fileStatus, hasChanges := status[relativePath]
-	if !hasChanges || fileStatus.Staging == git.Unmodified {
+	changed := false
+	for _, path := range paths {
+		if fileStatus, ok := status[path]; ok && fileStatus.Staging != git.Unmodified {
+			changed = true
+			break
+		}
+	}
+	if !changed {
 		return nil // No changes to commit
 	}
 
@@ -154,7 +167,7 @@ func (v *VCS) CommitFile(relativePath, message string) error {
 		return fmt.Errorf("failed to commit: %v", err)
 	}
 
-	v.logger(fmt.Sprintf("Committed file: %s (commit: %s)", relativePath, commitHash.String()[:7]))
+	v.logger(fmt.Sprintf("Committed files: %s (commit: %s)", strings.Join(paths, ", "), commitHash.String()[:7]))
 	return nil
 }
 
@@ -309,6 +322,10 @@ func (v *VCS) GetFileByContentHash(relativePath, targetHash string) (string, err
 
 // CheckAutomaticCommit also protects the initial Add-all commit．
 func (v *VCS) CheckAutomaticCommit(relativePath string) error {
+	return v.checkAutomaticCommit([]string{relativePath})
+}
+
+func (v *VCS) checkAutomaticCommit(paths []string) error {
 	if v.repo == nil {
 		return fmt.Errorf("repository not initialized")
 	}
@@ -317,7 +334,7 @@ func (v *VCS) CheckAutomaticCommit(relativePath string) error {
 		return err
 	}
 	return canonical.WithWriter(v.path, func(w *canonical.Writer) error {
-		paths, err := canonical.ManagedPaths(w)
+		managed, err := canonical.ManagedPaths(w)
 		if err != nil {
 			return err
 		}
@@ -329,17 +346,19 @@ func (v *VCS) CheckAutomaticCommit(relativePath string) error {
 			if strings.HasPrefix(slash, ".mdsys/ephy/records/v2/") || strings.HasPrefix(slash, ".mdsys/ephy/outbox/v2/") || strings.HasPrefix(slash, ".mdsys/context/v2/") {
 				return true
 			}
-			if canonical.IsRecordPath(path, nil, paths) {
+			if canonical.IsRecordPath(path, nil, managed) {
 				return true
 			}
 			if !strings.EqualFold(filepath.Ext(path), ".md") {
 				return false
 			}
 			data, _ := w.ReadLimit(path, 1<<20)
-			return canonical.IsRecordPath(path, data, paths)
+			return canonical.IsRecordPath(path, data, managed)
 		}
-		if protected(relativePath) {
-			return fmt.Errorf("storage-only record cannot be committed automatically")
+		for _, path := range paths {
+			if protected(path) {
+				return fmt.Errorf("storage-only record cannot be committed automatically")
+			}
 		}
 		status, err := worktree.Status()
 		if err != nil {
