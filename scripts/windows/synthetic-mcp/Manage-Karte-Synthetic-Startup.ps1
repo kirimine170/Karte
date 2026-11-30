@@ -1,9 +1,22 @@
+[CmdletBinding(DefaultParameterSetName = 'Manage')]
 param(
-    [ValidateSet('Status','Check','Start','Stop','Restart')][string]$Action = 'Status',
-    [ValidateRange(0,120)][int]$WaitSeconds = 0
+    [Parameter(ParameterSetName = 'Manage')][ValidateSet('Status','Check','Start','Stop','Restart')][string]$Action = 'Status',
+    [Parameter(ParameterSetName = 'Manage')][ValidateRange(0,120)][int]$WaitSeconds = 0,
+    [Parameter(Mandatory, ParameterSetName = 'Set')][string]$SetWorkspace,
+    [Parameter(Mandatory, ParameterSetName = 'Reset')][switch]$UseSyntheticWorkspace
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Karte-Synthetic-Startup.psm1') -Force
+if ($PSCmdlet.ParameterSetName -eq 'Set') {
+    Set-KarteWorkspace $PSScriptRoot -Workspace $SetWorkspace
+    Write-Output 'Grok workspace saved. Restart the tasks to use it.'
+    return
+}
+if ($UseSyntheticWorkspace) {
+    Set-KarteWorkspace $PSScriptRoot
+    Write-Output 'Grok will use the synthetic workspace on its next start.'
+    return
+}
 $runtimePorts = if ($Action -in @('Start','Check','Restart')) { Get-KarteRuntimePorts $PSScriptRoot }
 $roles = @(
     @{Name='Karte Synthetic ChatGPT MCP'; Script='Start-Karte-Synthetic-ChatGPT.ps1'; Key='chatgpt-runtime-key.clixml'},
