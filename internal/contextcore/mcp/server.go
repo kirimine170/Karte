@@ -322,7 +322,8 @@ func (s *Server) dispatch(encoder *json.Encoder, line string) error {
 			if err != nil {
 				return s.encodeError(encoder, req.ID, -32603, "agent authorization unavailable")
 			}
-			capabilities := policy.Actors[scope.Actor].Capabilities
+			grant, _ := policy.ActorGrant(scope.Actor)
+			capabilities := grant.Capabilities
 			toolCapabilities := map[string]contextcore.Capability{
 				"karte_search":           contextcore.CapabilitySearch,
 				"karte_read":             contextcore.CapabilityRead,
@@ -513,7 +514,8 @@ func (s *Server) search(raw json.RawMessage) (any, error) {
 	}
 	ceiling := sensitivity
 	if ceiling == "" {
-		ceiling = policy.Actors[scope.Actor].SensitivityCeiling
+		grant, _ := policy.ActorGrant(scope.Actor)
+		ceiling = grant.SensitivityCeiling
 	}
 	request := contextcore.Request{
 		ProtocolVersion: contextcore.ProtocolVersion,
@@ -575,7 +577,8 @@ func (s *Server) read(raw json.RawMessage) (any, error) {
 		}
 		return nil, policyErr
 	}
-	ceiling := policy.Actors[scope.Actor].SensitivityCeiling
+	grant, _ := policy.ActorGrant(scope.Actor)
+	ceiling := grant.SensitivityCeiling
 	request := contextcore.Request{
 		ProtocolVersion: contextcore.ProtocolVersion,
 		RequestID:       requestID,
@@ -682,6 +685,7 @@ func newRequestID() string {
 // `--check` output. It deliberately omits any document content.
 func (s *Server) Summary() string {
 	actor := s.scope.Actor
+	grant, _ := s.policy.ActorGrant(actor)
 	capabilities := []string{}
 	for _, capability := range s.scope.Capabilities {
 		capabilities = append(capabilities, capability)
@@ -690,6 +694,6 @@ func (s *Server) Summary() string {
 	digest := sha256.Sum256([]byte(s.dataRoot))
 	return fmt.Sprintf("server=%s@%s data_root=%s (sha256=%s…) actor=%s capabilities=[%s] policy_ceiling=%s projects=%d",
 		serverName, serverVersion, s.dataRoot, hex.EncodeToString(digest[:])[:12], actor,
-		strings.Join(capabilities, ","), s.policy.Actors[actor].SensitivityCeiling,
-		len(s.policy.Actors[actor].Projects))
+		strings.Join(capabilities, ","), grant.SensitivityCeiling,
+		len(grant.Projects))
 }

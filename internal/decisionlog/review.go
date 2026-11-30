@@ -85,7 +85,22 @@ func FinishReview(root, candidateID string, options ReviewOptions) (*ephyoutbox.
 					}
 				}
 			}
-			committed, err = Accept(w, record)
+			var submitted *historyLine
+			actor, _ := proposal.ProposedFrontmatter["submitted_by"].(string)
+			if original.Version == Version2 {
+				if record.ProposedBy == nil || *record.ProposedBy != *original.ProposedBy ||
+					record.Attribution != original.Attribution || record.CreatedAt != original.CreatedAt {
+					return fmt.Errorf("proposal attribution is fixed for this candidate")
+				}
+				line := agentLine(record.ID, "created", actor, original.CreatedAt, "", *original.ProposedBy, original.Attribution, []string{})
+				submitted = &line
+			} else if base := BaseAgent(actor); base != "" && base != actor {
+				submitted = &historyLine{HistoryEvent: HistoryEvent{
+					Version: Version2, Event: "created", DecisionID: record.ID, At: original.UpdatedAt,
+					Actor: actor, Attribution: SelfDeclared, Flags: []string{},
+				}}
+			}
+			committed, err = accept(w, record, submitted)
 			if err != nil {
 				return err
 			}

@@ -103,8 +103,18 @@ func (line historyLine) validate() error {
 	if _, err := time.Parse(time.RFC3339, line.At); err != nil {
 		return fmt.Errorf("invalid decision history time")
 	}
-	if line.Attribution == SelfDeclared && ValidAgent(line.Actor) && line.Member != nil {
-		return line.Member.validate()
+	if base := BaseAgent(line.Actor); base != "" {
+		if line.Attribution == SelfDeclared {
+			if line.Member != nil {
+				return line.Member.validate()
+			}
+			if base != line.Actor && line.Event == "created" && line.RequestID == "" {
+				return nil
+			}
+		}
+		if line.Attribution == Verified && base != line.Actor && line.Member != nil && line.Member.ID != "" {
+			return line.Member.validate()
+		}
 	}
 	if line.Attribution == Local && line.Actor == LocalActor {
 		if line.Member != nil {

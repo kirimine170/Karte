@@ -10,6 +10,7 @@
     "event_id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "correlation_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "actor_type": { "enum": ["ephy", "human", "tool", "unknown"] },
+    "actor_id": { "type": "string", "pattern": "^agent:(grok|muse|chatgpt):[a-z0-9][a-z0-9_]{0,31}$" },
     "actor_id_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
     "operation": { "enum": ["search", "read", "propose", "record", "write", "update", "history", "review", "export", "learn", "invalid"] },
     "status": { "enum": ["allowed", "denied", "ok", "not_found", "invalid", "conflict", "error"] },

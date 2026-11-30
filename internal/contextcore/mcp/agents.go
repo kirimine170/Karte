@@ -52,7 +52,7 @@ func NewAgentServer(dataDir, token string) (*Server, error) {
 	if err != nil {
 		return nil, decisionlog.ErrAgentUnauthorized
 	}
-	grant, ok := policy.Actors[agent]
+	grant, ok := policy.ActorGrant(agent)
 	if !ok {
 		return nil, decisionlog.ErrAgentUnauthorized
 	}
@@ -68,7 +68,7 @@ func (s *Server) agentScope(policy contextcore.Policy) (contextcore.MCPScope, co
 	if err != nil || agent != s.scope.Actor {
 		return contextcore.MCPScope{}, contextcore.Policy{}, decisionlog.ErrAgentUnauthorized
 	}
-	if _, ok := policy.Actors[agent]; !ok {
+	if _, ok := policy.ActorGrant(agent); !ok {
 		return contextcore.MCPScope{}, contextcore.Policy{}, decisionlog.ErrAgentUnauthorized
 	}
 	return s.scope, policy, nil
@@ -83,6 +83,7 @@ func proposalTool() map[string]any {
 			"type": "object", "additionalProperties": false,
 			"required": []string{"business", "date", "content", "source"},
 			"properties": map[string]any{
+				"member":   map[string]any{"type": "string", "minLength": 1},
 				"business": map[string]any{"type": "string"},
 				"date":     map[string]any{"type": "string", "format": "date"},
 				"content":  map[string]any{"type": "string", "maxLength": 4000},
@@ -101,7 +102,7 @@ func proposalTool() map[string]any {
 func (s *Server) proposeDecision(raw json.RawMessage) (any, error) {
 	requestID := newRequestID()
 	var input decisionlog.AgentProposal
-	if err := decodeArguments(raw, &input); err != nil {
+	if err := decodeDecisionArgs(raw, &input); err != nil {
 		return nil, s.rejectInvalidArguments(requestID, "propose", errors.New("invalid decision proposal arguments"))
 	}
 	scope, policy, err := s.currentScope()
@@ -129,14 +130,30 @@ func (s *Server) proposeDecision(raw json.RawMessage) (any, error) {
 		if err != nil || !grant.Allowed {
 			return decisionlog.ErrAgentUnauthorized
 		}
+		if input.Member != nil || decisionlog.BaseAgent(actor.ID) != actor.ID {
+			registry, err := decisionlog.LoadMembers(w)
+			if err != nil {
+				return err
+			}
+			record, err = registry.AttributeProposal(record, actor.ID, input.Member)
+			if err != nil {
+				return err
+			}
+		}
 		return decisionlog.QueueAgentProposal(w, store, record, actor.ID)
 	})
 	if err != nil {
 		status, code := "error", "proposal_failed"
 		if errors.Is(err, decisionlog.ErrAgentUnauthorized) {
 			status, code = "denied", "unauthorized"
+		} else if errors.Is(err, decisionlog.ErrMemberMismatch) {
+			status, code = "denied", "member_mismatch"
+			err = &toolError{Code: code}
 		}
-		return nil, errors.Join(err, contextcore.RecordAudit(s.dataRoot, requestID, actor, "propose", status, 0, code))
+		if auditErr := contextcore.RecordAudit(s.dataRoot, requestID, actor, "propose", status, 0, code); auditErr != nil {
+			return nil, errors.Join(err, auditErr)
+		}
+		return nil, err
 	}
 	if err := contextcore.RecordAudit(s.dataRoot, requestID, actor, "propose", "ok", 1, ""); err != nil {
 		return nil, err

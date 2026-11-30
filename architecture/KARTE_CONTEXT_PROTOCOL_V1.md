@@ -50,7 +50,7 @@ scopeが限定されたactorへのreadは，denyされた`doc_id`と存在しな
 
 ## Logging
 
-auditは`.mdsys/context/v1/audit`へatomic JSONとして保存する．残せるのはaudit version，event ID，correlation hash，actor type，actor ID hash，operation，status，result count，error code，timestampである．query text，doc_id，snippet，title，path，document body，tag，person／organization名は保存しない．
+auditは`.mdsys/context/v1/audit`へatomic JSONとして保存する．残せるのはaudit version，event ID，correlation hash，actor type，actor ID hash，operation，status，result count，error code，timestampである．Bot専用の接続元IDは `actor_id` にも保存する．query text，doc_id，snippet，title，path，document body，tag，person／organization名は保存しない．
 
 ## Failure model
 

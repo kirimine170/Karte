@@ -17,7 +17,10 @@ import (
 	"karte/internal/ephyoutbox"
 )
 
-const agentTokensPath = ".mdsys/decision-agents.json"
+const (
+	agentTokensPath  = ".mdsys/decision-agents.json"
+	agentTokensLimit = 64 * 1024
+)
 
 var ErrAgentUnauthorized = errors.New("decision agent is not authorized")
 
@@ -36,16 +39,41 @@ func IssueAgentToken(root, agent string) (string, error) {
 			return err
 		}
 		tokens[agent] = hex.EncodeToString(digest[:])
-		data, err := json.Marshal(tokens)
-		if err != nil {
-			return err
-		}
-		return w.Write(agentTokensPath, data, 0600)
+		return writeAgentTokens(w, tokens)
 	})
 	if err != nil {
 		return "", err
 	}
 	return agent + "." + base64.RawURLEncoding.EncodeToString(secret[:]), nil
+}
+
+// RevokeAgentToken removes the credential for exactly one agent.
+func RevokeAgentToken(root, agent string) error {
+	if !ValidAgent(agent) {
+		return ErrAgentUnauthorized
+	}
+	return canonical.WithWriter(root, func(w *canonical.Writer) error {
+		tokens, err := readAgentTokens(w)
+		if err != nil {
+			return err
+		}
+		if _, ok := tokens[agent]; !ok {
+			return nil
+		}
+		delete(tokens, agent)
+		return writeAgentTokens(w, tokens)
+	})
+}
+
+func writeAgentTokens(w *canonical.Writer, tokens map[string]string) error {
+	data, err := json.Marshal(tokens)
+	if err != nil {
+		return err
+	}
+	if len(data) > agentTokensLimit {
+		return fmt.Errorf("decision agent credentials exceed the size limit")
+	}
+	return w.Write(agentTokensPath, data, 0600)
 }
 
 func AuthenticateAgent(root, token string) (string, error) {
@@ -77,7 +105,7 @@ func AuthenticateAgent(root, token string) (string, error) {
 
 func readAgentTokens(w *canonical.Writer) (map[string]string, error) {
 	tokens := make(map[string]string)
-	data, err := w.ReadLimit(agentTokensPath, 8192)
+	data, err := w.ReadLimit(agentTokensPath, agentTokensLimit)
 	if errors.Is(err, os.ErrNotExist) {
 		return tokens, nil
 	}
@@ -97,10 +125,11 @@ func readAgentTokens(w *canonical.Writer) (map[string]string, error) {
 }
 
 type AgentProposal struct {
-	Business string `json:"business"`
-	Date     string `json:"date"`
-	Content  string `json:"content"`
-	Source   Source `json:"source"`
+	Member   *string `json:"member,omitempty"`
+	Business string  `json:"business"`
+	Date     string  `json:"date"`
+	Content  string  `json:"content"`
+	Source   Source  `json:"source"`
 }
 
 func (input AgentProposal) Draft(settings Settings, now time.Time) (Record, error) {
@@ -118,6 +147,26 @@ func (input AgentProposal) Draft(settings Settings, now time.Time) (Record, erro
 	if settings.requiresPrivate(record) {
 		record.PublicationRestriction = WorkspacePrivate
 	}
+	return record, record.Validate()
+}
+
+// AttributeProposal attaches the member to a draft when supplied or linked to the token.
+func (r Registry) AttributeProposal(record Record, actor string, input *string) (Record, error) {
+	memberInput, attribution, err := r.AgentMember(actor, input, r.primaryNamespace(record.Business))
+	if err != nil || (input == nil && attribution == SelfDeclared) {
+		return record, err
+	}
+	member, _ := r.Resolve(memberInput, record.Business)
+	title := []rune(record.Content)
+	if len(title) > 200 {
+		title = title[:200]
+	}
+	record.Version = Version2
+	record.Title = string(title)
+	record.CreatedAt = record.UpdatedAt
+	record.Owner, record.ProposedBy = &member, &member
+	record.Attribution = attribution
+	record.Approval = &Approval{State: Unapproved}
 	return record, record.Validate()
 }
 

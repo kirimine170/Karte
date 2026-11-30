@@ -18,6 +18,8 @@ import (
 
 const MembersPath = ".mdsys/decision-members.json"
 
+var ErrMemberMismatch = errors.New("member_mismatch")
+
 var (
 	namespaceName = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`)
 	nextFormat    = regexp.MustCompile(`^[^%]*%(d|0[1-9][0-9]?d)[^%]*$`)
@@ -33,6 +35,7 @@ type IDNamespace struct {
 type Member struct {
 	IDs             map[string]string `json:"ids"`
 	Name            string            `json:"name"`
+	Agents          []string          `json:"agents,omitempty"`
 	Aliases         []string          `json:"aliases,omitempty"`
 	Kind            string            `json:"kind"`
 	UsualBusinesses []string          `json:"usual_businesses,omitempty"`
@@ -126,9 +129,17 @@ func (r Registry) validate() error {
 	}
 	ids := make(map[[2]string]bool)
 	names := make(map[string]bool)
+	agents := make(map[string]bool)
 	for _, member := range r.Members {
 		if len(member.IDs) == 0 || !validMemberKind(member.Kind) {
 			return fmt.Errorf("member requires an ID and a valid kind")
+		}
+		for _, agent := range member.Agents {
+			base := BaseAgent(agent)
+			if base == "" || base == agent || agents[agent] {
+				return fmt.Errorf("invalid or duplicate member agent")
+			}
+			agents[agent] = true
 		}
 		for ns, id := range member.IDs {
 			key := [2]string{ns, id}
@@ -155,12 +166,38 @@ func (r Registry) validate() error {
 
 func memberName(name string) string { return strings.TrimSpace(normalizeName(name)) }
 
+func (r Registry) primaryNamespace(business string) string {
+	if primary := r.Businesses[business]; primary != "" {
+		return primary
+	}
+	return r.Default
+}
+
+// AgentMember checks the submitted identity against the registry entry for a named agent.
+func (r Registry) AgentMember(actor string, input *string, primary string) (string, string, error) {
+	base := BaseAgent(actor)
+	if base != "" && base != actor {
+		for i, member := range r.Members {
+			if !slices.Contains(member.Agents, actor) {
+				continue
+			}
+			if input != nil && r.findMember(strings.TrimSpace(*input), primary) != i {
+				return "", "", ErrMemberMismatch
+			}
+			// A qualified ID resolves to this member even if a name collides with another ID.
+			ns := slices.Sorted(maps.Keys(member.IDs))[0]
+			return ns + ":" + member.IDs[ns], Verified, nil
+		}
+	}
+	if input == nil {
+		return "", SelfDeclared, nil
+	}
+	return *input, SelfDeclared, nil
+}
+
 func (r Registry) Resolve(input, business string) (MemberRef, []string) {
 	input = strings.TrimSpace(input)
-	primary := r.Businesses[business]
-	if primary == "" {
-		primary = r.Default
-	}
+	primary := r.primaryNamespace(business)
 	match := r.findMember(input, primary)
 	if match < 0 {
 		count := 0
