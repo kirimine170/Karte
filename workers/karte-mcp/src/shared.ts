@@ -1,0 +1,28 @@
+export interface Env {
+  DB: D1Database;
+  AUDIT: D1Database;
+  DRIVE_ID: string;
+  DRIVE_ROOT_FOLDER_ID: string;
+  GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+}
+
+export const encode = (value: string) => new TextEncoder().encode(value);
+export const decode = (value: BufferSource) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(value);
+
+export async function sha256(value: string | BufferSource) {
+  const hash = await crypto.subtle.digest("SHA-256", typeof value === "string" ? encode(value) : value);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+export const lower = (value: string) => value.replace(/Σ/g, "σ").replace(/İ/g, "i").toLowerCase();
+export const normalize = (value: string) => lower(trim(value));
+export const now = () => new Date().toISOString();
+
+export function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function strings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === "string");
+}
