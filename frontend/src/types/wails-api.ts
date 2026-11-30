@@ -242,7 +242,86 @@ export interface ResearchResource {
     editPath: string;
 }
 
+export interface GoogleDriveAccount {
+    displayName: string;
+    emailAddress: string;
+    permissionId?: string;
+}
+
+export type GoogleDriveKind = 'markdown' | 'sheet' | 'photo';
+
+export interface GoogleDriveFile {
+    id: string;
+    name: string;
+    mimeType: string;
+    kind: GoogleDriveKind;
+    capabilities: { canEdit: boolean };
+}
+
+export interface GoogleDriveDocument {
+    file: GoogleDriveFile;
+    content: string;
+    checksum: string;
+    sheetTab?: string;
+}
+
+export interface DriveRelationFolder {
+    id: string;
+    name: string;
+    createdTime: string;
+}
+
+export interface DriveRelationFile {
+    id: string;
+    name: string;
+    title: string;
+    kind: GoogleDriveKind;
+    tags: string[];
+    linkIds: string[];
+    url: string;
+    legacy: string;
+    unresolved: number;
+}
+
+export interface DriveRelationSnapshot {
+    folder: DriveRelationFolder;
+    files: DriveRelationFile[];
+    updatedAt: string;
+    incomplete: number;
+}
+
+export interface DriveFolderSyncStatus {
+    enabled: boolean;
+    folderId: string;
+    updatedAt: string;
+    uploaded: number;
+    downloaded: number;
+    issues: number;
+    message: string;
+    writerReady: boolean;
+}
+
 export interface WailsAppAPI {
+    GoogleDriveAccount(): Promise<GoogleDriveAccount>;
+    ConnectGoogleDrive(): Promise<GoogleDriveAccount>;
+    PickGoogleDriveFile(): Promise<{ account: GoogleDriveAccount; id: string }>;
+    CancelGoogleDriveAuthorization(): Promise<void>;
+    DisconnectGoogleDrive(): Promise<void>;
+    ListGoogleDriveFiles(): Promise<GoogleDriveFile[]>;
+    OpenGoogleDriveFolder(): Promise<void>;
+    LoadGoogleDriveFile(id: string): Promise<GoogleDriveDocument>;
+    CreateGoogleDriveFile(kind: GoogleDriveKind, name: string, content: string): Promise<GoogleDriveDocument>;
+    SaveGoogleDriveFile(id: string, checksum: string, content: string): Promise<GoogleDriveDocument>;
+    CopyKarteImageToDrive(path: string): Promise<GoogleDriveDocument>;
+    GoogleDriveSearchAccount(): Promise<GoogleDriveAccount>;
+    ConnectGoogleDriveSearch(): Promise<GoogleDriveAccount>;
+    CancelGoogleDriveSearchAuthorization(): Promise<void>;
+    DisconnectGoogleDriveSearch(): Promise<void>;
+    ListGoogleDriveSearchFolders(): Promise<DriveRelationFolder[]>;
+    GetGoogleDriveFolderSyncStatus(): Promise<DriveFolderSyncStatus>;
+    StartGoogleDriveFolderSync(folderId: string): Promise<void>;
+    StopGoogleDriveFolderSync(): Promise<void>;
+    RefreshGoogleDriveRelations(folderId: string): Promise<DriveRelationSnapshot>;
     GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
     RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
     SaveInstagramDraft?(draftJSON: string): Promise<string>;
@@ -353,4 +432,5 @@ export interface RAGEvalResult extends RAGEvalRequest {
 export interface WailsRuntimeAPI {
     EventsOn(eventName: string, callback: (...args: unknown[]) => void): () => void;
     BrowserOpenURL(url: string): void;
+    ClipboardSetText?(text: string): Promise<boolean>;
 }
