@@ -12,6 +12,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
@@ -419,6 +420,10 @@ func (s *Service) request(ctx context.Context, access, method, endpoint, content
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return nil, errDriveDial
+		}
 		return nil, errors.New("Google Driveに接続できません")
 	}
 	defer resp.Body.Close()
@@ -431,6 +436,8 @@ func (s *Service) request(ctx context.Context, access, method, endpoint, content
 	}
 	return readBounded(resp.Body, maxResponse)
 }
+
+var errDriveDial = errors.New("Google Driveに接続できません")
 
 type driveHTTPError int
 

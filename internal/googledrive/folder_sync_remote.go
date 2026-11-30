@@ -20,9 +20,10 @@ type syncRemoteItem struct {
 }
 
 type syncTree struct {
-	files   []syncRemoteItem
-	dirs    map[string]string
-	skipped int
+	files      []syncRemoteItem
+	dirs       map[string]string
+	skipped    int
+	incomplete bool
 }
 
 func (s *Service) syncAccess(ctx context.Context, account Account) (string, error) {
@@ -64,6 +65,7 @@ func (s *Service) readSyncTree(ctx context.Context, account Account, folderID st
 		if err != nil {
 			if current.id != folderID && isInaccessible(err) {
 				tree.skipped++
+				tree.incomplete = true
 				continue
 			}
 			return syncTree{}, err

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -151,6 +152,7 @@ func (s *FolderSync) Run(ctx context.Context) (FolderSyncReport, error) {
 		}
 		if local, found := pendingByOperation[item.AppProperties[folderSyncProperty]]; found {
 			s.recordFile(local, item.ID)
+			occupied[localSyncKey(local)] = true
 			if err := s.saveState(); err != nil {
 				return report, err
 			}
@@ -224,7 +226,8 @@ func (s *FolderSync) recordFile(local, remote string) {
 
 func (s *FolderSync) upload(ctx context.Context, tree *syncTree, local string, kind Kind) error {
 	key := localSyncKey(local)
-	if s.state.Pending[key] != "" {
+	operation := s.state.Pending[key]
+	if operation != "" && tree.incomplete {
 		return errors.New("前回のアップロード結果の確認を待っています")
 	}
 	info, err := s.root.Lstat(local)
@@ -261,21 +264,27 @@ func (s *FolderSync) upload(ctx context.Context, tree *syncTree, local string, k
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	operation := rand.Text()
-	s.state.Pending[key] = operation
-	if err := s.saveState(); err != nil {
-		delete(s.state.Pending, key)
-		return fmt.Errorf("%w: %v", errSyncStateWrite, err)
+	retry := operation != ""
+	if !retry {
+		operation = rand.Text()
+		s.state.Pending[key] = operation
+		if err := s.saveState(); err != nil {
+			delete(s.state.Pending, key)
+			return fmt.Errorf("%w: %v", errSyncStateWrite, err)
+		}
 	}
 	description := initialDescription(kind, mimeType, media, nil)
 	file, err := s.writer.uploadSyncFile(ctx, s.account, parent, name, mimeType, mediaType, description, operation, media)
 	if err != nil {
-		// An ambiguous response may have created the file. A later Drive scan
-		// uses the operation property to recover without creating a duplicate.
+		// Keep the operation if an earlier attempt may have created a file.
+		// Run looks for it in Drive before calling upload again.
 		var status driveHTTPError
-		if errors.As(err, &status) && status >= 400 && status < 500 && status != 408 && status != 409 && status != 429 {
+		rejected := errors.As(err, &status) && status >= 400 && status < 500 &&
+			status != http.StatusRequestTimeout && status != http.StatusConflict
+		if !retry && (rejected || errors.Is(err, errDriveDial) || errors.Is(err, errReauthorize)) {
 			delete(s.state.Pending, key)
 			if stateErr := s.saveState(); stateErr != nil {
+				s.state.Pending[key] = operation
 				return fmt.Errorf("%w: %v", errSyncStateWrite, stateErr)
 			}
 		}

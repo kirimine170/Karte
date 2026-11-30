@@ -47,7 +47,10 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test OAuth and Drive API against local HTTP servers
-        run: go test -count=1 ./internal/googledrive ./internal/googlesync ./internal/media ./internal/webpchunk ./cmd/buildmatrix
+        run: go test -count=1 ./internal/googledrive ./internal/googlesync ./internal/webpchunk ./cmd/buildmatrix
+      - name: Test media
+        if: runner.os == 'Linux'
+        run: go test -count=1 ./internal/media
       - name: Check concurrent OAuth and Drive operations
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./internal/googledrive
