@@ -31,6 +31,7 @@ type SourceRef struct {
 	Type      string `json:"type"`
 	Reference string `json:"reference"`
 	SHA256    string `json:"sha256,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
 }
 
 type PlacementCandidate struct {
@@ -206,6 +207,9 @@ func (proposal Proposal) Validate() error {
 		if len(ref.Type) > 64 || len(ref.Reference) > 2048 {
 			return fmt.Errorf("source_refs field exceeds size limit")
 		}
+	}
+	if err := proposal.validateFigureSources(); err != nil {
+		return err
 	}
 	switch proposal.Sensitivity {
 	case "public", "internal", "confidential", "restricted":

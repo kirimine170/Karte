@@ -71,6 +71,13 @@ Each evidence item contains:
 |-------|------|-------------|
 | logical_ref | string | Logical reference to the evidence |
 | sha256 | string | SHA-256 hash of the evidence |
+| figure | object | Optional caption, source label, alternative text, and capture note |
+
+To request a figure, set `evidence[].figure` with `caption`, `source`, and `alt`.
+Use `capture` for an optional note about when or how the image was captured.
+Supply the original PNG, JPEG, or WebP bytes to the experiment publisher under
+the matching logical reference. Karte copies the verified image into the report's
+assets when a human accepts the proposal.
 
 ## Validation Rules
 

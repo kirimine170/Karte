@@ -23,8 +23,9 @@ var (
 
 // ExperimentEvidence represents a piece of evidence for an experiment.
 type ExperimentEvidence struct {
-	LogicalRef string `json:"logical_ref"`
-	SHA256     string `json:"sha256"`
+	LogicalRef string            `json:"logical_ref"`
+	SHA256     string            `json:"sha256"`
+	Figure     *ExperimentFigure `json:"figure,omitempty"`
 }
 
 // ExperimentRecord describes a halted experiment.
@@ -192,6 +193,11 @@ func (r *ExperimentRecord) Validate() error {
 		if ev.SHA256 != strings.ToLower(ev.SHA256) {
 			return fmt.Errorf("evidence sha256 must be lowercase")
 		}
+		if ev.Figure != nil {
+			if err := ev.Figure.validate(ev.LogicalRef); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := evidenceRefs(r.Evidence); err != nil {
 		return err
@@ -241,9 +247,21 @@ func isValidHex(s string) bool {
 }
 
 // RenderExperimentReport renders an experiment record into a Markdown report.
-func RenderExperimentReport(record *ExperimentRecord) (string, error) {
+func RenderExperimentReport(record *ExperimentRecord, evidence ...map[string][]byte) (string, error) {
+	var contents map[string][]byte
+	if len(evidence) > 1 {
+		return "", fmt.Errorf("expected one supplied evidence set")
+	}
+	if len(evidence) == 1 {
+		contents = evidence[0]
+	}
+	body, _, err := renderExperimentReport(record, contents)
+	return body, err
+}
+
+func renderExperimentReport(record *ExperimentRecord, contents map[string][]byte) (string, []SourceRef, error) {
 	if err := record.Validate(); err != nil {
-		return "", fmt.Errorf("invalid experiment record: %w", err)
+		return "", nil, fmt.Errorf("invalid experiment record: %w", err)
 	}
 
 	var buf strings.Builder
@@ -282,19 +300,40 @@ func RenderExperimentReport(record *ExperimentRecord) (string, error) {
 	buf.WriteString(fmt.Sprintf("%s\n\n", record.HaltReason))
 
 	buf.WriteString("## Evidence\n\n")
-	for _, ev := range record.Evidence {
+	sources := make([]SourceRef, 0, len(record.Evidence))
+	var total int
+	for i, ev := range record.Evidence {
+		ref := SourceRef{Type: "experiment-evidence", Reference: ev.LogicalRef, SHA256: ev.SHA256}
+		if ev.Figure != nil {
+			total += len(contents[ev.LogicalRef])
+			if total > maxFigureTotal {
+				return "", nil, fmt.Errorf("experiment figures exceed total size limit")
+			}
+			if err := writeExperimentFigure(&buf, record.CandidateID, i, ev, contents[ev.LogicalRef], &ref); err != nil {
+				return "", nil, err
+			}
+		}
+		sources = append(sources, ref)
 		buf.WriteString(fmt.Sprintf("- `%s` — sha256:%s\n", ev.LogicalRef, ev.SHA256))
-		buf.WriteString(fmt.Sprintf("  (stored under .mdsys/ephy/experiments/%s/%s; not embedded in this document)\n\n", record.CandidateID, ev.LogicalRef))
+		if ev.Figure == nil {
+			buf.WriteString(fmt.Sprintf("  (stored under .mdsys/ephy/experiments/%s/%s; not embedded in this document)\n\n", record.CandidateID, ev.LogicalRef))
+		} else {
+			buf.WriteString("\n")
+		}
 	}
 
 	buf.WriteString("## Verification\n\n")
 	buf.WriteString(fmt.Sprintf("%s\n", record.Verification))
 
-	return buf.String(), nil
+	return buf.String(), sources, nil
 }
 
 // BuildExperimentProposal converts an experiment record into an ephy outbox proposal.
 func BuildExperimentProposal(record ExperimentRecord, _ time.Time) (Proposal, error) {
+	return buildExperimentProposal(record, nil)
+}
+
+func buildExperimentProposal(record ExperimentRecord, contents map[string][]byte) (Proposal, error) {
 	if err := record.Validate(); err != nil {
 		return Proposal{}, fmt.Errorf("invalid experiment record: %w", err)
 	}
@@ -308,7 +347,7 @@ func BuildExperimentProposal(record ExperimentRecord, _ time.Time) (Proposal, er
 	if err != nil {
 		return Proposal{}, err
 	}
-	body, err := RenderExperimentReport(&record)
+	body, sources, err := renderExperimentReport(&record, contents)
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -338,18 +377,9 @@ func BuildExperimentProposal(record ExperimentRecord, _ time.Time) (Proposal, er
 			Candidates:           []PlacementCandidate{{Project: record.Project, Kind: "report", Confidence: float64Ptr(0.9), Reason: "Halted experiment record v0.1 maps to a human-readable report."}},
 			ConsultationRequired: false,
 		},
-		SourceRefs:  make([]SourceRef, 0, len(record.Evidence)),
+		SourceRefs:  sources,
 		Sensitivity: "internal",
 		CreatedAt:   reportedAt.UTC().Format(time.RFC3339Nano),
-	}
-
-	// Add evidence source references
-	for _, ev := range record.Evidence {
-		proposal.SourceRefs = append(proposal.SourceRefs, SourceRef{
-			Type:      "experiment-evidence",
-			Reference: ev.LogicalRef,
-			SHA256:    ev.SHA256,
-		})
 	}
 
 	if err := proposal.Validate(); err != nil {
@@ -416,11 +446,16 @@ func (p *ExperimentPublisher) Close() error {
 // Publish converts an experiment record to a proposal and stores evidence
 func (p *ExperimentPublisher) Publish(record ExperimentRecord, evidence map[string][]byte) (Proposal, error) {
 	// Complete record/proposal and payload validation before changing evidence.
-	proposal, err := BuildExperimentProposal(record, time.Time{})
+	for _, ref := range record.Evidence {
+		if ref.Figure != nil && len(evidence[ref.LogicalRef]) == 0 {
+			return Proposal{}, fmt.Errorf("figure %s: screenshot is missing or empty", ref.LogicalRef)
+		}
+	}
+	contents, expected, err := prepareEvidence(evidence)
 	if err != nil {
 		return Proposal{}, err
 	}
-	contents, expected, err := prepareEvidence(evidence)
+	proposal, err := buildExperimentProposal(record, contents)
 	if err != nil {
 		return Proposal{}, err
 	}

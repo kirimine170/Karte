@@ -123,6 +123,17 @@
           "sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "figure": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["caption", "source", "alt"],
+            "properties": {
+              "caption": {"$ref": "#/$defs/figure_text"},
+              "source": {"$ref": "#/$defs/figure_text"},
+              "alt": {"$ref": "#/$defs/figure_text"},
+              "capture": {"$ref": "#/$defs/figure_text"}
+            }
           }
         }
       }
@@ -155,6 +166,14 @@
     "reported_at": {
       "type": "string",
       "format": "date-time"
+    }
+  },
+  "$defs": {
+    "figure_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\r\\n\\u2028\\u2029]+$"
     }
   }
 }

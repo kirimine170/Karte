@@ -597,7 +597,12 @@ export class ModalHost extends BaseComponent {
         }
 
         const oldPath = modalStore.renameFileModal.currentPath;
-        const newPath = `content/${newFilename}.md`;
+        if (newFilename.includes('/') || newFilename.includes('\\')) {
+            alert('フォルダを含めずにファイル名を入力してください');
+            return;
+        }
+        const folder = oldPath.slice(0, oldPath.lastIndexOf('/') + 1);
+        const newPath = `${folder}${newFilename}.md`;
 
         try {
             if (this.api.RenameFile) {

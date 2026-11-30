@@ -2176,6 +2176,10 @@ func (a *App) LoadFile(path string) (string, error) {
 var saveFileBeforeReplace func(string) error
 
 func (a *App) SaveFile(path, content string) error {
+	return a.saveFile(path, content, nil)
+}
+
+func (a *App) saveFile(path, content string, assets []string) error {
 	absPath, ok := a.resolveContentPath(path)
 	if !ok {
 		return fmt.Errorf("invalid path: %s", path)
@@ -2261,7 +2265,8 @@ func (a *App) SaveFile(path, content string) error {
 	}
 	if !managed {
 		if a.vcs != nil && oldHash != newHash {
-			if err := a.vcs.CommitFile(filepath.ToSlash(relative), fmt.Sprintf("Update: %s", path)); err != nil {
+			paths := append([]string{filepath.ToSlash(relative)}, assets...)
+			if err := a.vcs.CommitFiles(fmt.Sprintf("Update: %s", path), paths...); err != nil {
 				a.logError(fmt.Sprintf("Failed to commit file to git: %v", err))
 			}
 		}
@@ -2367,6 +2372,7 @@ func (a *App) resolveEphyProposal(proposal ephyoutbox.Proposal) (*ephyResolvedPr
 		frontmatter["doc_id"] = docID
 		frontmatter["project"] = proposal.Placement.Project
 		frontmatter["kind"] = proposal.Placement.Kind
+		setExperimentProvenance(frontmatter, proposal, docID)
 		frontmatter["sensitivity"] = proposal.Sensitivity
 		resolved.ProposedContent, err = renderEphyProposalContent(frontmatter, proposal.ProposedBody)
 		return resolved, err
@@ -2496,6 +2502,7 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 		frontmatter["doc_id"] = docID
 		frontmatter["project"] = proposal.Placement.Project
 		frontmatter["kind"] = proposal.Placement.Kind
+		setExperimentProvenance(frontmatter, proposal, docID)
 		if sensitivity, ok := frontmatter["sensitivity"].(string); !ok || strings.TrimSpace(sensitivity) == "" {
 			frontmatter["sensitivity"] = proposal.Sensitivity
 		} else {
@@ -2527,12 +2534,18 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 	} else if transaction.PreparedContent != prepared || transaction.RelativePath != decision.RelativePath {
 		return nil, fmt.Errorf("candidate transaction already exists with different reviewed content")
 	}
+	assets, err := a.saveExperimentFigures(proposal, decision.RelativePath, docID)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		return nil, fmt.Errorf("create canonical parent directory: %w", err)
 	}
 	saveFile := a.ephySaveFile
 	if saveFile == nil {
-		saveFile = a.SaveFile
+		saveFile = func(path, content string) error {
+			return a.saveFile(path, content, assets)
+		}
 	}
 	if err := saveFile(decision.RelativePath, transaction.PreparedContent); err != nil {
 		return nil, err
@@ -3199,7 +3212,13 @@ func (a *App) PreviewMarkdownForPath(currentPath, content string) (string, error
 
 	// Render unsaved editor content directly through KarteRenderer. The data
 	// directory remains the trusted root for layouts and imports.
-	html, _, err := karterenderer.RenderString(a.dataDir, content)
+	var html string
+	var err error
+	if frontMatter != nil && frontMatter.Raw[experimentFiguresKey] != nil {
+		html, err = a.renderExperimentPreview(currentPath, content)
+	} else {
+		html, _, err = karterenderer.RenderString(a.dataDir, content)
+	}
 	if err != nil {
 		a.logError(fmt.Sprintf("PreviewMarkdown: renderer failed: %v (root: %s)", err, a.dataDir))
 		return "", fmt.Errorf("failed to render markdown: %w", err)
@@ -6474,8 +6493,14 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 		return fmt.Errorf("failed to create directory: %v", err)
 	}
 
-	// Move file
-	if err := os.Rename(oldAbsPath, newAbsPath); err != nil {
+	metadata, hasFigures := frontMatter.Raw[experimentFiguresKey]
+	var assets []string
+	if hasFigures && filepath.Dir(oldAbsPath) != filepath.Dir(newAbsPath) {
+		assets, err = a.moveExperimentReport(filepath.ToSlash(oldPath), filepath.ToSlash(newPath), oldAbsPath, newAbsPath, oldContent, metadata)
+	} else {
+		err = os.Rename(oldAbsPath, newAbsPath)
+	}
+	if err != nil {
 		return fmt.Errorf("failed to rename file: %v", err)
 	}
 
@@ -6667,13 +6692,18 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 
 	// Commit to Git if vcs is enabled
 	if a.vcs != nil {
-		// Commit the renamed file
-		relNewPath, err := filepath.Rel(a.dataDir, newAbsPath)
-		if err == nil {
-			commitMessage := fmt.Sprintf("Rename: %s -> %s", oldPath, newPath)
-			if err := a.vcs.CommitFile(relNewPath, commitMessage); err != nil {
-				a.logError(fmt.Sprintf("Failed to commit renamed file: %v", err))
+		// Use the document paths, not a path relative to dataDir. On macOS the
+		// resolved file path may go through /private/var while dataDir stays
+		// under /var, so filepath.Rel would not produce content/... .
+		commitMessage := fmt.Sprintf("Rename: %s -> %s", oldPath, newPath)
+		paths := append([]string{newContentPath}, assets...)
+		if hasFigures {
+			if _, err := a.vcs.GetFileHash(oldContentPath, ""); err == nil {
+				paths = append(paths, oldContentPath)
 			}
+		}
+		if err := a.vcs.CommitFiles(commitMessage, paths...); err != nil {
+			a.logError(fmt.Sprintf("Failed to commit renamed file: %v", err))
 		}
 
 		// Commit referencing files
@@ -6689,11 +6719,13 @@ func (a *App) RenameFile(oldPath, newPath string) error {
 	}
 
 	// Emit file changed event
-	runtime.EventsEmit(a.ctx, "file-renamed", map[string]interface{}{
-		"oldPath": oldPath,
-		"newPath": newPath,
-		"docId":   docID,
-	})
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "file-renamed", map[string]interface{}{
+			"oldPath": oldPath,
+			"newPath": newPath,
+			"docId":   docID,
+		})
+	}
 
 	a.logInfo(fmt.Sprintf("Successfully renamed file %s -> %s", oldPath, newPath))
 	return nil

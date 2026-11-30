@@ -252,6 +252,9 @@
             "minLength": 1,
             "maxLength": 2048
           },
+          "media_type": {
+            "enum": ["image/png", "image/jpeg", "image/webp"]
+          },
           "sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
