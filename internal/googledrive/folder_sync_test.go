@@ -2,9 +2,12 @@ package googledrive
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,6 +202,9 @@ func TestAutomaticFolderSyncWritesKarteDataDirectories(t *testing.T) {
 	if err != nil || result.Uploaded != len(samples) || result.Downloaded != 0 {
 		t.Fatalf("write cycle: %+v %v", result, err)
 	}
+	if len(engine.state.Pending) != 1 || engine.state.Pending[localSyncKey("data/image/Outgoing/photo.gif")] == "" {
+		t.Fatalf("lost upload response should leave one pending operation: %v", engine.state.Pending)
+	}
 	engine.Close()
 	if id, err := ResumeFolderID(dataDir, account); err != nil || id != karte {
 		t.Fatalf("resume for same account: %q %v", id, err)
@@ -235,5 +241,107 @@ func TestAutomaticFolderSyncWritesKarteDataDirectories(t *testing.T) {
 		if !slices.ContainsFunc(uploads, func(upload remote) bool { return upload.Name == item.name && bytes.Equal(upload.data, item.data) }) {
 			t.Errorf("missing remote file %s", item.name)
 		}
+	}
+}
+
+func TestFolderSyncRetriesFailedUpload(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"rate limited", http.StatusTooManyRequests},
+		{"dial failed", 0},
+		{"unknown result", http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const local = "content/retry.md"
+			var stored []File
+			var operations []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/files/root":
+					_ = json.NewEncoder(w).Encode(File{ID: "my-drive", MIME: folderMIME})
+				case "/files/karte":
+					_ = json.NewEncoder(w).Encode(File{ID: "karte", MIME: folderMIME, Parents: []string{"my-drive"}})
+				case "/files":
+					_ = json.NewEncoder(w).Encode(map[string][]File{"files": stored})
+				case "/upload/files":
+					file, _, _ := driveUpload(t, r)
+					operations = append(operations, file.AppProperties[folderSyncProperty])
+					if len(operations) == 1 && tc.status != 0 {
+						w.WriteHeader(tc.status)
+						return
+					}
+					file.ID = "uploaded"
+					stored = append(stored, file)
+					_ = json.NewEncoder(w).Encode(file)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			account := Account{Email: "sync@example.invalid", PermissionID: "sync-user"}
+			reader := NewRelationIndex()
+			reader.service.driveURL, reader.service.account = server.URL, account
+			reader.service.token = token{AccessToken: "reader", expiresAt: time.Now().Add(time.Hour)}
+			writer := formatTestService(server.URL)
+			writer.account = account
+			client := writer.http
+			if tc.status == 0 {
+				writer.http = &http.Client{Transport: &http.Transport{
+					DialContext: func(context.Context, string, string) (net.Conn, error) {
+						return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+					},
+				}}
+			}
+			dir := t.TempDir()
+			engine, err := NewFolderSync(t.Context(), dir, "karte", reader, writer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = engine.Close() })
+			filename := filepath.Join(dir, filepath.FromSlash(local))
+			if err := os.WriteFile(filename, []byte("# Retry\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			settled := time.Now().Add(-5 * time.Second)
+			if err := os.Chtimes(filename, settled, settled); err != nil {
+				t.Fatal(err)
+			}
+			first, err := engine.Run(t.Context())
+			if err != nil || first.Uploaded != 0 || first.Issues != 1 {
+				t.Fatalf("first scan: %+v %v", first, err)
+			}
+			writer.http = client
+			if err := engine.Close(); err != nil {
+				t.Fatal(err)
+			}
+			resumed, err := NewFolderSync(t.Context(), dir, "karte", reader, writer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resumed.Close()
+			pending := resumed.state.Pending[local]
+			if (pending != "") != (tc.status == http.StatusBadGateway) {
+				t.Fatalf("unexpected saved pending operation: %q", pending)
+			}
+			second, err := resumed.Run(t.Context())
+			if err != nil || second.Uploaded != 1 || second.Issues != 0 || len(resumed.state.Pending) != 0 {
+				t.Fatalf("retry scan: %+v %v", second, err)
+			}
+			third, err := resumed.Run(t.Context())
+			if err != nil || third.Downloaded != 0 || third.Uploaded != 0 || third.Issues != 0 {
+				t.Fatalf("scan after retry: %+v %v", third, err)
+			}
+			server.Close()
+			if len(stored) != 1 {
+				t.Fatalf("remote file count: %d", len(stored))
+			}
+			if tc.status == http.StatusBadGateway && (len(operations) != 2 || operations[0] != pending || operations[1] != pending) {
+				t.Fatalf("retry did not reuse the pending operation: %v", operations)
+			}
+		})
 	}
 }
