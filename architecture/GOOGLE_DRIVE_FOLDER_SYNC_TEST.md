@@ -33,12 +33,23 @@ $env:KARTE_GOOGLE_DRIVE_REMEMBER = '1'
 2. **Drive関係検索 → 読み取り権限で接続** を押し、同じアカウントで同意します。マイドライブ直下の **Karte** フォルダを選び、**フォルダ同期を開始** を押します。
 3. Karte の外から、同じ Drive フォルダの中に `agents-inbox/demo/received.md` を `text/markdown` として作ります。次の同期（目安は約30秒）で、作業フォルダの `content/agents-inbox/demo/received.md` に本文が入ることを確かめます。
 4. 同期の開始後に、作業フォルダに新しい Markdown を1件作ります。例えば `content/agents/demo/reports/2026-11-30.md` を作り、Drive の `Karte/agents/demo/reports/` に同じ本文が届くことを確かめます。詳しい対応形式とサイズは[フォルダ同期の説明](GOOGLE_DRIVE_OAUTH_PROTOTYPE.md#フォルダ同期)にあります。
-5. 同期を動かしたまま Karte を閉じ、同じ環境変数で起動し直します。両方の接続が残り、再ログインせず同じフォルダの同期が動くか確かめます。
-6. **Google Drive → 接続を解除** を押します。**Drive関係検索** の同期も停止することを確かめます。同じ設定で再起動し、両方の接続が消え、同期が再開しないことを確かめます。
+5. bot からの日報も確かめる場合は、[bot 共有の手順書](KARTE_BOT_SHARING_SETUP.md)で発行したトークンを使い、bot に `karte_write_report` で1件書いてもらいます。作業フォルダの `content/agents/<メンバーID>/reports/<日付>.md` に入り、次の同期で Drive の `Karte/agents/<メンバーID>/reports/` に届くことを確かめます。MCP が見る作業フォルダと Karte デスクトップの作業フォルダが同じであることが前提です。
+6. 同期を動かしたまま Karte を閉じ、同じ環境変数で起動し直します。両方の接続が残り、再ログインせず同じフォルダの同期が動くか確かめます。
+7. **Google Drive → 接続を解除** を押します。**Drive関係検索** の同期も停止することを確かめます。同じ設定で再起動し、両方の接続が消え、同期が再開しないことを確かめます。
 
 ## bot の受け箱として使う場合
 
 Drive の `Karte/agents-inbox/<ID>/` に bot が Markdown を置きます。Google ドキュメント形式は取り込み対象外なので、Drive コネクタで拡張子を `.md`、MIME タイプを `text/markdown` にして作ります。同じ Drive アカウントを使う bot 同士では、フォルダ名や文書に書いた bot 名は自己申告です。
+
+## `e7ffa44` から引き継いだ動き
+
+元の試作（`codex/google-drive-oauth-test` の `e7ffa44`、2026-11-26 に実 Drive で確認済み）の動きは、この PR でも変えていません。
+
+- 接続は2種類です。**Google Drive → 接続** は `drive.file`（Karte が作ったファイルと許可されたファイルの保存用）、**Drive関係検索 → 読み取り権限で接続** は `drive.readonly`（選んだ `Karte` フォルダ配下の関係検索と取り込み用）です。どちらも既定ブラウザで PKCE 付きの認可を行い、`127.0.0.1` の一時ポートで受け取り、`state` を照合します。
+- 同期は追加だけです。前回の処理が終わってから約30秒ごとに動きます。Markdown は `content/`、画像（JPEG・PNG・GIF・WebP）は `data/image/`、CSV は `data/csv/` に入ります。CSV は Drive へ送るときにスプレッドシートになり、取り込むときは先頭のタブを CSV にします。上限は Markdown と CSV が 2 MiB、画像が 5 MiB、CSV は10万セルです。編集・削除・名前変更は伝わりません。
+- 転送の記録は `.mdsys/google-drive-sync.json` に残ります。取り込んだファイルを送り返さず、同じ名前で中身が違うファイルは別名で取り込みます。送信の成否が分からないときは、Drive の `appProperties.karteFolderSync` を見て、作成済みのファイルを記録し直します。
+- タグとリンクは Drive ファイルの説明欄に `Karte tags:` と `Karte link:` の行で保存します。説明欄はファイルを見られる人全員に見えます。
+- この PR で足したのは、`KARTE_GOOGLE_DRIVE_REMEMBER=1` のときに更新トークンを OS の資格情報ストアに保存し、再起動後も接続と同期を戻せるようにしたことです。設定しなければ元の試作と同じくメモリだけに置きます。取り込み先は今もフォルダ全体で、`agents-inbox` だけに絞る機能はまだありません。
 
 ## 結果のチェック表
 
@@ -50,5 +61,6 @@ Drive の `Karte/agents-inbox/<ID>/` に bot が Markdown を置きます。Goog
 | Markdown を保存して再読み込みできた | |
 | Drive の `.md` が `content/` に入った（かかった秒数も記入） | |
 | 同期開始後の新しい日報が Drive に届いた | |
+| bot の `karte_write_report` の日報が Drive に届いた | |
 | 再起動後も接続が残り、同期が再開した | |
 | 接続解除後は再起動しても接続と同期が戻らなかった | |
