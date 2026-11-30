@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"karte/internal/graph"
+)
 
 func TestGraphNodeKindForPath(t *testing.T) {
 	tests := []struct {
@@ -13,7 +17,7 @@ func TestGraphNodeKindForPath(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := graphNodeKindForPath(tt.path); got != tt.want {
+		if got := graph.NodeKindForPath(tt.path); got != tt.want {
 			t.Fatalf("graphNodeKindForPath(%q) = %q, want %q", tt.path, got, tt.want)
 		}
 	}
@@ -29,7 +33,7 @@ func TestGraphNodeDefaultTitleForPath(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := graphNodeDefaultTitleForPath(tt.path); got != tt.want {
+		if got := graph.NodeDefaultTitleForPath(tt.path); got != tt.want {
 			t.Fatalf("graphNodeDefaultTitleForPath(%q) = %q, want %q", tt.path, got, tt.want)
 		}
 	}
