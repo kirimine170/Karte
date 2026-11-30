@@ -19,6 +19,7 @@ import (
 	"karte/internal/ephyoutbox"
 	gitvcs "karte/internal/git"
 	"karte/internal/googlesync"
+	"karte/internal/job"
 	"karte/internal/runtimepath"
 	syncpkg "karte/internal/sync"
 
@@ -65,10 +66,7 @@ type App struct {
 	allowCloseMu   sync.Mutex
 	allowCloseFlag bool
 
-	webClipConversionMu      sync.Mutex
-	webClipConversionQueue   []webClipConversionJob
-	webClipConversionRunning bool
-	webClipConversionClosing bool
+	clipQueue job.Queue
 
 	ephySaveFile     func(path, content string) error
 	ephyWriteReceipt func(store *ephyoutbox.Store, receipt ephyoutbox.Receipt) error
@@ -356,9 +354,7 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.googleDriveCancel != nil {
 		a.googleDriveCancel()
 	}
-	a.webClipConversionMu.Lock()
-	a.webClipConversionClosing = true
-	a.webClipConversionMu.Unlock()
+	a.clipQueue.Close()
 
 	if a.asrService != nil {
 		a.asrService.Close()
