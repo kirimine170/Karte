@@ -1,0 +1,501 @@
+[
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 15,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "API で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "beta",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/beta.MD",
+              "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/beta.MD",
+          "score": 15,
+          "sensitivity": "internal",
+          "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+          "snippet": "api で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "KARTE API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "sharing-sample",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/2026-11/sample.md",
+              "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/2026-11/sample.md",
+          "score": 1,
+          "sensitivity": "internal",
+          "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+          "snippet": "KarteSharingSample は共有の試験に使う合成データです。",
+          "tags": [],
+          "title": "共有の試験用メモ",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 15,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "API で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 7,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "まず前置きです。\n\nAPI で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "beta",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/beta.MD",
+              "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/beta.MD",
+          "score": 7,
+          "sensitivity": "internal",
+          "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+          "snippet": "前置き\n\napi で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "KARTE API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 2,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "まず前置きです。\n\nAPI で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 1,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "まず前置きです。\n\nAPI で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "beta",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/beta.MD",
+              "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/beta.MD",
+          "score": 1,
+          "sensitivity": "internal",
+          "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+          "snippet": "前置き\n\napi で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "KARTE API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "sharing-sample",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/2026-11/sample.md",
+              "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/2026-11/sample.md",
+          "score": 1,
+          "sensitivity": "internal",
+          "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+          "snippet": "KarteSharingSample は共有の試験に使う合成データです。",
+          "tags": [],
+          "title": "共有の試験用メモ",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "sharing-sample",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/2026-11/sample.md",
+              "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/2026-11/sample.md",
+          "score": 4,
+          "sensitivity": "internal",
+          "sha256": "feb0c97e7ddba8e60587e647c727ce2851246667cbc29dd96a174f879f0c454f",
+          "snippet": "KarteSharingSample は共有の試験に使う合成データです。",
+          "tags": [],
+          "title": "共有の試験用メモ",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": {
+        "body": "まず前置きです。\n\nAPI で日本語を検索します。\n",
+        "doc_id": "alpha",
+        "kind": "note",
+        "project": "agents",
+        "provenance": [
+          {
+            "reference": "content/projects/agents/note/alpha.md",
+            "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+            "type": "canonical"
+          }
+        ],
+        "relative_path": "content/projects/agents/note/alpha.md",
+        "sensitivity": "public",
+        "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+        "tags": [
+          "Team",
+          "青"
+        ],
+        "title": "Karte API 日本",
+        "updated_at": "2026-01-02T03:04:05Z"
+      },
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [
+        {
+          "doc_id": "alpha",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/alpha.md",
+              "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/alpha.md",
+          "score": 15,
+          "sensitivity": "public",
+          "sha256": "7a4d9faf2a7f3939f9e181b6025d535174de2a826c3a13f6cfbd20737633c348",
+          "snippet": "API で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "Karte API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "beta",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/beta.MD",
+              "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/beta.MD",
+          "score": 15,
+          "sensitivity": "internal",
+          "sha256": "9f1accd6f0ff36536152fb9db8220ce8988c3ffebbeec7528365b292185c05ec",
+          "snippet": "api で日本語を検索します。",
+          "tags": [
+            "Team",
+            "青"
+          ],
+          "title": "KARTE API 日本",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "hidden",
+          "kind": "note",
+          "project": "agents",
+          "provenance": [
+            {
+              "reference": "content/projects/agents/note/hidden.md",
+              "sha256": "19a2d553777545a47ce550a615f3bdace05ce34e321578c7bd0f7c783c8bb43d",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/agents/note/hidden.md",
+          "score": 4,
+          "sensitivity": "internal",
+          "sha256": "19a2d553777545a47ce550a615f3bdace05ce34e321578c7bd0f7c783c8bb43d",
+          "snippet": "API",
+          "tags": [
+            "TEAM",
+            "blocked"
+          ],
+          "title": "hidden",
+          "updated_at": "2026-01-02T03:04:05Z"
+        },
+        {
+          "doc_id": "other",
+          "kind": "note",
+          "project": "other",
+          "provenance": [
+            {
+              "reference": "content/projects/other/note/other.md",
+              "sha256": "926a884a1440d22677399e3daba67f05ea73631859578787b9397e67e89e736c",
+              "type": "canonical"
+            }
+          ],
+          "relative_path": "content/projects/other/note/other.md",
+          "score": 4,
+          "sensitivity": "public",
+          "sha256": "926a884a1440d22677399e3daba67f05ea73631859578787b9397e67e89e736c",
+          "snippet": "API",
+          "tags": [
+            "Team"
+          ],
+          "title": "other",
+          "updated_at": "2026-01-02T03:04:05Z"
+        }
+      ],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "results": [],
+      "status": "ok"
+    }
+  },
+  {
+    "isError": false,
+    "payload": {
+      "diagnostics": [],
+      "document": null,
+      "status": "denied"
+    }
+  },
+  {
+    "isError": true,
+    "payload": "processing failed"
+  },
+  {
+    "isError": true,
+    "payload": "processing failed"
+  }
+]
