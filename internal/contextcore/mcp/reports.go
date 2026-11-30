@@ -37,8 +37,8 @@ var (
 
 func reportToolInfo() map[string]any {
 	tool := decisionTool(reportTool, "Write a daily Markdown report for a registered member. Updates require the current file SHA-256.", false,
-		[]string{"member", "date", "content"}, map[string]any{
-			"member":      map[string]any{"type": "string", "minLength": 1},
+		[]string{"date", "content"}, map[string]any{
+			"member":      map[string]any{"type": "string", "minLength": 1, "description": "Required unless the token is linked to a member."},
 			"date":        map[string]any{"type": "string", "format": "date"},
 			"title":       map[string]any{"type": "string"},
 			"content":     map[string]any{"type": "string", "minLength": 1, "maxLength": reportBodyLimit, "description": "Markdown without frontmatter, at most 256 KiB in UTF-8."},
@@ -51,7 +51,7 @@ func reportToolInfo() map[string]any {
 }
 
 type reportInput struct {
-	Member      string   `json:"member"`
+	Member      *string  `json:"member"`
 	Date        string   `json:"date"`
 	Title       string   `json:"title"`
 	Content     string   `json:"content"`
@@ -81,7 +81,7 @@ func (s *Server) writeReport(raw json.RawMessage) (any, error) {
 			err = &toolError{Status: "denied", Code: "unauthorized"}
 		} else if err != nil {
 			err = &toolError{Status: "error", Code: "policy_reload_failed"}
-		} else if !slices.Contains(policy.Actors[actor.ID].Capabilities, contextcore.CapabilityWrite) {
+		} else if grant, _ := policy.ActorGrant(actor.ID); !slices.Contains(grant.Capabilities, contextcore.CapabilityWrite) {
 			err = &toolError{Status: "denied", Code: "unauthorized"}
 		} else {
 			result, err = saveReport(s.dataRoot, policy, actor, raw)
@@ -113,7 +113,7 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 	date, err := time.Parse(time.DateOnly, input.Date)
 	bodyStart := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input.Content), "\ufeff"))
 	if err != nil || date.Format(time.DateOnly) != input.Date || date.Year() == 0 ||
-		strings.TrimSpace(input.Member) == "" || strings.TrimSpace(input.Content) == "" ||
+		strings.TrimSpace(input.Content) == "" ||
 		len(input.Content) > reportBodyLimit || strings.ContainsRune(input.Content, 0) ||
 		reportFrontmatter.MatchString(bodyStart) ||
 		(input.Base != nil && !reportHash.MatchString(*input.Base)) {
@@ -156,7 +156,17 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		if err != nil {
 			return err
 		}
-		member := registry.ReportMember(input.Member)
+		memberInput, attribution, err := registry.AgentMember(actor.ID, input.Member, "teikoku")
+		if errors.Is(err, decisionlog.ErrMemberMismatch) {
+			return &toolError{Status: "denied", Code: "member_mismatch"}
+		}
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(memberInput) == "" {
+			return invalid
+		}
+		member := registry.ReportMember(memberInput)
 		if member.Name == "" {
 			return &toolError{Status: "denied", Code: "unknown_member"}
 		}
@@ -211,7 +221,7 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		fields := map[string]any{
 			"project": reportProject, "kind": reportKind,
 			"sensitivity": sensitivity, "author": member.Name, "author_id": member.ID,
-			"actor": actor.ID, "self_declared": true, "created_at": created, "updated_at": now,
+			"actor": actor.ID, "self_declared": attribution == decisionlog.SelfDeclared, "created_at": created, "updated_at": now,
 			"provenance": map[string]any{"type": reportProvenance, "actor": actor.ID},
 		}
 		header := maps.Clone(fields)
