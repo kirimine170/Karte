@@ -161,24 +161,7 @@ func (r Registry) Resolve(input, business string) (MemberRef, []string) {
 	if primary == "" {
 		primary = r.Default
 	}
-	match := -1
-	if ns, id, qualified := strings.Cut(input, ":"); qualified && id != "" {
-		match = slices.IndexFunc(r.Members, func(m Member) bool { return m.IDs[ns] == id })
-	}
-	if match < 0 && input != "" {
-		for _, ns := range append([]string{primary, r.Default}, slices.Sorted(maps.Keys(r.Namespaces))...) {
-			match = slices.IndexFunc(r.Members, func(m Member) bool { return m.IDs[ns] == input })
-			if match >= 0 {
-				break
-			}
-		}
-	}
-	if match < 0 {
-		name := memberName(input)
-		match = slices.IndexFunc(r.Members, func(m Member) bool {
-			return memberName(m.Name) == name || slices.ContainsFunc(m.Aliases, func(alias string) bool { return memberName(alias) == name })
-		})
-	}
+	match := r.findMember(input, primary)
 	if match < 0 {
 		count := 0
 		for i := range input {
@@ -204,6 +187,54 @@ func (r Registry) Resolve(input, business string) (MemberRef, []string) {
 		flags = append(flags, "outside_usual")
 	}
 	return MemberRef{Namespace: ns, ID: member.IDs[ns], Name: member.Name, Kind: member.Kind}, flags
+}
+
+// ReportMember chooses the imperial ID when available, then the default ID.
+func (r Registry) ReportMember(input string) MemberRef {
+	match := r.findMember(strings.TrimSpace(input), "teikoku")
+	if match < 0 {
+		return MemberRef{}
+	}
+	member := r.Members[match]
+	namespace, id := r.reportID(member)
+	if id != "" {
+		for i, other := range r.Members {
+			_, otherID := r.reportID(other)
+			if i != match && strings.EqualFold(id, otherID) {
+				return MemberRef{Name: member.Name}
+			}
+		}
+	}
+	return MemberRef{Namespace: namespace, ID: id, Name: member.Name, Kind: member.Kind}
+}
+
+func (r Registry) reportID(member Member) (string, string) {
+	if id := member.IDs["teikoku"]; id != "" {
+		return "teikoku", id
+	}
+	return r.Default, member.IDs[r.Default]
+}
+
+func (r Registry) findMember(input, primary string) int {
+	match := -1
+	if ns, id, qualified := strings.Cut(input, ":"); qualified && id != "" {
+		match = slices.IndexFunc(r.Members, func(m Member) bool { return m.IDs[ns] == id })
+	}
+	if match < 0 && input != "" {
+		for _, ns := range append([]string{primary, r.Default}, slices.Sorted(maps.Keys(r.Namespaces))...) {
+			match = slices.IndexFunc(r.Members, func(m Member) bool { return m.IDs[ns] == input })
+			if match >= 0 {
+				break
+			}
+		}
+	}
+	if match < 0 {
+		name := memberName(input)
+		match = slices.IndexFunc(r.Members, func(m Member) bool {
+			return memberName(m.Name) == name || slices.ContainsFunc(m.Aliases, func(alias string) bool { return memberName(alias) == name })
+		})
+	}
+	return match
 }
 
 func (r Registry) NextID(name string) (string, error) {
