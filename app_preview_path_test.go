@@ -231,7 +231,28 @@ func TestWebClipConversionEmbedsMetadataChunk(t *testing.T) {
 	if len(metadataBytes) == 0 {
 		t.Fatal("expected webp metadata chunk")
 	}
-	var metadata webClipImageMetadata
+	var metadata struct {
+		Schema string
+		Source struct {
+			Kind        string
+			PageURL     string `json:"page_url"`
+			HTMLAlt     string `json:"html_alt"`
+			HTMLCaption string `json:"html_caption"`
+		}
+		Capture struct {
+			Method     string
+			HTTPStatus int `json:"http_status"`
+			ETag       string
+		}
+		Relations struct {
+			DocumentPath      string `json:"document_path"`
+			MarkdownReference string `json:"markdown_reference"`
+		}
+		Processing struct {
+			OriginalFormat string `json:"original_format"`
+			ConvertedTo    string `json:"converted_to"`
+		}
+	}
 	if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
 		t.Fatalf("parse webp metadata: %v\n%s", err, metadataBytes)
 	}
