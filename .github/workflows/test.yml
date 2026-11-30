@@ -96,8 +96,14 @@ jobs:
           mkdir -p frontend/dist
           touch frontend/dist/.placeholder
 
-      - name: Run application package tests
-        run: go test .
-
-      - name: Run backend tests
-        run: go test $(go list ./cmd/... ./internal/... | grep -v internal/asr | grep -v internal/audio)
+      - name: Run backend tests on a dedicated tmpfs
+        run: |
+          test_tmp=$(mktemp -d "${RUNNER_TEMP}/karte.XXXXXX")
+          if ! sudo mount -t tmpfs -o "nodev,nosuid,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$test_tmp"; then
+            rmdir "$test_tmp"
+            exit 1
+          fi
+          trap 'sudo umount "$test_tmp" && rmdir "$test_tmp"' EXIT
+          export TMPDIR="$test_tmp"
+          go test .
+          go test $(go list ./cmd/... ./internal/... | grep -v internal/asr | grep -v internal/audio)

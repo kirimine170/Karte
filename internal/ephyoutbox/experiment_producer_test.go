@@ -18,8 +18,12 @@ import (
 
 func producerFixture(t *testing.T) (string, string) {
 	t.Helper()
+	return copyProducerFixture(t, filepath.Join(producerTestDir(t), "bundle"))
+}
+
+func copyProducerFixture(t *testing.T, bundle string) (string, string) {
+	t.Helper()
 	source := filepath.Join("..", "..", "testdata", "worker-experiment-v1")
-	bundle := t.TempDir()
 	if err := filepath.WalkDir(source, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -90,7 +94,7 @@ func producerReadJSON(t *testing.T, name string, value any) {
 func newPreparedProducer(t *testing.T) (*ExperimentProducer, string, string, string, ExperimentProducerStatus) {
 	t.Helper()
 	bundle, metadata := producerFixture(t)
-	data := t.TempDir()
+	data := producerTestDir(t)
 	p, err := NewExperimentProducer(data)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +253,7 @@ func TestExperimentProducerInvalidInputsHaveNoSideEffects(t *testing.T) {
 			mutate(&input, &manifest)
 			producerWriteJSON(t, metadata, input)
 			producerWriteJSON(t, manifestPath, manifest)
-			data := t.TempDir()
+			data := producerTestDir(t)
 			p, err := NewExperimentProducer(data)
 			if err != nil {
 				t.Fatal(err)
@@ -269,7 +273,7 @@ func TestExperimentProducerInvalidInputsHaveNoSideEffects(t *testing.T) {
 func TestExperimentProducerNeverPromotesWorkerResult(t *testing.T) {
 	for _, result := range []string{"external_review_pending", "strict_pass", "halted"} {
 		t.Run(result, func(t *testing.T) {
-			bundle, metadata := producerFixture(t)
+			bundle, metadata := copyProducerFixture(t, t.TempDir())
 			var input WorkerExperimentMetadata
 			producerReadJSON(t, metadata, &input)
 			input.WorkerResult = result
@@ -485,7 +489,7 @@ func TestExperimentProducerRejectsAmbiguousJSONAndChangedSource(t *testing.T) {
 			if err := os.WriteFile(metadata, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			data := t.TempDir()
+			data := producerTestDir(t)
 			p, err := NewExperimentProducer(data)
 			if err != nil {
 				t.Fatal(err)
@@ -504,7 +508,7 @@ func TestExperimentProducerRejectsAmbiguousJSONAndChangedSource(t *testing.T) {
 
 func TestExperimentProducerPreservesBindingDuringConcurrentPrepare(t *testing.T) {
 	bundle, metadata := producerFixture(t)
-	data := t.TempDir()
+	data := producerTestDir(t)
 	p, err := NewExperimentProducer(data)
 	if err != nil {
 		t.Fatal(err)
@@ -513,7 +517,7 @@ func TestExperimentProducerPreservesBindingDuringConcurrentPrepare(t *testing.T)
 	var input WorkerExperimentMetadata
 	producerReadJSON(t, metadata, &input)
 	input.Title = "Other racing metadata"
-	other := filepath.Join(t.TempDir(), "metadata.json")
+	other := filepath.Join(filepath.Dir(bundle), "metadata.json")
 	producerWriteJSON(t, other, input)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
@@ -524,13 +528,16 @@ func TestExperimentProducerPreservesBindingDuringConcurrentPrepare(t *testing.T)
 	wg.Wait()
 	close(errs)
 	success := 0
+	var failures []error
 	for err := range errs {
 		if err == nil {
 			success++
+		} else {
+			failures = append(failures, err)
 		}
 	}
 	if success != 1 {
-		t.Fatalf("%d different racing payloads bound", success)
+		t.Fatalf("%d different racing payloads bound, want 1 (errors: %v)", success, failures)
 	}
 	if _, err := p.Publish(input.CandidateID); err != nil {
 		t.Fatal(err)
@@ -567,15 +574,9 @@ func TestExperimentProducerRejectsWorkerBundleInManagedOutput(t *testing.T) {
 		".mdsys/ephy/experiments/source-worker", ".mdsys/ephy/outbox/pending/source-worker",
 	} {
 		t.Run(relative, func(t *testing.T) {
-			data := t.TempDir()
-			source, _ := producerFixture(t)
+			data := producerTestDir(t)
 			bundle := filepath.Join(data, filepath.FromSlash(relative))
-			if err := os.MkdirAll(filepath.Dir(bundle), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(source, bundle); err != nil {
-				t.Fatal(err)
-			}
+			copyProducerFixture(t, bundle)
 			// Include empty directories as well as file hashes: a refused prepare
 			// must leave no new managed layout inside the read-only source.
 			snapshot := func() map[string]string {
@@ -616,12 +617,9 @@ func TestExperimentProducerRejectsWorkerBundleInManagedOutput(t *testing.T) {
 func TestExperimentProducerRejectsManagedOutputAliases(t *testing.T) {
 	for _, kind := range []string{"data-root-alias", "source-parent-alias"} {
 		t.Run(kind, func(t *testing.T) {
-			data := t.TempDir()
-			source, _ := producerFixture(t)
+			data := producerTestDir(t)
 			bundle := filepath.Join(data, ".mdsys")
-			if err := os.Rename(source, bundle); err != nil {
-				t.Fatal(err)
-			}
+			copyProducerFixture(t, bundle)
 			alias := filepath.Join(t.TempDir(), "parent-alias")
 			parent := data
 			if kind == "data-root-alias" {
@@ -658,15 +656,9 @@ func TestExperimentProducerRejectsManagedOutputAliases(t *testing.T) {
 func TestExperimentProducerAllowsWorkerBundleOutsideManagedOutput(t *testing.T) {
 	for _, relative := range []string{".mdsys/worker-source", ".mdsys/ephy-other"} {
 		t.Run(relative, func(t *testing.T) {
-			data := t.TempDir()
-			source, _ := producerFixture(t)
+			data := producerTestDir(t)
 			bundle := filepath.Join(data, filepath.FromSlash(relative))
-			if err := os.MkdirAll(filepath.Dir(bundle), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(source, bundle); err != nil {
-				t.Fatal(err)
-			}
+			copyProducerFixture(t, bundle)
 			before := producerSnapshot(t, bundle)
 			p, err := NewExperimentProducer(data)
 			if err != nil {
@@ -920,7 +912,10 @@ func TestExperimentProducerRejectsDataMovedIntoWorkerBundle(t *testing.T) {
 		t.Skip("Windows retained directory handle prevents the POSIX rename scenario")
 	}
 	bundle, metadata := producerFixture(t)
-	data := t.TempDir()
+	data := filepath.Join(filepath.Dir(bundle), "data")
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
 	p, err := NewExperimentProducer(data)
 	if err != nil {
 		t.Fatal(err)
