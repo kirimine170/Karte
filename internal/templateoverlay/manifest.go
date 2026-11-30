@@ -13,7 +13,10 @@ import (
 	"strings"
 )
 
-const manifestPath = ".mdsys/template-manifest.json"
+const (
+	manifestPath = ".mdsys/template-manifest.json"
+	pendingPath  = ".mdsys/template-pending.json"
+)
 
 type manifest struct {
 	Version   string            `json:"version"`
@@ -41,7 +44,7 @@ func scan(root *os.Root) (manifest, error) {
 		if err != nil {
 			return err
 		}
-		if strings.EqualFold(path, manifestPath) {
+		if strings.EqualFold(path, manifestPath) || strings.EqualFold(path, pendingPath) {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -78,15 +81,19 @@ func fileVersion(files map[string]string) (string, error) {
 }
 
 func readManifest(root *os.Root) (manifest, error) {
+	return readJSONManifest(root, manifestPath)
+}
+
+func readJSONManifest(root *os.Root, path string) (manifest, error) {
 	var result manifest
-	info, err := fileInfo(root, filepath.FromSlash(manifestPath))
+	info, err := fileInfo(root, filepath.FromSlash(path))
 	if err != nil {
 		return result, err
 	}
 	if !info.Mode().IsRegular() {
-		return result, fmt.Errorf("%s is not a regular file", manifestPath)
+		return result, fmt.Errorf("%s is not a regular file", path)
 	}
-	data, err := fs.ReadFile(root.FS(), manifestPath)
+	data, err := fs.ReadFile(root.FS(), path)
 	if err != nil {
 		return result, err
 	}
@@ -96,9 +103,9 @@ func readManifest(root *os.Root) (manifest, error) {
 	if !validHash(result.Version) || result.Files == nil {
 		return result, fmt.Errorf("invalid template manifest")
 	}
-	for path, hash := range result.Files {
-		if _, err := filepath.Localize(path); err != nil || !validHash(hash) {
-			return result, fmt.Errorf("invalid template manifest entry %q", path)
+	for filePath, hash := range result.Files {
+		if _, err := filepath.Localize(filePath); err != nil || !validHash(hash) {
+			return result, fmt.Errorf("invalid template manifest entry %q", filePath)
 		}
 	}
 	return result, nil
@@ -123,7 +130,11 @@ func hashFile(root *os.Root, name string) (string, error) {
 }
 
 func writeManifest(root *os.Root, current manifest) error {
-	name := filepath.FromSlash(manifestPath)
+	return writeJSON(root, manifestPath, current)
+}
+
+func writeJSON(root *os.Root, path string, current manifest) error {
+	name := filepath.FromSlash(path)
 	if _, err := fileInfo(root, filepath.Dir(name)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -143,4 +154,20 @@ func writeManifest(root *os.Root, current manifest) error {
 	}
 	defer root.Remove(tmp)
 	return root.Rename(tmp, name)
+}
+
+func readPending(root *os.Root) (manifest, error) {
+	return readJSONManifest(root, pendingPath)
+}
+
+func writePending(root *os.Root, current manifest) error {
+	return writeJSON(root, pendingPath, current)
+}
+
+func clearPending(root *os.Root) error {
+	err := root.Remove(filepath.FromSlash(pendingPath))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }

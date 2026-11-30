@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	applyMu  sync.Mutex
-	linkFile = (*os.Root).Link
+	applyMu         sync.Mutex
+	linkFile        = (*os.Root).Link
+	persistManifest = writeManifest
 )
 
 // Apply installs missing files and updates managed files with a matching baseline.
@@ -64,23 +65,116 @@ func Apply(templateDir, dataDir string) error {
 	if previous.Protected == nil {
 		previous.Protected = make(map[string]bool)
 	}
+	if err := recoverPending(target, &previous); err != nil {
+		return err
+	}
 
 	for _, path := range slices.Sorted(maps.Keys(current.Files)) {
 		baseline, protected := previous.Files[path], previous.Protected[path]
-		if err := applyFile(source, target, path, current.Files[path], &previous); err != nil {
+		if err := applyFile(source, target, path, current.Files[path], current.Version, &previous); err != nil {
 			return fmt.Errorf("apply template %q: %w", path, err)
 		}
 		if baseline != previous.Files[path] || protected != previous.Protected[path] {
-			if err := writeManifest(target, previous); err != nil {
+			if err := persistManifest(target, previous); err != nil {
 				return fmt.Errorf("record template %q: %w", path, err)
+			}
+			if err := forgetPending(target, current.Version, path); err != nil {
+				return err
 			}
 		}
 	}
 	previous.Version = current.Version
-	return writeManifest(target, previous)
+	if err := persistManifest(target, previous); err != nil {
+		return err
+	}
+	return clearPending(target)
 }
 
-func applyFile(source, target *os.Root, path, hash string, installed *manifest) error {
+func recoverPending(target *os.Root, installed *manifest) error {
+	pending, err := readPending(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read pending template updates: %w", err)
+	}
+	changed := false
+	for path, hash := range pending.Files {
+		name := filepath.FromSlash(path)
+		if installed.Protected[path] || userFile(path) {
+			continue
+		}
+		info, err := fileInfo(target, name)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			protect(installed, path)
+			changed = true
+			continue
+		}
+		actual, err := hashFile(target, name)
+		if err != nil {
+			return err
+		}
+		if actual == hash {
+			installed.Files[path] = hash
+			delete(installed.Protected, path)
+			changed = true
+			continue
+		}
+		_, hasBaseline := installed.Files[path]
+		if hasBaseline && actual == installed.Files[path] {
+			continue
+		}
+		protect(installed, path)
+		changed = true
+	}
+	if changed {
+		if err := persistManifest(target, *installed); err != nil {
+			return fmt.Errorf("record recovered template updates: %w", err)
+		}
+	}
+	return nil
+}
+
+func recordPending(target *os.Root, version, path, hash string) error {
+	pending, err := readPending(target)
+	if os.IsNotExist(err) {
+		pending = manifest{Version: version, Files: map[string]string{}}
+		err = nil
+	}
+	if err != nil {
+		return err
+	}
+	if pending.Files == nil {
+		pending.Files = map[string]string{}
+	}
+	pending.Version = version
+	pending.Files[path] = hash
+	return writePending(target, pending)
+}
+
+func forgetPending(target *os.Root, version, path string) error {
+	pending, err := readPending(target)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	delete(pending.Files, path)
+	if len(pending.Files) == 0 {
+		return clearPending(target)
+	}
+	pending.Version = version
+	return writePending(target, pending)
+}
+
+func applyFile(source, target *os.Root, path, hash, version string, installed *manifest) error {
 	name := filepath.FromSlash(path)
 	baseline := installed.Files[path]
 	protected := installed.Protected[path] || userFile(path)
@@ -138,6 +232,10 @@ func applyFile(source, target *os.Root, path, hash string, installed *manifest) 
 		return err
 	}
 	defer target.Remove(tmp)
+
+	if err := recordPending(target, version, path, hash); err != nil {
+		return err
+	}
 
 	if info == nil {
 		// Linking publishes the complete file only if the destination is still absent.

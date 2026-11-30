@@ -287,6 +287,44 @@ func TestApplyRetriesFirstInstall(t *testing.T) {
 	expectFile(t, target, "b.css", "next template")
 }
 
+func TestApplyRecoversAfterManifestWriteFailure(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	putFile(t, source, "theme.css", "old template")
+	apply(t, source, target)
+	before := installedManifest(t, target)
+
+	putFile(t, source, "theme.css", "new template")
+	putFile(t, source, "extra.css", "added template")
+	original := persistManifest
+	t.Cleanup(func() { persistManifest = original })
+	persistManifest = func(root *os.Root, current manifest) error {
+		if current.Files["theme.css"] != before.Files["theme.css"] && current.Version == before.Version {
+			return errors.New("manifest directory is not writable")
+		}
+		return original(root, current)
+	}
+	if err := Apply(source, target); err == nil {
+		t.Fatal("expected a manifest write error")
+	}
+	expectFile(t, target, "theme.css", "new template")
+	if installed := installedManifest(t, target); installed.Version != before.Version {
+		t.Fatalf("version advanced after a failed record: %+v", installed)
+	}
+
+	persistManifest = original
+	unchanged := watchFiles(t, target, "theme.css")
+	apply(t, source, target)
+	unchanged()
+	expectFile(t, target, "extra.css", "added template")
+	if installed := installedManifest(t, target); installed.Protected["theme.css"] || installed.Files["theme.css"] == "" {
+		t.Fatalf("official update was marked protected: %+v", installed)
+	}
+
+	putFile(t, source, "theme.css", "next template")
+	apply(t, source, target)
+	expectFile(t, target, "theme.css", "next template")
+}
+
 func TestApplyDoesNotFollowDestinationSymlink(t *testing.T) {
 	source, target := t.TempDir(), t.TempDir()
 	putFile(t, source, "themes/default.css", "old template")
