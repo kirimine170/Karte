@@ -18,6 +18,7 @@ import (
 	"karte/internal/contextcore"
 	"karte/internal/ephyoutbox"
 	gitvcs "karte/internal/git"
+	"karte/internal/googledrive"
 	"karte/internal/googlesync"
 	"karte/internal/job"
 	"karte/internal/runtimepath"
@@ -30,11 +31,20 @@ import (
 
 // App struct
 type App struct {
-	accountingMu      sync.Mutex
-	accountingService *accounting.Service
-	googleSession     *googlesync.Session
-	googleDriveMu     sync.Mutex
-	googleDriveCancel context.CancelFunc
+	googleDriveOnce     sync.Once
+	googleDrive         *googledrive.Service
+	driveRelationsOnce  sync.Once
+	driveRelations      *googledrive.RelationIndex
+	driveFolderSyncMu   sync.Mutex
+	driveFolderSyncStop context.CancelFunc
+	driveFolder         *googledrive.FolderSync
+	driveResumeCancel   context.CancelFunc
+	driveFolderSync     GoogleDriveFolderSyncStatus
+	accountingMu        sync.Mutex
+	accountingService   *accounting.Service
+	googleSession       *googlesync.Session
+	googleDriveMu       sync.Mutex
+	googleDriveCancel   context.CancelFunc
 
 	ephyV2ConfigRoot string
 	ctx              context.Context
@@ -329,6 +339,11 @@ func (a *App) startup(ctx context.Context) {
 	driveCtx, cancelDrive := context.WithCancel(ctx)
 	a.googleDriveCancel = cancelDrive
 	go a.runGoogleDecisionSync(driveCtx)
+	if googledrive.RememberSession() {
+		resumeCtx, cancel := context.WithCancel(ctx)
+		a.driveResumeCancel = cancel
+		go a.resumeDriveFolderSync(resumeCtx)
+	}
 
 	a.asrInitDone = make(chan struct{})
 	go func() {
@@ -351,6 +366,7 @@ func (a *App) startup(ctx context.Context) {
 
 // shutdown is invoked by Wails when the app is closing.
 func (a *App) shutdown(ctx context.Context) {
+	a.stopDriveFolderSync()
 	if a.googleDriveCancel != nil {
 		a.googleDriveCancel()
 	}
