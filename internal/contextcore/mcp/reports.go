@@ -3,8 +3,10 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -206,16 +208,31 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		if title == "" {
 			title = member.Name + " の日報 " + input.Date
 		}
-		header, err := yaml.Marshal(map[string]any{
-			"doc_id": result.DocID, "title": title, "project": reportProject, "kind": reportKind,
-			"sensitivity": sensitivity, "tags": tags, "author": member.Name, "author_id": member.ID,
+		fields := map[string]any{
+			"project": reportProject, "kind": reportKind,
+			"sensitivity": sensitivity, "author": member.Name, "author_id": member.ID,
 			"actor": actor.ID, "self_declared": true, "created_at": created, "updated_at": now,
-			"provenance": map[string]string{"type": reportProvenance, "actor": actor.ID},
-		})
+			"provenance": map[string]any{"type": reportProvenance, "actor": actor.ID},
+		}
+		header := maps.Clone(fields)
+		header["doc_id"], header["title"], header["tags"] = result.DocID, title, tags
+		var node yaml.Node
+		if err := node.Encode(header); err != nil {
+			return err
+		}
+		// Escaped quotes inside values keep the legacy frontmatter parser from
+		// treating them as the start of a quoted value after a colon.
+		quoteReportStrings(&node)
+		encoded, err := yaml.Marshal(&node)
 		if err != nil {
 			return err
 		}
-		data := []byte("---\n" + string(header) + "---\n\n" + input.Content)
+		data := []byte("---\n" + string(encoded) + "---\n\n" + input.Content)
+		parsed, _ := fm.ParseFrontMatter(string(data))
+		want := &fm.FrontMatter{DocID: result.DocID, Title: title, Tags: strings.Join(tags, ","), Raw: fields}
+		if !reflect.DeepEqual(parsed, want) {
+			return invalid
+		}
 		if err := w.WriteCAS(result.Path, expected, data, 0600); errors.Is(err, canonical.ErrConflict) {
 			hash, _, readErr := readCurrent()
 			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
@@ -230,4 +247,13 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		return nil
 	})
 	return result, err
+}
+
+func quoteReportStrings(node *yaml.Node) {
+	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str" {
+		node.Style = yaml.DoubleQuotedStyle
+	}
+	for _, child := range node.Content {
+		quoteReportStrings(child)
+	}
 }

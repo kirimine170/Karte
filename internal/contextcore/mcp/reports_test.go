@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,6 +120,71 @@ func TestWriteReport(t *testing.T) {
 	args["sensitivity"] = "public"
 	if got := readResult(call()); got.DocID != "report-TEST0002-2028-02-29" {
 		t.Fatalf("default namespace: %+v", got)
+	}
+}
+
+func TestReportFrontMatterRoundTrip(t *testing.T) {
+	root, tokens, _ := reportFixture(t)
+	handler := agentHTTPHandlerWithContext(root, true)
+	token := tokens[decisionlog.AgentGrok]
+	members := filepath.Join(root, decisionlog.MembersPath)
+	raw, err := os.ReadFile(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry decisionlog.Registry
+	if err := json.Unmarshal(raw, &registry); err != nil {
+		t.Fatal(err)
+	}
+	const author = `author:"quote" # 'alias' \n`
+	registry.Members[0].Name = author
+	raw, err = json.Marshal(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(members, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	args := reportArgs()
+	args["member"] = "KT-9001"
+	tags := []string{`foo:"bar"`, `-tag # 'comment'`, `[list] \n`}
+	args["tags"] = tags
+	wantTags := append([]string{"report", "daily"}, tags...)
+	wantAction := "created"
+	for _, title := range []string{`foo:"bar"`, `-foo:"bar" # 'note' \n`, "[list] foo:\"bar\"\n---\n次の行"} {
+		args["title"] = title
+		reply := decisionRequest(t, handler, token, reportTool, args)
+		var result reportResult
+		if reply.IsError || json.Unmarshal([]byte(reply.Text), &result) != nil || result.Action != wantAction {
+			t.Fatalf("want %s: %+v", wantAction, reply)
+		}
+		args["base_sha256"] = result.SHA256
+		wantAction = "updated"
+
+		raw, err := os.ReadFile(filepath.Join(root, result.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, _ := fm.ParseFrontMatter(string(raw))
+		if header == nil || header.Raw["author"] != author {
+			t.Fatalf("unexpected saved frontmatter: %s", raw)
+		}
+		reply = decisionRequest(t, handler, token, "karte_read", map[string]any{"doc_id": result.DocID})
+		var read ReadOutput
+		if reply.IsError || json.Unmarshal([]byte(reply.Text), &read) != nil || read.Document == nil ||
+			read.Document.Title != title || !slices.Equal(read.Document.Tags, wantTags) || read.Document.SHA256 != result.SHA256 {
+			t.Fatalf("unexpected read: %+v", reply)
+		}
+		reply = decisionRequest(t, handler, token, "karte_search", map[string]any{
+			"query": "REPORT_TEST_812", "tags": tags,
+		})
+		var search SearchOutput
+		if reply.IsError || json.Unmarshal([]byte(reply.Text), &search) != nil || len(search.Results) != 1 ||
+			search.Results[0].Title != title || !slices.Equal(search.Results[0].Tags, wantTags) ||
+			search.Results[0].SHA256 != result.SHA256 {
+			t.Fatalf("unexpected search: %+v", reply)
+		}
 	}
 }
 
