@@ -265,7 +265,8 @@ func ServeSharedContextAgents(ctx context.Context, dataDir, address string) erro
 	return ServeAgentHTTP(ctx, dataDir, address, AgentHTTPOptions{SharedContext: true})
 }
 
-func ServeAgentHTTP(ctx context.Context, dataDir, address string, options AgentHTTPOptions) error {
+// CheckAgentHTTP validates the workspace and address without opening a listener.
+func CheckAgentHTTP(dataDir, address string, options AgentHTTPOptions) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return errors.New("KARTE_DATA_DIR must be set explicitly")
 	}
@@ -281,6 +282,13 @@ func ServeAgentHTTP(ctx context.Context, dataDir, address string, options AgentH
 		if err := checkSharedAgentPolicy(dataDir); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func ServeAgentHTTP(ctx context.Context, dataDir, address string, options AgentHTTPOptions) error {
+	if err := CheckAgentHTTP(dataDir, address, options); err != nil {
+		return err
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {

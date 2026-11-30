@@ -131,18 +131,80 @@ function Register-KarteAutostart(
     Register-ScheduledTask -TaskPath '\' -TaskName $Name -Action $action -Trigger @($logon, $retry) -Principal $principal -Settings $settings -Description $description -Force | Out-Null
 }
 
+function Get-KarteExecutable([string]$ScriptRoot) {
+    $karte = Join-Path $ScriptRoot 'karte-mcp-ea4b9b2.exe'
+    if (Test-Path -LiteralPath $karte -PathType Leaf) { return $karte }
+    return Join-Path $ScriptRoot 'karte-mcp.exe'
+}
+
+function Resolve-KarteWorkspace([object]$Path) {
+    if ($Path -isnot [string] -or [string]::IsNullOrWhiteSpace($Path) -or
+        -not [IO.Path]::IsPathRooted($Path) -or
+        ([IO.Path]::DirectorySeparatorChar -eq '\' -and $Path -notmatch '\A(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)')) {
+        throw 'Workspace must be an absolute folder path.'
+    }
+    return [IO.Path]::GetFullPath($Path)
+}
+
 function Get-KarteRuntimePorts([string]$ScriptRoot) {
     $httpPort=8791; $metricsPort=8792
+    $workspace = Join-Path $ScriptRoot 'synthetic-live-workspace'
+    $customWorkspace = $false
     $file=Join-Path $ScriptRoot 'private-startup/runtime-ports.json'
     if(Test-Path -LiteralPath $file){
         if((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unsafe runtime port configuration.'}
         $config=[IO.File]::ReadAllText($file)|ConvertFrom-Json
-        if(@($config.PSObject.Properties).Count -ne 2 -or -not $config.PSObject.Properties['GrokHTTP'] -or -not $config.PSObject.Properties['GrokMetrics']){throw 'Invalid runtime port configuration.'}
+        if ($null -eq $config -or @($config.PSObject.Properties.Name | Where-Object { $_ -notin @('GrokHTTP','GrokMetrics','Workspace') }).Count -or
+            -not $config.PSObject.Properties['GrokHTTP'] -or -not $config.PSObject.Properties['GrokMetrics']) {
+            throw 'Invalid runtime port configuration.'
+        }
+        if ($config.PSObject.Properties['Workspace']) {
+            $workspace = Resolve-KarteWorkspace $config.Workspace
+            $customWorkspace = $true
+        }
         foreach($p in @($config.GrokHTTP,$config.GrokMetrics)){if($p -isnot [int] -and $p -isnot [long] -or $p -lt 1024 -or $p -gt 65535 -or $p -eq 18640){throw 'Invalid runtime port configuration.'}}
         $httpPort=[int]$config.GrokHTTP; $metricsPort=[int]$config.GrokMetrics
         if($httpPort -eq $metricsPort){throw 'Runtime ports must be distinct.'}
     }
-    return [pscustomobject]@{HTTP=$httpPort;Metrics=$metricsPort;Origin=('http://127.0.0.1:'+ $httpPort)}
+    return [pscustomobject]@{HTTP=$httpPort;Metrics=$metricsPort;Origin=('http://127.0.0.1:'+ $httpPort);Workspace=$workspace;CustomWorkspace=$customWorkspace}
+}
+
+function Confirm-KarteWorkspace([string]$Karte, [string]$Workspace, [int]$Port) {
+    $policy = Join-Path $Workspace '.mdsys/context/v1/policy.json'
+    if (-not (Test-Path -LiteralPath $policy -PathType Leaf)) {
+        throw "Workspace policy is missing: $policy"
+    }
+    $oldRoot = $env:KARTE_DATA_DIR
+    try {
+        $env:KARTE_DATA_DIR = $Workspace
+        $ErrorActionPreference = 'Continue'
+        $result = & $Karte --check --agent-http "127.0.0.1:$Port" --shared-context 2>&1
+        if (-not $? -or $LASTEXITCODE -ne 0) {
+            throw "Workspace validation failed: $Workspace. $result"
+        }
+    } finally {
+        $env:KARTE_DATA_DIR = $oldRoot
+    }
+}
+
+function Set-KarteWorkspace([string]$ScriptRoot, [string]$Workspace) {
+    $runtime = Get-KarteRuntimePorts $ScriptRoot
+    $config = [ordered]@{GrokHTTP=$runtime.HTTP;GrokMetrics=$runtime.Metrics}
+    if ($PSBoundParameters.ContainsKey('Workspace')) {
+        $path = Resolve-KarteWorkspace $Workspace
+        Confirm-KarteWorkspace (Get-KarteExecutable $ScriptRoot) $path $runtime.HTTP
+        $config['Workspace'] = $path
+    }
+    $file = Join-Path $ScriptRoot 'private-startup/runtime-ports.json'
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file))
+    $temporary = $file + '.' + [guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($temporary, ($config | ConvertTo-Json))
+        if (Test-Path -LiteralPath $file) { [IO.File]::Replace($temporary, $file, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $file) }
+    } finally {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
+    }
 }
 
 function Get-KarteStartupStatus([string]$Name, [string]$KeyFile) {
@@ -167,8 +229,7 @@ function Test-KarteGrokOwnership([string]$ScriptRoot, [object]$Ports) {
         $record = [IO.File]::ReadAllText((Join-Path $ScriptRoot 'synthetic-grok-runtime.json')) | ConvertFrom-Json
         $server = Get-Process -Id ([int]$record.ServerId) -ErrorAction Stop
         $tunnel = Get-Process -Id ([int]$record.TunnelId) -ErrorAction Stop
-        $karte = Join-Path $ScriptRoot 'karte-mcp-ea4b9b2.exe'
-        if (-not (Test-Path -LiteralPath $karte)) { $karte = Join-Path $ScriptRoot 'karte-mcp.exe' }
+        $karte = Get-KarteExecutable $ScriptRoot
         $expectedTunnel = Join-Path $ScriptRoot 'openai-tunnel-client-v0.0.21/cloudflared.exe'
         return $server.Path -ieq $karte -and $tunnel.Path -ieq $expectedTunnel -and
             [string]$server.StartTime.ToUniversalTime().Ticks -ceq [string]$record.ServerStartTicks -and
@@ -177,4 +238,4 @@ function Test-KarteGrokOwnership([string]$ScriptRoot, [object]$Ports) {
     } catch { return $false }
 }
 
-Export-ModuleMember -Function Read-KarteSavedKey, Save-KarteKey, ConvertTo-KarteCloudflareToken, Register-KarteAutostart, Get-KarteStartupStatus, New-KarteProcessJob, Get-KarteRuntimePorts, Test-KarteListenerOwner, Test-KarteGrokOwnership
+Export-ModuleMember -Function Read-KarteSavedKey, Save-KarteKey, ConvertTo-KarteCloudflareToken, Register-KarteAutostart, Get-KarteStartupStatus, New-KarteProcessJob, Get-KarteRuntimePorts, Get-KarteExecutable, Confirm-KarteWorkspace, Set-KarteWorkspace, Test-KarteListenerOwner, Test-KarteGrokOwnership
