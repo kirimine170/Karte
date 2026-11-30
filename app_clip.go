@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -383,21 +382,6 @@ func imageContentTypeFromExt(ext string) string {
 	default:
 		return ""
 	}
-}
-
-func readWebClipMetadataChunk(webpAbs string) (map[string]interface{}, error) {
-	data, err := webpchunk.ReadMetadataFromWebP(webpAbs)
-	if err != nil {
-		return nil, err
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, nil
-	}
-	var metadata map[string]interface{}
-	if err := json.Unmarshal(data, &metadata); err != nil {
-		return nil, fmt.Errorf("parse Web Clip metadata chunk: %w", err)
-	}
-	return metadata, nil
 }
 
 func (a *App) webClipMetadataFromManifest(relImagePath string) map[string]interface{} {
