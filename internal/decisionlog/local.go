@@ -102,6 +102,9 @@ func ReviewDecision(w *canonical.Writer, id, event, note, member string, now tim
 			return Entry{}, err
 		}
 		ref, flags := registry.Resolve(member, record.Business)
+		if record.Attribution == Verified && !registry.sameMember(ref, *record.ProposedBy) {
+			record.Attribution = Local
+		}
 		record.ProposedBy, line.Member, line.Flags = &ref, &ref, flags
 	default:
 		return Entry{}, fmt.Errorf("invalid local decision action")

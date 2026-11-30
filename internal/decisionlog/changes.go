@@ -32,7 +32,7 @@ type WriteResult struct {
 type WriteAccess func(record Record, existing bool) error
 
 type RecordInput struct {
-	Member       string   `json:"member"`
+	Member       *string  `json:"member"`
 	Business     string   `json:"business"`
 	Title        string   `json:"title"`
 	Content      string   `json:"content"`
@@ -56,7 +56,7 @@ func NewID(business string, member MemberRef, createdAt, title string) string {
 }
 
 func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now time.Time, authorize WriteAccess) (WriteResult, error) {
-	if !ValidAgent(actor) || strings.TrimSpace(input.Member) == "" || !validRequestID(input.RequestID) ||
+	if !ValidAgent(actor) || !validRequestID(input.RequestID) ||
 		(input.Supersedes != "" && (!ValidID(input.Supersedes) || !validHash(input.BaseSHA256))) ||
 		(input.Supersedes == "" && input.BaseSHA256 != "") {
 		return WriteResult{}, fmt.Errorf("invalid arguments for recording a decision")
@@ -70,6 +70,17 @@ func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now ti
 	entries, err := List(w)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	registry, err := LoadMembers(w)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	memberInput, attribution, err := registry.AgentMember(actor, input.Member, registry.primaryNamespace(input.Business))
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if strings.TrimSpace(memberInput) == "" {
+		return WriteResult{}, fmt.Errorf("decision member is required")
 	}
 	requestHash, err := fingerprint("record", input)
 	if err != nil {
@@ -89,11 +100,7 @@ func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now ti
 	if !ok {
 		return WriteResult{}, fmt.Errorf("decision business is not configured")
 	}
-	registry, err := LoadMembers(w)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	member, flags := registry.Resolve(input.Member, input.Business)
+	member, flags := registry.Resolve(memberInput, input.Business)
 	owner := member
 	if input.Owner != "" {
 		ref, resolved := registry.Resolve(input.Owner, input.Business)
@@ -115,7 +122,7 @@ func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now ti
 		Owner: &owner, ProposedBy: &member, Participants: participants, Related: input.Related,
 		Sources: input.Sources, Supersedes: input.Supersedes, Confidence: "unverified",
 		Visibility: Private, VisibilityTags: []string{Internal}, UpdatedAt: at, CreatedAt: at,
-		Attribution: SelfDeclared, Approval: &Approval{State: Unapproved},
+		Attribution: attribution, Approval: &Approval{State: Unapproved},
 	}
 	record.ID = NewID(record.Business, member, at, record.Title)
 	if entryByID(entries, record.ID).ID != "" {
@@ -144,11 +151,11 @@ func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now ti
 			return WriteResult{}, &Conflict{SHA256: prior.SHA256}
 		}
 		flags = joinFlags(flags, changeFlags(registry, prior.Record, member)...)
-		line := agentLine(prior.ID, "superseded", actor, at, input.RequestID, member, flags)
+		line := agentLine(prior.ID, "superseded", actor, at, input.RequestID, member, attribution, flags)
 		line.Before, line.After = prior.SHA256, prior.SHA256
 		lines = append(lines, line)
 	}
-	line := agentLine(record.ID, "created", actor, at, input.RequestID, member, flags)
+	line := agentLine(record.ID, "created", actor, at, input.RequestID, member, attribution, flags)
 	line.setReplay(requestHash, record.Status)
 	result, err := saveChange(w, record, nil, append(lines, line)...)
 	return WriteResult{ID: result.ID, SHA256: result.SHA256, Status: record.Status, Flags: flags, Member: member}, err
@@ -157,7 +164,7 @@ func RecordDecision(w *canonical.Writer, input RecordInput, actor string, now ti
 type UpdateInput struct {
 	ID           string    `json:"decision_id"`
 	BaseSHA256   string    `json:"base_sha256"`
-	Member       string    `json:"member"`
+	Member       *string   `json:"member"`
 	Action       string    `json:"action"`
 	RequestID    string    `json:"request_id,omitempty"`
 	Title        *string   `json:"title,omitempty"`
@@ -172,13 +179,31 @@ type UpdateInput struct {
 func UpdateDecision(w *canonical.Writer, input UpdateInput, actor string, now time.Time, authorize WriteAccess) (WriteResult, error) {
 	hasEdits := input.Title != nil || input.Content != nil || input.Status != nil || input.Owner != nil ||
 		input.Participants != nil || input.Related != nil || input.AddSources != nil
-	if !ValidAgent(actor) || !ValidID(input.ID) || !validHash(input.BaseSHA256) || strings.TrimSpace(input.Member) == "" ||
+	if !ValidAgent(actor) || !ValidID(input.ID) || !validHash(input.BaseSHA256) ||
 		!validRequestID(input.RequestID) || (input.Action != "edit" && input.Action != "withdraw") || (input.Action == "edit") != hasEdits {
 		return WriteResult{}, fmt.Errorf("invalid arguments for updating a decision")
 	}
 	entries, err := List(w)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	prior := entryByID(entries, input.ID)
+	if prior.ID == "" {
+		return WriteResult{}, ErrDecisionNotFound
+	}
+	if err := authorize(prior.Record, true); err != nil {
+		return WriteResult{}, err
+	}
+	registry, err := LoadMembers(w)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	memberInput, attribution, err := registry.AgentMember(actor, input.Member, registry.primaryNamespace(prior.Business))
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if strings.TrimSpace(memberInput) == "" {
+		return WriteResult{}, fmt.Errorf("decision member is required")
 	}
 	requestHash, err := fingerprint("update", input)
 	if err != nil {
@@ -190,13 +215,6 @@ func UpdateDecision(w *canonical.Writer, input UpdateInput, actor string, now ti
 		}
 		return WriteResult{}, err
 	}
-	prior := entryByID(entries, input.ID)
-	if prior.ID == "" {
-		return WriteResult{}, ErrDecisionNotFound
-	}
-	if err := authorize(prior.Record, true); err != nil {
-		return WriteResult{}, err
-	}
 	if prior.SHA256 != input.BaseSHA256 || prior.Status == Superseded {
 		return WriteResult{}, &Conflict{SHA256: prior.SHA256}
 	}
@@ -204,12 +222,8 @@ func UpdateDecision(w *canonical.Writer, input UpdateInput, actor string, now ti
 	if err != nil {
 		return WriteResult{}, err
 	}
-	registry, err := LoadMembers(w)
-	if err != nil {
-		return WriteResult{}, err
-	}
 	record := prior.stored
-	member, flags := registry.Resolve(input.Member, record.Business)
+	member, flags := registry.Resolve(memberInput, record.Business)
 	flags = joinFlags(flags, changeFlags(registry, record, member)...)
 	event := "withdrawn"
 	if input.Action == "edit" {
@@ -226,7 +240,7 @@ func UpdateDecision(w *canonical.Writer, input UpdateInput, actor string, now ti
 	if err := authorize(record, false); err != nil {
 		return WriteResult{}, err
 	}
-	line := agentLine(record.ID, event, actor, record.UpdatedAt, input.RequestID, member, flags)
+	line := agentLine(record.ID, event, actor, record.UpdatedAt, input.RequestID, member, attribution, flags)
 	line.Before = prior.SHA256
 	line.setReplay(requestHash, record.Status)
 	result, err := saveChange(w, record, &prior.SHA256, line)
@@ -335,10 +349,10 @@ func joinFlags(flags []string, more ...string) []string {
 	return flags
 }
 
-func agentLine(id, event, actor, at, requestID string, member MemberRef, flags []string) historyLine {
+func agentLine(id, event, actor, at, requestID string, member MemberRef, attribution string, flags []string) historyLine {
 	return historyLine{HistoryEvent: HistoryEvent{
 		Version: Version2, Event: event, DecisionID: id, At: at, Actor: actor,
-		Member: &member, Attribution: SelfDeclared, RequestID: requestID, Flags: flags,
+		Member: &member, Attribution: attribution, RequestID: requestID, Flags: flags,
 	}}
 }
 

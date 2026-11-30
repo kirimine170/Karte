@@ -43,7 +43,7 @@ func decisionTools() []map[string]any {
 	}
 	fields := func() map[string]any {
 		return map[string]any{
-			"member": map[string]any{"type": "string", "minLength": 1, "description": "Your own member ID or name."},
+			"member": map[string]any{"type": "string", "minLength": 1, "description": "Your member ID or name. Required unless the token is linked to a member."},
 			"title":  text(200), "content": text(4000), "owner": map[string]any{"type": "string", "minLength": 1},
 			"status":       map[string]any{"type": "string", "enum": []string{"decided", "open"}},
 			"participants": array(32, map[string]any{"type": "string", "minLength": 1}),
@@ -56,8 +56,8 @@ func decisionTools() []map[string]any {
 	record["status"].(map[string]any)["default"] = "decided"
 	record["sources"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 64, "items": source}
 	record["supersedes"] = id
-	create := decisionTool(recordTool, "Record a decision immediately with self-declared member attribution.", false,
-		[]string{"member", "business", "title", "content", "date", "sources"}, record)
+	create := decisionTool(recordTool, "Record a decision immediately.", false,
+		[]string{"business", "title", "content", "date", "sources"}, record)
 	create["inputSchema"].(map[string]any)["dependentRequired"] = map[string][]string{"supersedes": {"base_sha256"}, "base_sha256": {"supersedes"}}
 	update := fields()
 	update["decision_id"] = id
@@ -66,18 +66,19 @@ func decisionTools() []map[string]any {
 	return []map[string]any{
 		create,
 		decisionTool(updateTool, "Edit or withdraw a decision at the specified file SHA-256.", false,
-			[]string{"decision_id", "base_sha256", "member", "action"}, update),
+			[]string{"decision_id", "base_sha256", "action"}, update),
 		decisionTool(historyTool, "Read a visible decision's history and current file SHA-256.", true,
 			[]string{"decision_id"}, map[string]any{"decision_id": id}),
 	}
 }
 
-type decisionToolError struct {
+type toolError struct {
+	Status string `json:"status,omitempty"`
 	Code   string `json:"code"`
 	SHA256 string `json:"sha256,omitempty"`
 }
 
-func (err *decisionToolError) Error() string { return err.Code }
+func (err *toolError) Error() string { return err.Code }
 
 func (s *Server) decisionCall(name string, raw json.RawMessage) (any, error) {
 	var record decisionlog.RecordInput
@@ -109,7 +110,8 @@ func (s *Server) decisionCall(name string, raw json.RawMessage) (any, error) {
 	}
 	actor := contextcore.Actor{Type: "tool", ID: scope.Actor}
 	var payload any
-	if !slices.Contains(policy.Actors[scope.Actor].Capabilities, capability) {
+	grant, _ := policy.ActorGrant(scope.Actor)
+	if !slices.Contains(grant.Capabilities, capability) {
 		err = decisionlog.ErrAgentUnauthorized
 		if name == historyTool {
 			err = decisionlog.ErrDecisionNotFound
@@ -137,13 +139,16 @@ func (s *Server) decisionCall(name string, raw json.RawMessage) (any, error) {
 		switch {
 		case errors.As(err, &conflict):
 			status, code = "conflict", "conflict"
-			err = &decisionToolError{Code: code, SHA256: conflict.SHA256}
+			err = &toolError{Code: code, SHA256: conflict.SHA256}
 		case errors.Is(err, decisionlog.ErrDecisionNotFound):
 			status, code = "denied", "not_found"
-			err = &decisionToolError{Code: code}
+			err = &toolError{Code: code}
+		case errors.Is(err, decisionlog.ErrMemberMismatch):
+			status, code = "denied", "member_mismatch"
+			err = &toolError{Code: code}
 		case errors.Is(err, decisionlog.ErrAgentUnauthorized):
 			status, code = "denied", "unauthorized"
-			err = &decisionToolError{Code: code}
+			err = &toolError{Code: code}
 		}
 	}
 	if auditErr := contextcore.RecordAudit(s.dataRoot, correlation, actor, operation, status, count, code); auditErr != nil {

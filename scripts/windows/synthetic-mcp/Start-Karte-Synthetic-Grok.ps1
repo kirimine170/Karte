@@ -6,9 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Karte-Synthetic-Startup.psm1') -Force
-$workspace = Join-Path $PSScriptRoot 'synthetic-live-workspace'
-$karte = Join-Path $PSScriptRoot 'karte-mcp-ea4b9b2.exe'
-if (-not (Test-Path -LiteralPath $karte)) { $karte = Join-Path $PSScriptRoot 'karte-mcp.exe' }
+$karte = Get-KarteExecutable $PSScriptRoot
 $cloudflared = Join-Path $PSScriptRoot 'openai-tunnel-client-v0.0.21/cloudflared.exe'
 $oldRoot = $env:KARTE_DATA_DIR
 $oldTunnelToken = $env:TUNNEL_TOKEN
@@ -24,6 +22,7 @@ $job = $null
 if ($Status) { Get-KarteStartupStatus $taskName $keyFile; return }
 $runtimePorts = Get-KarteRuntimePorts $PSScriptRoot
 $origin = $runtimePorts.Origin
+$workspace = $runtimePorts.Workspace
 if ($SetupAutostart) { $NamedTunnel = $true }
 if ($NonInteractive -and ($SetupAutostart -or $ReplaceKey)) { throw 'Key setup requires an interactive window.' }
 if (($ReplaceKey -or $ConfigureOnly) -and -not $SetupAutostart) { throw 'Use these options with -SetupAutostart.' }
@@ -42,7 +41,11 @@ function Show-GrokAuthorization {
     Write-Host "Bearer $token"
 }
 
-foreach ($item in @($workspace, $karte, $cloudflared)) {
+if ($runtimePorts.CustomWorkspace) { Confirm-KarteWorkspace $karte $workspace $runtimePorts.HTTP }
+
+$dependencies = @($workspace, $karte)
+if (-not $TokenOnly) { $dependencies += $cloudflared }
+foreach ($item in $dependencies) {
     if (-not (Test-Path -LiteralPath $item)) { throw "Missing test dependency: $item" }
 }
 try {

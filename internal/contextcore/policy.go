@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"karte/internal/decisionlog"
 )
 
 type Capability string
@@ -19,6 +21,7 @@ const (
 	CapabilityRead    Capability = "read"
 	CapabilityPropose Capability = "propose"
 	CapabilityRecord  Capability = "record"
+	CapabilityWrite   Capability = "write"
 	CapabilityReview  Capability = "review"
 	CapabilityExport  Capability = "export"
 	CapabilityLearn   Capability = "learn"
@@ -26,7 +29,7 @@ const (
 
 var (
 	capabilitySet = map[Capability]bool{
-		CapabilitySearch: true, CapabilityRead: true, CapabilityPropose: true, CapabilityRecord: true,
+		CapabilitySearch: true, CapabilityRead: true, CapabilityPropose: true, CapabilityRecord: true, CapabilityWrite: true,
 		CapabilityReview: true, CapabilityExport: true, CapabilityLearn: true,
 	}
 	provenanceTypePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -219,8 +222,22 @@ func (policy Policy) ResolveFor(actor Actor, requested Scope, capability Capabil
 	return policy.resolve(actor, requested, capability)
 }
 
+// ActorGrant looks up an explicit grant, allowing a named agent to inherit its group's grant.
+func (policy Policy) ActorGrant(id string) (ActorPolicy, bool) {
+	grant, ok := policy.Actors[id]
+	if !ok {
+		if base := decisionlog.BaseAgent(id); base != "" && base != id {
+			grant, ok = policy.Actors[base]
+		}
+	}
+	return grant, ok
+}
+
 func (policy Policy) resolve(actor Actor, requested Scope, capability Capability) (EffectiveScope, error) {
 	actorPolicy, ok := policy.Actors[actor.ID]
+	if actor.Type == "tool" {
+		actorPolicy, ok = policy.ActorGrant(actor.ID)
+	}
 	if !ok {
 		actorPolicy, ok = policy.Actors[actor.Type]
 	}

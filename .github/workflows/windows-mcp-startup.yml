@@ -45,3 +45,13 @@ jobs:
       - name: Verify runtime ports and process ownership
         shell: powershell
         run: ./scripts/windows/synthetic-mcp/Test-Karte-Runtime-Ports.ps1
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Verify workspace switching and agent tokens
+        shell: powershell
+        run: |
+          $karte = Join-Path $env:RUNNER_TEMP 'karte-mcp.exe'
+          go build -o $karte ./cmd/karte-mcp
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build karte-mcp.' }
+          ./scripts/windows/synthetic-mcp/Test-Karte-Agent-Sharing.ps1 -Karte $karte

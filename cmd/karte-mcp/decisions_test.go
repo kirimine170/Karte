@@ -33,9 +33,10 @@ func TestDecisionV02LocalCommands(t *testing.T) {
 		if err := w.Write(decisionlog.MembersPath, registry, 0600); err != nil {
 			return err
 		}
+		member := "未登録のテスト Bot"
 		for i, business := range []string{"karte", "karte", "overall"} {
 			result, err := decisionlog.RecordDecision(w, decisionlog.RecordInput{
-				Member: "未登録のテスト Bot", Business: business, Title: "合成件名", Content: "合成本文",
+				Member: &member, Business: business, Title: "合成件名", Content: "合成本文",
 				Date: "2026-11-12", Sources: []decisionlog.Source{{URL: "https://example.invalid/test", SHA256: strings.Repeat("a", 64)}},
 			}, decisionlog.AgentGrok, now.Add(time.Duration(i)*time.Second), func(decisionlog.Record, bool) error { return nil })
 			if err != nil {

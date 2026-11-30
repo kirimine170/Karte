@@ -35,6 +35,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 	flags := flag.NewFlagSet("karte-mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	check := flags.Bool("check", false, "Validate the environment and exit without serving.")
+	revoke := flags.String("revoke-decision-token", "", "Revoke the token for one agent recipient.")
 	issue := flags.String("issue-decision-token", "", "Issue or rotate the token for an agent recipient.")
 	httpAddress := flags.String("agent-http", "", "Serve the authenticated agent MCP on a loopback address.")
 	logMeta := flags.Bool("log-request-meta", false, "Log authenticated HTTP request metadata without header values.")
@@ -56,13 +57,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 		return 2
 	}
 	localReview := false
+	tokenCommand := false
 	flags.Visit(func(option *flag.Flag) {
 		if option.Name == "accept-decision" || option.Name == "share-decision-with" {
 			localReview = true
 		}
+		if option.Name == "issue-decision-token" || option.Name == "revoke-decision-token" {
+			tokenCommand = true
+		}
 	})
 	if localReview {
-		if dataDir == "" || *acceptDecision == "" || *httpAddress != "" || *issue != "" || *check || *sharedContext || flags.NArg() != 0 {
+		if dataDir == "" || *acceptDecision == "" || *httpAddress != "" || tokenCommand || *check || *sharedContext || flags.NArg() != 0 {
 			fmt.Fprintln(stderr, "karte-mcp: use --accept-decision separately with an explicit KARTE_DATA_DIR")
 			return 2
 		}
@@ -78,27 +83,37 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) int
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *issue != "" {
-		if dataDir == "" || *httpAddress != "" || *check || *sharedContext {
-			fmt.Fprintln(stderr, "karte-mcp: issue a token separately with an explicit KARTE_DATA_DIR")
+	if tokenCommand {
+		if dataDir == "" || flags.NFlag() != 1 || flags.NArg() != 0 || (*issue == "" && *revoke == "") {
+			fmt.Fprintln(stderr, "karte-mcp: run token commands separately with an explicit KARTE_DATA_DIR")
 			return 2
+		}
+		if *revoke != "" {
+			if err := decisionlog.RevokeAgentToken(dataDir, *revoke); err != nil {
+				fmt.Fprintf(stderr, "karte-mcp: could not revoke token: %v\n", err)
+				return 1
+			}
+			return 0
 		}
 		token, err := decisionlog.IssueAgentToken(dataDir, *issue)
 		if err != nil {
 			fmt.Fprintf(stderr, "karte-mcp: could not issue token: %v\n", err)
 			return 1
 		}
-		fmt.Fprintln(stdout, token)
+		if _, err := fmt.Fprintln(stdout, token); err != nil {
+			fmt.Fprintln(stderr, "karte-mcp: could not print token")
+			return 1
+		}
 		return 0
 	}
 	if *httpAddress != "" {
+		options := mcp.AgentHTTPOptions{SharedContext: *sharedContext, LogRequestMeta: *logMeta}
+		var err error
 		if *check {
-			fmt.Fprintln(stderr, "karte-mcp: use --agent-http without --check")
-			return 2
+			err = mcp.CheckAgentHTTP(dataDir, *httpAddress, options)
+		} else {
+			err = mcp.ServeAgentHTTP(ctx, dataDir, *httpAddress, options)
 		}
-		err := mcp.ServeAgentHTTP(ctx, dataDir, *httpAddress, mcp.AgentHTTPOptions{
-			SharedContext: *sharedContext, LogRequestMeta: *logMeta,
-		})
 		if err != nil {
 			fmt.Fprintf(stderr, "karte-mcp: %v\n", err)
 			return 1

@@ -1,5 +1,7 @@
 # Karte 合成MCP：Windows自動起動と1050への移設
 
+[Windows で Grok Bot に Karte の作業フォルダを共有する手順](../../../architecture/KARTE_BOT_SHARING_SETUP.md)
+
 対象は今回の合成Workspaceです。Karteデスクトップアプリを開く必要はありません。
 ChatGPT用のSecure MCP Tunnelと、Grok用のHTTP MCP＋Cloudflare Tunnelを
 ログオン時にバックグラウンド起動します。停止・異常終了後は1分間隔で再試行します。

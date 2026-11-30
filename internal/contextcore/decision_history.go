@@ -7,7 +7,7 @@ import (
 
 func agentCanSeeDecision(actor Actor, record decisionlog.Record) bool {
 	return actor.Type == "tool" && decisionlog.ValidAgent(actor.ID) &&
-		record.VisibleTo([]string{decisionlog.Public, decisionlog.Internal, actor.ID, "business:" + record.Business})
+		record.VisibleTo([]string{decisionlog.Public, decisionlog.Internal, decisionlog.BaseAgent(actor.ID), "business:" + record.Business})
 }
 
 func CheckAgentDecisionWrite(policy Policy, actor Actor, record decisionlog.Record, existing bool) error {

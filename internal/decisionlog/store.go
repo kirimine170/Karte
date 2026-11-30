@@ -235,6 +235,10 @@ func write(w *canonical.Writer, record Record, expected *string) (Entry, error) 
 
 // Accept writes one immutable replacement edge, so the old and new status change together.
 func Accept(w *canonical.Writer, record Record) (Entry, error) {
+	return accept(w, record, nil)
+}
+
+func accept(w *canonical.Writer, record Record, submitted *historyLine) (Entry, error) {
 	entries, err := load(w)
 	if err != nil {
 		return Entry{}, err
@@ -242,7 +246,7 @@ func Accept(w *canonical.Writer, record Record) (Entry, error) {
 	if _, exists := entries[record.ID]; exists {
 		return Entry{}, fmt.Errorf("decision ID is already recorded")
 	}
-	if record.Version != Version || (record.Status != Decided && record.Status != Open) {
+	if (record.Version != Version && submitted == nil) || (record.Status != Decided && record.Status != Open) {
 		return Entry{}, fmt.Errorf("a reviewed proposal must be decided or open")
 	}
 	settings, err := LoadSettings(w)
@@ -266,13 +270,20 @@ func Accept(w *canonical.Writer, record Record) (Entry, error) {
 	if record.shareable() && settings.requiresPrivate(record) {
 		return Entry{}, fmt.Errorf("decision is restricted to the workspace")
 	}
+	var lines []historyLine
+	if submitted != nil {
+		lines = append(lines, *submitted)
+	}
 	if old.Version == Version2 {
 		line := localLine(old.ID, "superseded", record.UpdatedAt, old.SHA256)
 		line.After = old.SHA256
 		if old.Approval.State == Approved {
 			line.Flags = append(line.Flags, "overrode_approved")
 		}
-		return saveChange(w, record, nil, line)
+		lines = append(lines, line)
+	}
+	if len(lines) > 0 {
+		return saveChange(w, record, nil, lines...)
 	}
 	return write(w, record, nil)
 }

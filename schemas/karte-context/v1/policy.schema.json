@@ -43,7 +43,7 @@
         "capabilities": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["search", "read", "propose", "record", "review", "export", "learn"] }
+          "items": { "enum": ["search", "read", "propose", "record", "write", "review", "export", "learn"] }
         }
       }
     },
