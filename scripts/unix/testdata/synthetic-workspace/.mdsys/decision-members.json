@@ -1,0 +1,14 @@
+{
+  "schema_version": "0.2",
+  "id_namespaces": {
+    "teikoku": {
+      "label": "試験用 ID",
+      "pattern": "^KT-[0-9]{4}$",
+      "next_format": "KT-%04d"
+    }
+  },
+  "default_namespace": "teikoku",
+  "members": [
+    {"ids": {"teikoku": "KT-9001"}, "name": "試験用 Bot", "kind": "bot", "agents": ["agent:grok:smoke"]}
+  ]
+}
