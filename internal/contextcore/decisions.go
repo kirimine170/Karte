@@ -87,12 +87,12 @@ func AcceptPendingDecision(root, candidateID, recipient string) (*ephyoutbox.Rec
 		Edit: func(record decisionlog.Record) (decisionlog.Record, error) {
 			record.Status = decisionlog.Decided
 			if recipient != "" {
-				record.VisibilityTags = []string{recipient}
+				record.VisibilityTags = []string{decisionlog.BaseAgent(recipient)}
 				grant, err := policy.Authorize(Actor{Type: "tool", ID: recipient}, CapabilityRead, decisionPolicyResource(record))
 				if err != nil {
 					return decisionlog.Record{}, err
 				}
-				if !grant.Allowed || !record.VisibleTo([]string{recipient}) {
+				if !grant.Allowed || !record.VisibleTo(record.VisibilityTags) {
 					return decisionlog.Record{}, fmt.Errorf("decision cannot be shared with the requested recipient under the active policy")
 				}
 			}
@@ -129,7 +129,7 @@ func (service *Service) decisionDocuments(actor Actor, scope EffectiveScope) ([]
 	}
 	authenticatedAgent := actor.Type == "tool" && actor.ID == service.decisionRecipient && decisionlog.ValidAgent(actor.ID)
 	if authenticatedAgent {
-		tags = []string{decisionlog.Public, decisionlog.Internal, actor.ID}
+		tags = []string{decisionlog.Public, decisionlog.Internal, decisionlog.BaseAgent(actor.ID)}
 	}
 	return service.decisionDocumentsFor(scope, localHuman, tags, authenticatedAgent, nil)
 }
@@ -148,8 +148,8 @@ func (service *Service) ExportDecisions(actor Actor, policy Policy, recipient st
 	tags := []string{decisionlog.Public}
 	var recipientScope *EffectiveScope
 	if recipient != decisionlog.Public {
-		tags = append(tags, recipient)
-		if _, configured := policy.Actors[recipient]; configured {
+		tags = append(tags, decisionlog.BaseAgent(recipient))
+		if _, configured := policy.ActorGrant(recipient); configured {
 			grant, err := policy.ResolveFor(Actor{Type: "tool", ID: recipient}, Scope{SensitivityCeiling: "restricted"}, CapabilityRead)
 			if err != nil {
 				return nil, err

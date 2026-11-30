@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"karte/internal/decisionlog"
 )
 
 func TestSharedContextRequiresExplicitAgentCredential(t *testing.T) {
@@ -41,5 +43,50 @@ func TestAcceptDecisionRequiresSeparateLocalCommand(t *testing.T) {
 		strings.NewReader(""), &stdout, &stderr)
 	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "separately") {
 		t.Fatalf("decision acceptance must be a separate local command: %d %q", code, stderr.String())
+	}
+}
+
+func TestNamedTokenCommands(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("KARTE_DATA_DIR", root)
+	const child = "agent:grok:test_bot"
+	const sibling = "agent:grok:other_bot"
+	var stdout, stderr bytes.Buffer
+	invoke := func(command, id string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{command, id}, strings.NewReader(""), &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s failed with code %d", command, code)
+		}
+		return stdout.String()
+	}
+	issue := func(id string) string {
+		t.Helper()
+		token, ok := strings.CutSuffix(invoke("--issue-decision-token", id), "\n")
+		if !ok || strings.Contains(token, "\n") {
+			t.Fatal("issue must print exactly one line")
+		}
+		if got, err := decisionlog.AuthenticateAgent(root, token); err != nil || got != id {
+			t.Fatal("issued token failed authentication")
+		}
+		return token
+	}
+	old := issue(child)
+	current := issue(child)
+	if _, err := decisionlog.AuthenticateAgent(root, old); err == nil {
+		t.Fatal("reissued token did not replace the old token")
+	}
+	others := map[string]string{sibling: issue(sibling), decisionlog.AgentGrok: issue(decisionlog.AgentGrok)}
+	if got := invoke("--revoke-decision-token", child); got != "" {
+		t.Fatal("revoke printed to stdout")
+	}
+	if _, err := decisionlog.AuthenticateAgent(root, current); err == nil {
+		t.Fatal("revoked token authenticated")
+	}
+	for id, token := range others {
+		if got, err := decisionlog.AuthenticateAgent(root, token); err != nil || got != id {
+			t.Fatalf("revocation affected %s", id)
+		}
 	}
 }
