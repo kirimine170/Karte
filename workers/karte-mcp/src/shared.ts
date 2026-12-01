@@ -4,6 +4,12 @@ export interface Env {
   DRIVE_ID: string;
   DRIVE_ROOT_FOLDER_ID: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  WEB_SESSION_SECRET?: string;
+  WEB_HOST?: string;
+  WEB_ALLOWED_EMAILS?: string;
+  WEB_ALLOWED_DOMAINS?: string;
 }
 
 export const encode = (value: string) => new TextEncoder().encode(value);

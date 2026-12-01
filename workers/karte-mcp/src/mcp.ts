@@ -195,11 +195,12 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
   return { content: [{ type: "text", text }], ...(failure && { isError: true }) };
 }
 
-async function audit(db: D1Database, agent: string, operation: Operation | "write", status: string, count: number,
+export async function audit(db: D1Database, agent: string, operation: Operation | "write", status: string, count: number,
   code: string | null, path?: string, hash?: string, memberID?: string, selfDeclared: number | null = null) {
   const [correlation, actorHash] = await Promise.all([sha256(crypto.randomUUID()), sha256(agent)]);
   const event = await sha256([correlation, "tool", actorHash, operation, status, count, code ?? ""].join("\0"));
-  const values = [event, correlation, baseAgent(agent) === agent ? null : agent, actorHash, operation, status, count, code, now()];
+  const actorID = agent.startsWith("web:") || baseAgent(agent) !== agent ? agent : null;
+  const values = [event, correlation, actorID, actorHash, operation, status, count, code, now()];
   if (operation === "write") {
     await db.prepare(`INSERT INTO write_audit_events
       (audit_version, event_id, correlation_sha256, actor_type, actor_id, actor_id_sha256, operation,
