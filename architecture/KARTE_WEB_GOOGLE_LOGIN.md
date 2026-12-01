@@ -2,6 +2,8 @@
 
 ブラウザ版では，許可した人が `public` と `internal` の文書を探して読めます．MCP と同じ Worker に置き，同じ D1 と検索を使います．公開は今の Actions で行います．
 
+画面はデスクトップ版に合わせ，上にメニュー，左に文書の一覧，中央にプレビューを置いています．ブラウザ版は読むだけです．メニューで Light，Dark，High Contrast を選ぶと，同じブラウザに設定が残ります．
+
 1. Google Cloud で Karte 用のプロジェクトを開き，OAuth 同意画面を作ります．Google Workspace 組織内の人だけが使う場合は，「内部」を選びます．
 2. 「OAuth クライアント ID」を「ウェブ アプリケーション」で作ります．承認済みのリダイレクト URI に `https://karte.hacksick.com/auth/callback` を入れます．JavaScript 生成元の欄は空のままでかまいません．
 3. しずくの Mac で次のコマンドを実行します．前の2つには Google Cloud で発行した値を入れます．`WEB_SESSION_SECRET` は `openssl rand -base64 32` で作ります．値はチャットに貼らないでください．

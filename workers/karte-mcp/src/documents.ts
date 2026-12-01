@@ -66,14 +66,11 @@ function snippet(body: string, needles: string[]) {
   return value;
 }
 
-export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number) {
-  const diagnostics: [] = [];
-  if (!scope) return { status: "denied", results: [], diagnostics };
-  if (!scope.canonical) return { status: "ok", results: [], diagnostics };
+function ranking(scope: Scope, query: string) {
   const phrase = lower(trim(query));
   const tokens = [...new Set(phrase.split(/[\p{White_Space}\p{P}\p{S}]+/u).filter(Boolean))];
   const [where, params] = filter(scope);
-  const { results } = await db.prepare(`
+  const ranked = `
     WITH ranked AS MATERIALIZED (
       SELECT d.drive_file_id, d.doc_id,
         8 * (instr(title_lower, ?6) > 0) + 5 * (instr(tags_lower, ?6) > 0)
@@ -85,13 +82,47 @@ export async function search(db: D1Database, scope: Scope | undefined, query: st
       FROM docs d JOIN search_bodies b ON b.drive_file_id = d.drive_file_id
       WHERE ${where} AND ${uniqueID}
     )
+  `;
+  return { ranked, params: [...params, phrase, JSON.stringify(tokens)], needles: [phrase, ...tokens] };
+}
+
+type ListRow = Pick<Row, "doc_id" | "title" | "path" | "project" | "kind" | "sensitivity" | "updated_at">;
+const listFields = "d.doc_id, d.title, d.path, d.project, d.kind, d.sensitivity, d.updated_at";
+
+export async function listDocuments(db: D1Database, scope: Scope | undefined, query: string) {
+  if (!scope) return { status: "denied", results: [] };
+  if (!scope.canonical) return { status: "ok", results: [] };
+
+  if (query) {
+    const { ranked, params } = ranking(scope, query);
+    const { results } = await db.prepare(`${ranked}
+      SELECT ${listFields} FROM ranked JOIN docs d USING (drive_file_id)
+      WHERE score > 0 ORDER BY score DESC, d.doc_id LIMIT 20
+    `).bind(...params).all<ListRow>();
+    return { status: "ok", results };
+  }
+
+  const [where, params] = filter(scope);
+  const { results } = await db.prepare(`
+    SELECT ${listFields} FROM docs d WHERE ${where} AND ${uniqueID}
+    ORDER BY d.updated_at DESC, d.doc_id LIMIT 50
+  `).bind(...params).all<ListRow>();
+  return { status: "ok", results };
+}
+
+export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number) {
+  const diagnostics: [] = [];
+  if (!scope) return { status: "denied", results: [], diagnostics };
+  if (!scope.canonical) return { status: "ok", results: [], diagnostics };
+  const { ranked, params, needles } = ranking(scope, query);
+  const { results } = await db.prepare(`${ranked}
     SELECT ${fields}, score FROM docs
     JOIN (SELECT drive_file_id, score FROM ranked WHERE score > 0 ORDER BY score DESC, doc_id LIMIT ?8)
       USING (drive_file_id)
     ORDER BY score DESC, doc_id
-  `).bind(...params, phrase, JSON.stringify(tokens), topK).all<Row>();
+  `).bind(...params, topK).all<Row>();
   return { status: "ok", results: results.map(row => ({
-    ...metadata(row), snippet: snippet(row.body, [phrase, ...tokens]), score: row.score, provenance: provenance(row),
+    ...metadata(row), snippet: snippet(row.body, needles), score: row.score, provenance: provenance(row),
   })), diagnostics };
 }
 
