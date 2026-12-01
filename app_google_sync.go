@@ -37,6 +37,13 @@ func (a *App) SaveGoogleClientConfig(id, secret string) (googlesync.Status, erro
 	return a.GoogleAccountStatus()
 }
 
+func (a *App) ClearGoogleClientConfig() (googlesync.Status, error) {
+	if err := a.googleSession.ClearClientConfig(); err != nil {
+		return googlesync.Status{}, err
+	}
+	return a.GoogleAccountStatus()
+}
+
 func (a *App) googleGuidePath() string {
 	return filepath.Join(a.dataDir, ".mdsys", "google-guide-seen")
 }

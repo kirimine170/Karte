@@ -38,7 +38,7 @@ type Status struct {
 	Connected     bool   `json:"connected"`
 	Email         string `json:"email,omitempty"`
 	Configured    bool   `json:"configured"`
-	ClientSaved   bool   `json:"-"`
+	ClientSaved   bool   `json:"clientSaved"`
 	ClientStorage bool   `json:"clientStorage"`
 	ShowGuide     bool   `json:"showGuide"`
 	AccountError  string `json:"accountError,omitempty"`

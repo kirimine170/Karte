@@ -101,3 +101,49 @@ it('opens the same settings from candidate review and refreshes its login action
         decisions.remove();
     }
 });
+
+it('lets a user correct saved client settings after a failed sign-in', async () => {
+    const configured = { ...pending, configured: true, clientSaved: true, showGuide: false };
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue(configured),
+        SaveGoogleClientConfig: vi.fn().mockResolvedValue(configured),
+        SignInGoogle: vi.fn().mockRejectedValue(new Error('Googleのオフラインアクセスを許可できませんでした')),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    panel.querySelector('summary')!.click();
+    const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
+    const edit = panel.querySelector<HTMLButtonElement>('[data-google-edit]')!;
+    const signIn = panel.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
+    await vi.waitFor(() => expect(signIn.hidden).toBe(false));
+    expect(form.hidden).toBe(true);
+    expect(edit.hidden).toBe(false);
+    signIn.click();
+    await vi.waitFor(() => expect(panel.querySelector('[data-google-status]')!.textContent).toContain('許可できませんでした'));
+    expect(edit.hidden).toBe(false);
+    edit.click();
+    expect(form.hidden).toBe(false);
+    (form.elements.namedItem('clientId') as HTMLInputElement).value = 'corrected-id';
+    (form.elements.namedItem('clientSecret') as HTMLInputElement).value = 'corrected-secret';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(api.SaveGoogleClientConfig).toHaveBeenCalledWith('corrected-id', 'corrected-secret'));
+    await vi.waitFor(() => expect(form.hidden).toBe(true));
+});
+
+it('lets a user clear saved client settings', async () => {
+    const configured = { ...pending, configured: true, clientSaved: true, showGuide: false };
+    const cleared = { ...pending, configured: false, clientSaved: false, showGuide: false };
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue(configured),
+        ClearGoogleClientConfig: vi.fn().mockResolvedValue(cleared),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    panel.querySelector('summary')!.click();
+    const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
+    const clear = panel.querySelector<HTMLButtonElement>('[data-google-clear]')!;
+    await vi.waitFor(() => expect(clear.hidden).toBe(false));
+    expect(form.hidden).toBe(true);
+    clear.click();
+    await vi.waitFor(() => expect(api.ClearGoogleClientConfig).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(form.hidden).toBe(false));
+    expect(clear.hidden).toBe(true);
+});

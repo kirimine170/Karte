@@ -66,3 +66,28 @@ func TestDesktopSignInNeedsClientConfig(t *testing.T) {
 		t.Fatalf("status should allow sign-in after saving: %+v, %v", status, err)
 	}
 }
+
+func TestClearSavedClientConfig(t *testing.T) {
+	id, secret := defaultClientID, defaultClientSecret
+	t.Cleanup(func() { defaultClientID, defaultClientSecret = id, secret })
+	defaultClientID, defaultClientSecret = "built-id", "built-secret"
+	t.Setenv("KARTE_GOOGLE_CLIENT_ID", "")
+	t.Setenv("KARTE_GOOGLE_CLIENT_SECRET", "")
+	vault := &testCredentials{}
+	s := newDesktopSession(vault)
+	if err := s.SaveClientConfig(Config{"wrong-id", "wrong-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if s.config != (Config{"wrong-id", "wrong-secret"}) {
+		t.Fatalf("saved typo: %v", s.config)
+	}
+	if err := s.ClearClientConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if s.clientSaved || s.config != (Config{"built-id", "built-secret"}) {
+		t.Fatalf("cleared config: saved=%v config=%v", s.clientSaved, s.config)
+	}
+	if vault.data != nil {
+		t.Fatal("cleared store still has data")
+	}
+}

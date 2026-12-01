@@ -157,6 +157,10 @@ export function createBrowserApi() {
         async SignOutGoogle() {},
 
         async SaveGoogleClientConfig() {
+            return this.GoogleAccountStatus();
+        },
+
+        async ClearGoogleClientConfig() {
             throw new Error('Googleログインの設定はデスクトップアプリで保存できます．');
         },
 

@@ -89,3 +89,20 @@ func (s *Session) SaveClientConfig(config Config) error {
 	s.config = desktopConfig(config)
 	return nil
 }
+
+func (s *Session) ClearClientConfig() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clientStore == nil {
+		return errors.New("この環境ではGoogleログインの設定を削除できません．")
+	}
+	if err := s.clientStore.remove(); err != nil && !errors.Is(err, errMissingCredential) {
+		if errors.Is(err, errOSCredentialUnavailable) {
+			return errors.New("このOSではGoogleログインの設定を安全に削除できません．")
+		}
+		return errors.New("Googleログインの設定をOSの保管場所から削除できませんでした．")
+	}
+	s.clientSaved = false
+	s.config = desktopConfig(Config{})
+	return nil
+}
