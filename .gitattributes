@@ -6,3 +6,8 @@ testdata/worker-experiment-v1/** text eol=lf
 
 # Generated assets must match the pinned renderer module byte for byte．
 frontend/public/postlab-renderer/** text eol=lf
+
+# The Go and Worker parity tests hash the exact Markdown bytes.
+scripts/unix/testdata/synthetic-workspace/content/** text eol=lf
+workers/karte-mcp/test/fixtures/workspace/content/** text eol=lf
+workers/karte-mcp/test/golden/*.json text eol=lf

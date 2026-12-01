@@ -1,0 +1,47 @@
+name: Karte MCP Worker
+
+on:
+  pull_request:
+    paths: &paths
+      - 'workers/karte-mcp/**'
+      - 'internal/contextcore/**'
+      - 'internal/frontmatter/**'
+      - 'internal/decisionlog/**'
+      - 'internal/canonical/**'
+      - 'scripts/unix/testdata/synthetic-workspace/**'
+      - '.gitattributes'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/worker-karte-mcp.yml'
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/karte-mcp
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: workers/karte-mcp/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -run '^TestWorkerParity$' ./internal/contextcore/mcp

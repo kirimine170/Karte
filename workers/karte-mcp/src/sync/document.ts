@@ -1,0 +1,58 @@
+import { parse } from "yaml";
+import { levels, projectPattern } from "../policy";
+import { decode, lower, normalize, now, object, sha256, strings, trim } from "../shared";
+import type { DriveFile } from "../drive/access";
+
+export const reservedID = /^decision-[a-f0-9]{64}$/;
+
+function frontmatter(source: string) {
+  const match = /^---[\t\n\f\r ]*\n([\s\S]*?)\n---[\t\n\f\r ]*(?:\n|$)/.exec(source);
+  if (!match) return;
+  try {
+    const data: unknown = parse(match[1].replace(/(\w+):(".*?")/g, "$1: $2"), {
+      merge: true,
+      customTags: ["timestamp"],
+      logLevel: "silent",
+      maxAliasCount: 25,
+    });
+    if (object(data)) return { data, body: source.slice(match[0].length) };
+  } catch {
+    return;
+  }
+}
+
+const text = (value: unknown) => typeof value === "string" ? value : "";
+
+export async function documentWrites(db: D1Database, file: DriveFile, path: string, bytes: ArrayBuffer, generation: number) {
+  const source = decode(bytes);
+  const parts = path.split("/");
+  const name = parts[parts.length - 1];
+  if (name.startsWith("ephy-v2-") || source.includes("runtime_record:") || source.includes("karte-v2:item")) return "v2_record_excluded";
+  const parsed = frontmatter(source);
+  if (!parsed) return "invalid_frontmatter";
+  const { data, body } = parsed;
+  if (data.tags != null && typeof data.tags !== "string" && !strings(data.tags)) return "invalid_frontmatter";
+  const id = trim(text(data.doc_id));
+  if (!id) return "missing_doc_id";
+  if (reservedID.test(id)) return "reserved_doc_id";
+  const projectPath = parts.length >= 5 && parts[1] === "projects";
+  const project = normalize(text(data.project)) || (projectPath ? lower(parts[2]) : "legacy");
+  const kind = normalize(text(data.kind)) || (projectPath ? lower(parts[3]) : "note");
+  if (!projectPattern.test(project) || !trim(kind)) return "invalid_classification";
+  const sensitivity = normalize(text(data.sensitivity)) || "internal";
+  if (!levels.includes(sensitivity)) return "invalid_sensitivity";
+  const title = trim(text(data.title)) || name.slice(0, -3);
+  const tagText = Array.isArray(data.tags) ? data.tags.join(",") : text(data.tags);
+  const tags = [...new Set(tagText.split(",").map(tag => trim(tag.replace(/\p{White_Space}+/gu, " "))).filter(Boolean))];
+  const updated = new Date(file.modifiedTime ?? 0).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return [
+    db.prepare(`INSERT OR REPLACE INTO docs
+      (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
+       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(file.id, path, id, title, project, kind, sensitivity, JSON.stringify(tags), updated, await sha256(bytes),
+        file.md5Checksum ?? "", bytes.byteLength, body, lower(title), lower(tags.join(" ")),
+        JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation),
+    db.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(file.id, lower(body)),
+  ];
+}
