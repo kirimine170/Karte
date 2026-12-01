@@ -49,6 +49,10 @@ export async function sync(db: D1Database, drive: DriveAccess, root: string, bud
 
 class SyncError extends Error {}
 
+function accessLost(error: unknown) {
+  return error instanceof DriveError && [403, 404].includes(error.status);
+}
+
 class SyncRun {
   constructor(private db: D1Database, private drive: DriveAccess, private root: string, private budget: Budget) {}
 
@@ -60,19 +64,15 @@ class SyncRun {
     let state = (await this.sql("SELECT * FROM sync_state").first<State>())!;
     if (!state.scanning && (state.rebuild || !state.page_token || !state.last_scan_at ||
         Date.now() - Date.parse(state.last_scan_at) >= weekly)) {
-      const token = await this.drive.startToken();
-      if (!token) throw new SyncError("Missing Drive start page token");
+      let token;
       try {
-        const folder = await this.drive.file(this.root);
-        if (folder.trashed || folder.mimeType !== folderMime) {
-          throw new SyncError("Drive root is not an active folder");
-        }
+        token = await this.drive.startToken();
       } catch (error) {
-        if (error instanceof SyncError || error instanceof DriveError && [403, 404].includes(error.status)) {
-          await this.clearRoot();
-        }
+        if (accessLost(error)) await this.checkRoot();
         throw error;
       }
+      if (!token) throw new SyncError("Missing Drive start page token");
+      await this.checkRoot();
       await this.db.batch([
         this.sql("DELETE FROM folders"), this.sql("DELETE FROM scan_queue"), this.sql("DELETE FROM pending_files"),
         this.sql("INSERT INTO folders VALUES (?, 'content')", this.root),
@@ -113,7 +113,7 @@ class SyncRun {
     try {
       page = await this.drive.children(folder.folder_id, folder.page_token ?? undefined);
     } catch (error) {
-      if (folder.folder_id === this.root && error instanceof DriveError && [403, 404].includes(error.status)) {
+      if (folder.folder_id === this.root && accessLost(error)) {
         await this.clearRoot();
       }
       if (!(error instanceof DriveError) || error.status !== 404 || folder.folder_id === this.root) throw error;
@@ -159,6 +159,7 @@ class SyncRun {
       if (error instanceof DriveError && error.status === 410) {
         await this.sql("UPDATE sync_state SET rebuild = 1").run();
       }
+      if (accessLost(error)) await this.checkRoot();
       throw error;
     }
     const next = page.nextPageToken ?? page.newStartPageToken;
@@ -187,6 +188,20 @@ class SyncRun {
       } else await this.db.batch(this.remove(id));
     }
     await this.sql("UPDATE sync_state SET page_token = ?", next).run();
+  }
+
+  private async checkRoot() {
+    let folder;
+    try {
+      folder = await this.drive.file(this.root);
+    } catch (error) {
+      if (accessLost(error)) await this.clearRoot();
+      throw error;
+    }
+    if (folder.trashed || folder.mimeType !== folderMime) {
+      await this.clearRoot();
+      throw new SyncError("Drive root is not an active folder");
+    }
   }
 
   private async clearRoot() {

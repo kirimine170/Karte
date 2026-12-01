@@ -228,6 +228,79 @@ test("scans in pages, resumes downloads, and applies Drive changes", async () =>
   expect(await paths()).not.toContain("content/new.md");
 });
 
+test("clears the index when both changes and the root return 403, then rebuilds it", async () => {
+  const drive = new FakeDrive();
+  drive.put("alpha", "---\ndoc_id: alpha\nproject: agents\n---\n\nSynthetic body");
+  drive.put("invalid", "Missing frontmatter");
+  await drive.tick();
+
+  const token = await issue();
+  const call = async (name: string, args: object) => {
+    const response = await send(rpc("tools/call", { name, arguments: args }), token);
+    const { result } = await response.json<{ result: { content: { text: string }[] } }>();
+    return JSON.parse(result.content[0].text);
+  };
+  const search = () => call("karte_search", { query: "Synthetic" });
+  const read = () => call("karte_read", { doc_id: "alpha" });
+  expect((await search()).results).toHaveLength(1);
+  expect((await read()).status).toBe("ok");
+  expect(await env.DB.prepare("SELECT code FROM sync_diagnostics").first("code")).toBe("invalid_frontmatter");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO scan_queue (folder_id, path) VALUES ('root', 'content')"),
+    env.DB.prepare("INSERT INTO pending_files (id, path) VALUES ('partial', 'content/partial.md')"),
+    env.DB.prepare("INSERT INTO file_chunks VALUES ('partial', 0, X'6162')"),
+  ]);
+
+  vi.spyOn(drive, "changes").mockRejectedValueOnce(new DriveError(403));
+  const rootFile = vi.spyOn(drive, "file").mockRejectedValueOnce(new DriveError(403));
+  await drive.tick();
+  expect(rootFile).toHaveBeenCalledWith(root);
+  expect((await search()).results).toEqual([]);
+  expect((await read()).status).toBe("denied");
+  for (const table of ["docs", "search_bodies", "folders", "scan_queue", "pending_files", "file_chunks", "sync_diagnostics"]) {
+    expect(await env.DB.prepare(`SELECT 1 FROM ${table} LIMIT 1`).first(), table).toBeNull();
+  }
+  expect((await state())?.last_error).toBe("Drive API returned HTTP 403");
+
+  await drive.tick();
+  expect(drive.starts).toBe(2);
+  expect((await search()).results).toHaveLength(1);
+  expect((await read()).status).toBe("ok");
+});
+
+test("clears the index when the weekly start token and the root return 404", async () => {
+  const drive = new FakeDrive();
+  drive.put("alpha", markdown("alpha"));
+  await drive.tick();
+  expect(await paths()).toEqual(["content/alpha.md"]);
+  await env.DB.prepare("UPDATE sync_state SET last_scan_at = '2000-01-01T00:00:00Z'").run();
+
+  const start = vi.spyOn(drive, "startToken").mockRejectedValueOnce(new DriveError(404));
+  const rootFile = vi.spyOn(drive, "file").mockRejectedValueOnce(new DriveError(404));
+  await drive.tick();
+  expect(start).toHaveBeenCalledOnce();
+  expect(rootFile).toHaveBeenCalledExactlyOnceWith(root);
+  expect(await paths()).toEqual([]);
+  expect((await state())?.last_error).toBe("Drive API returned HTTP 404");
+});
+
+test.each([
+  { status: 403, checksRoot: true },
+  { status: 503, checksRoot: false },
+])("keeps the index when changes returns $status and the root is available", async ({ status, checksRoot }) => {
+  const drive = new FakeDrive();
+  drive.put("alpha", markdown("alpha"));
+  await drive.tick();
+
+  vi.spyOn(drive, "changes").mockRejectedValueOnce(new DriveError(status));
+  const rootFile = vi.spyOn(drive, "file");
+  await drive.tick();
+  expect(rootFile).toHaveBeenCalledTimes(checksRoot ? 1 : 0);
+  if (checksRoot) expect(rootFile).toHaveBeenCalledWith(root);
+  expect(await paths()).toEqual(["content/alpha.md"]);
+  expect((await state())?.last_error).toBe(`Drive API returned HTTP ${status}`);
+});
+
 test("signs a Drive JWT using an RSA key generated in the test", async () => {
   const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) };
   const { privateKey, publicKey } = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]) as CryptoKeyPair;
