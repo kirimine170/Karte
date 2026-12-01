@@ -218,6 +218,9 @@ jobs:
           fi
 
       - name: Build application
+        env:
+          KARTE_GOOGLE_CLIENT_ID: ${{ github.ref == 'refs/heads/main' && secrets.KARTE_GOOGLE_CLIENT_ID || '' }}
+          KARTE_GOOGLE_CLIENT_SECRET: ${{ github.ref == 'refs/heads/main' && secrets.KARTE_GOOGLE_CLIENT_SECRET || '' }}
         run: go run ./cmd/buildmatrix --targets ${{ matrix.target }} --clean
 
       - name: Verify MCP executable in artifact
