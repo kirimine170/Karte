@@ -97,8 +97,9 @@ export async function callback(request: Request, url: URL, config: Config) {
   const code = url.searchParams.get("code");
   if (!pending || !code || url.searchParams.has("error") || pending.state !== url.searchParams.get("state") ||
       typeof pending.nonce !== "string" || typeof pending.verifier !== "string") return;
+  // Manual mode works on this Workers runtime and keeps credentials off redirect targets.
   const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "manual",
     body: new URLSearchParams({
       grant_type: "authorization_code", code, client_id: config.clientId, client_secret: config.clientSecret,
       redirect_uri: config.redirectUri, code_verifier: pending.verifier,
