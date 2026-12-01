@@ -9,11 +9,13 @@
 | `karte_write_report` | トークンに結びついたメンバーの日報を書く |
 | `karte_write_note` | トークンに結びついたメンバーのメモを書く |
 
-書き込みには policy の `write` と，トークンに結びついたメンバー ID が必要です。既存の文書を更新するときは，現在の `sha256` を `base_sha256` に指定します。
+書き込みには policy の `write` と，`KT-0004` の形の `member_id` が必要です。トークンに結びついた ID があれば，同じ ID を指定します。共用トークンでは自己申告になり，監査と文書の `self_declared` に残ります。D1 に名簿がある場合は，名簿にある ID だけが書けます。既存の文書を更新するときは，現在の `sha256` を `base_sha256` に指定します。
 
 - `src/drive/` はサービスアカウントで Drive を読み書きします。同期と書き込みは `DriveAccess` を通して Drive に接続します。
 - `src/sync/` は1分ごとの cron で取り込みを進めます。最初と7日ごとに全体を調べ、ふだんは Drive の変更を1ページずつ読みます。
 - `DB` は文書、索引、トークンのハッシュ、policy、同期の状態を持ちます。`AUDIT` は検索，読み取り，書き込みの記録を持ちます。
+
+Worker の書き込み引数は `member_id` です。Go 版の日報では `member` を使います。
 
 ## ローカルで試す
 
@@ -28,7 +30,7 @@ npx wrangler d1 migrations apply AUDIT --local
 npx wrangler dev
 ```
 
-初期 policy ではすべての agent を拒否します。合成 policy の SQL は `node scripts/put-policy.mjs test/fixtures/workspace/.mdsys/context/v1/policy.json` で作れます。発行、取り消し、policy 設定のスクリプトは既定で SQL を表示します。ローカルで使う場合は、表示された SQL を `npx wrangler d1 execute DB --local --command '<SQL>'` に渡します。
+初期 policy ではすべての agent を拒否します。合成 policy の SQL は `node scripts/put-policy.mjs test/fixtures/workspace/.mdsys/context/v1/policy.json` で作れます。名簿の SQL は `node scripts/put-members.mjs KT-0001 KT-0002` で作れます。発行、取り消し、policy と名簿の設定スクリプトは既定で SQL を表示します。ローカルで使う場合は、表示された SQL を `npx wrangler d1 execute DB --local --command '<SQL>'` に渡します。
 
 `node scripts/issue-token.mjs agent:grok:synthetic` はトークンを一度表示し、SQL にはハッシュだけを含めます。再発行すると以前のトークンは使えなくなります。`node scripts/revoke-token.mjs agent:grok:synthetic` は取り消しの SQL を出します。`--apply` を付けると設定済みのリモート D1 に SQL を適用します。
 
