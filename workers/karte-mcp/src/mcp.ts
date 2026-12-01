@@ -174,6 +174,8 @@ async function call(env: Env, agent: string, grant: Grant, operation: Operation,
 
 async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind, args: unknown, invalid?: string) {
   let path: string | undefined;
+  const memberID = invalid ? undefined : (args as WriteArgs).member_id;
+  const selfDeclared = memberID === undefined ? null : Number(member === null);
   let payload;
   let failure: WriteError | undefined;
   try {
@@ -184,21 +186,26 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
     payload = failure.payload();
   }
   try {
-    await audit(env.AUDIT, agent, "write", payload.status, failure ? 0 : 1, failure?.code ?? null, path, payload.sha256);
+    await audit(env.AUDIT, agent, "write", payload.status, failure ? 0 : 1, failure?.code ?? null,
+      path, payload.sha256, memberID, selfDeclared);
   } catch {
     return { content: [{ type: "text", text: "processing failed" }], isError: true };
   }
-  return { content: [{ type: "text", text: JSON.stringify(payload) }], ...(failure && { isError: true }) };
+  const text = invalid === "member_id: required" ? `invalid arguments: ${invalid}` : JSON.stringify(payload);
+  return { content: [{ type: "text", text }], ...(failure && { isError: true }) };
 }
 
 async function audit(db: D1Database, agent: string, operation: Operation | "write", status: string, count: number,
-  code: string | null, path?: string, hash?: string) {
+  code: string | null, path?: string, hash?: string, memberID?: string, selfDeclared: number | null = null) {
   const [correlation, actorHash] = await Promise.all([sha256(crypto.randomUUID()), sha256(agent)]);
   const event = await sha256([correlation, "tool", actorHash, operation, status, count, code ?? ""].join("\0"));
   const values = [event, correlation, baseAgent(agent) === agent ? null : agent, actorHash, operation, status, count, code, now()];
   if (operation === "write") {
-    await db.prepare("INSERT INTO write_audit_events VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(...values, path ?? null, hash ?? null).run();
+    await db.prepare(`INSERT INTO write_audit_events
+      (audit_version, event_id, correlation_sha256, actor_type, actor_id, actor_id_sha256, operation,
+       status, result_count, error_code, recorded_at, path, sha256, member_id, self_declared)
+      VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(...values, path ?? null, hash ?? null, memberID ?? null, selfDeclared).run();
   } else {
     await db.prepare("INSERT INTO audit_events VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?)")
       .bind(...values).run();
