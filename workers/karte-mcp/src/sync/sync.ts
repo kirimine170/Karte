@@ -1,5 +1,6 @@
 import { Budget, DriveError, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
 import { lower, now } from "../shared";
+import { errorReason } from "./errors";
 import { documentWrites } from "./document";
 
 export const maxFileBytes = 1_900_000;
@@ -39,8 +40,9 @@ export async function sync(db: D1Database, drive: DriveAccess, root: string, bud
     await new SyncRun(db, drive, root, budget).run();
     await db.prepare("UPDATE sync_state SET failures = 0, last_error = NULL WHERE lease = ?").bind(lease).run();
   } catch (error) {
-    const message = error instanceof DriveError ? error.message :
-      error instanceof SyncError ? error.message : "Sync failed";
+    const message = error instanceof DriveError || error instanceof SyncError ? error.message :
+      `Sync failed: ${errorReason(error)}`.slice(0, 200);
+    console.error(message);
     await db.prepare("UPDATE sync_state SET failures = failures + 1, last_error = ? WHERE lease = ?")
       .bind(message, lease).run();
   } finally {
@@ -170,7 +172,12 @@ class SyncRun {
     const next = page.nextPageToken ?? page.newStartPageToken;
     if (!next) throw new SyncError("Missing Drive changes page token");
     // Apply changes before advancing the cursor. Retrying a page is safe.
-    for (const { fileId: id, file, removed } of page.changes ?? []) {
+    for (const { changeType, fileId: id, file, removed } of page.changes ?? []) {
+      if (changeType === "drive") {
+        if (removed) await this.checkRoot();
+        continue;
+      }
+      if (typeof id !== "string" || !id) continue;
       const path = !removed && file ? await this.pathFor(file) : undefined;
       const before = await this.sql("SELECT path FROM folders WHERE id = ?", id).first<string>("path");
       if (id === this.root) {
@@ -233,14 +240,18 @@ class SyncRun {
       try {
         await this.ingestFile(pending, generation);
       } catch (error) {
-        if (!(error instanceof DriveError) || ![403, 404].includes(error.status)) throw error;
-        if (error.status === 404) {
+        if (error instanceof DriveError && [401, 429].includes(error.status)) throw error;
+        if (error instanceof DriveError && error.status === 404) {
           await this.db.batch(this.remove(pending.id));
-        } else {
+        } else if (error instanceof DriveError && error.status === 403) {
           // A file can be inaccessible even while the folder is visible.
           // Remove the old copy and let the next scan or change retry it.
           await this.diagnostic(pending, pending.path, generation, "drive_file_forbidden");
-          failure = error;
+          failure ??= error;
+        } else {
+          // Retry behind the other files, retaining any saved download chunks.
+          await this.sql("UPDATE pending_files SET seq = (SELECT max(seq) + 1 FROM pending_files) WHERE id = ?", pending.id).run();
+          failure ??= error instanceof Error ? error : new SyncError("Document indexing failed");
         }
       }
     }
@@ -264,10 +275,15 @@ class SyncRun {
       return;
     }
 
+    const modified = new Date(file.modifiedTime ?? 0);
+    if (!Number.isFinite(modified.getTime())) {
+      await this.diagnostic(pending, path, generation, "invalid_modified_time");
+      return;
+    }
     const unchanged = file.md5Checksum && await this.sql(
       "SELECT 1 FROM docs WHERE drive_file_id = ? AND md5 = ? AND path = ?", file.id, file.md5Checksum, path).first();
     if (unchanged) {
-      const updated = new Date(file.modifiedTime ?? 0).toISOString().replace(/\.\d{3}Z$/, "Z");
+      const updated = modified.toISOString().replace(/\.\d{3}Z$/, "Z");
       await this.db.batch([
         this.sql("UPDATE docs SET updated_at = ?, scan_generation = ?, indexed_at = ? WHERE drive_file_id = ?", updated, generation, now(), file.id),
         this.sql("DELETE FROM pending_files WHERE id = ?", file.id),

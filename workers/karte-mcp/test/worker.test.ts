@@ -3,9 +3,10 @@ import { env as bindings } from "cloudflare:workers";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile } from "../src/drive/access";
 import { assertion, ServiceAccountDrive } from "../src/drive/service-account";
+import worker from "../src/index";
 import { mcp } from "../src/mcp";
 import { decode, encode, sha256, type Env } from "../src/shared";
-import { frontmatter } from "../src/sync/document";
+import { documentWrites, frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
 import grokPolicy from "../examples/policy.grok-bots.json";
 import policy from "./fixtures/workspace/.mdsys/context/v1/policy.json";
@@ -373,16 +374,22 @@ test("uses a cached token and validates shared Drive requests and media ranges",
     const drive = new ServiceAccountDrive({ ...env, DRIVE_ID: "synthetic-drive" }, budget);
     expect(await drive.children("folder", "page")).toEqual({ files: [] });
     expect(new TextDecoder().decode(await drive.download("file", 4, 3, 8))).toBe("abc");
+    fetcher.mockImplementationOnce(async (url, init) => {
+      expect(new URL(url).searchParams.get("alt")).toBe("media");
+      expect(new Headers(init.headers).has("Range")).toBe(false);
+      return new Response("abc");
+    });
+    expect(new TextDecoder().decode(await drive.download("file", 0, 3, 3))).toBe("abc");
     fetcher.mockResolvedValueOnce(new Response("abcdef", { status: 200 }));
     await expect(drive.download("file", 4, 3, 8)).rejects.toThrow("range mismatch");
     fetcher.mockResolvedValueOnce(new Response(null, {
       status: 302, headers: { Location: "https://redirect-target.invalid" },
     }));
     await expect(drive.startToken()).rejects.toThrow("Drive API returned HTTP 302");
-    expect(budget.requests).toBe(16);
+    expect(budget.requests).toBe(15);
     budget.requests = 0;
     await expect(drive.startToken()).rejects.toThrow("request budget exhausted");
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(5);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -548,7 +555,19 @@ async function mockDrive(drive: FakeDrive) {
       expect(mimeType).toBe(folderMime);
       return Response.json(await drive.createFolder(parents[0], name));
     }
-    if (searchParams.get("alt") === "media") return new Response(drive.bodies.get(id));
+    if (pathname === "/drive/v3/changes") {
+      expect(searchParams.get("driveId")).toBe(env.DRIVE_ID);
+      expect(searchParams.get("includeItemsFromAllDrives")).toBe("true");
+      const page = await drive.changes(searchParams.get("pageToken")!);
+      if (!searchParams.get("fields")?.includes("changeType")) {
+        page.changes = page.changes?.map(change => change.changeType === "drive" ? {} : change);
+      }
+      return Response.json(page);
+    }
+    if (searchParams.get("alt") === "media") {
+      const bytes = drive.bodies.get(id)!;
+      return new Response(await drive.download(id, 0, bytes.length));
+    }
     if (id) return Response.json(await drive.file(id));
     const match = /^'([^']+)' in parents and trashed = false and name = '([^']+)'$/.exec(searchParams.get("q") ?? "");
     expect(match).not.toBeNull();
@@ -759,4 +778,95 @@ test("upgrades an M1 database without discarding the existing index or token", a
   expect(await env.DB.prepare("SELECT root_id FROM sync_state").first("root_id")).toBe(root);
   expect(await env.DB.prepare("SELECT id FROM folders WHERE path = 'content'").first("id")).toBe(root);
   expect((await send(rpc("ping"), token)).status).toBe(200);
+});
+
+test("syncs a written note after an M1 upgrade and advances past a shared drive change", async () => {
+  await reset();
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS.slice(0, 1));
+  await applyD1Migrations(env.AUDIT, env.AUDIT_MIGRATIONS.slice(0, 1));
+  await env.DB.prepare("INSERT INTO folders VALUES (?, 'content')").bind(root).run();
+  await env.DB.prepare("UPDATE sync_state SET generation = 1, rebuild = 0, page_token = 'm1', last_scan_at = ?")
+    .bind(new Date().toISOString()).run();
+  const drive = new FakeDrive();
+  drive.put("m1-doc", markdown("m1-doc"));
+  const oldWrites = await documentWrites(env.DB, drive.files.get("m1-doc")!, "content/m1-doc.md",
+    drive.bodies.get("m1-doc")!.buffer, 1);
+  if (typeof oldWrites === "string") throw new Error(oldWrites);
+  await env.DB.batch(oldWrites);
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS);
+  await applyD1Migrations(env.AUDIT, env.AUDIT_MIGRATIONS);
+  expect(await env.DB.prepare("PRAGMA foreign_keys").first("foreign_keys")).toBe(1);
+
+  const call = await writer();
+  const fetcher = await mockDrive(drive);
+  try {
+    const { failed, value: note } = await call(writeNote, { member_id: member, slug: "cron-test", content: "Before cron" });
+    expect(failed).toBe(false);
+    const file = [...drive.files.values()].find(file => file.name === "cron-test.md")!;
+    drive.put(file.id, markdown(note.doc_id, "Refreshed by cron"), file.parents![0], file.name);
+    const changes = [...drive.files.values()].filter(file => file.id !== "m1-doc").map(file => ({ fileId: file.id, file }));
+    drive.page = { newStartPageToken: "after-note", changes: [{ changeType: "drive" }, ...changes] };
+    const cronEnv = { ...env, DRIVE_ROOT_FOLDER_ID: root };
+    await worker.scheduled({} as ScheduledController, cronEnv);
+    expect(await state()).toMatchObject({ generation: 1, scanning: 0, failures: 0, last_error: null });
+    const changesURL = fetcher.mock.calls.map(([url]) => new URL(url)).find(url => url.pathname === "/drive/v3/changes");
+    expect(changesURL?.searchParams.get("pageSize")).toBe("5");
+    expect(changesURL?.searchParams.get("fields")).toContain("changes(changeType,fileId,");
+    expect((await call("karte_read", { doc_id: "m1-doc" })).value.document.body).toBe("Synthetic body\n");
+    expect(await env.DB.prepare("SELECT page_token, rebuild FROM sync_state").first())
+      .toEqual({ page_token: "after-note", rebuild: 0 });
+    expect((await call("karte_search", { query: "Refreshed by cron" })).value.results)
+      .toEqual([expect.objectContaining({ doc_id: note.doc_id, relative_path: note.relative_path })]);
+    expect((await call("karte_read", { doc_id: note.doc_id })).value.document.body).toBe("Refreshed by cron\n");
+
+    const downloads = drive.downloads.length;
+    drive.files.get(file.id)!.modifiedTime = "2026-12-01T01:00:00Z";
+    drive.page = { newStartPageToken: "after-touch", changes: [{}, { fileId: file.id, file: drive.files.get(file.id) }] };
+    await worker.scheduled({} as ScheduledController, cronEnv);
+    expect((await state())?.failures).toBe(0);
+    expect(drive.downloads).toHaveLength(downloads);
+    expect((await call("karte_read", { doc_id: note.doc_id })).value.document.updated_at).toBe("2026-12-01T01:00:00Z");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("indexes the other queued files and records a safe reason when a file fails", async () => {
+  const drive = new FakeDrive();
+  for (const id of ["bad", "one", "two", "three", "four", "five"]) drive.put(id, markdown(id));
+  const download = drive.download.bind(drive);
+  const failing = vi.spyOn(drive, "download").mockImplementation(async (id, offset, length) => {
+    if (id === "bad") {
+      throw new Error("D1_ERROR: UNIQUE constraint failed: search_bodies.drive_file_id https://example.invalid/?token=synthetic");
+    }
+    return download(id, offset, length);
+  });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await drive.tick();
+    expect(await paths()).toEqual(["content/four.md", "content/one.md", "content/three.md", "content/two.md"]);
+    expect(await env.DB.prepare("SELECT id FROM pending_files ORDER BY seq").all()).toMatchObject({
+      results: [{ id: "five" }, { id: "bad" }],
+    });
+    const reason = "Sync failed: D1 UNIQUE constraint failed";
+    expect(await state()).toMatchObject({ failures: 1, last_error: reason });
+    expect(logged.mock.calls).toEqual([[reason]]);
+    failing.mockRestore();
+    await drive.tick();
+    expect(await paths()).toHaveLength(6);
+    expect(await state()).toMatchObject({ scanning: 0, failures: 0, last_error: null });
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+test("logs a safe reason when the sync state table is unavailable", async () => {
+  await env.DB.prepare("DROP TABLE sync_state").run();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await worker.scheduled({} as ScheduledController, env);
+    expect(logged.mock.calls).toEqual([["Could not access sync state: D1 schema mismatch"]]);
+  } finally {
+    logged.mockRestore();
+  }
 });

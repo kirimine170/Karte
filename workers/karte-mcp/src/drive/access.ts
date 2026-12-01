@@ -19,7 +19,7 @@ export interface FilesPage {
 }
 
 export interface ChangesPage {
-  changes?: { fileId: string; removed?: boolean; file?: DriveFile }[];
+  changes?: { changeType?: string; fileId?: string; removed?: boolean; file?: DriveFile }[];
   nextPageToken?: string;
   newStartPageToken?: string;
 }
