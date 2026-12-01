@@ -1,0 +1,17 @@
+{
+  "name": "karte-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "workers_dev": true,
+  "d1_databases": [
+    // Replace these placeholders with the IDs of the two D1 databases.
+    { "binding": "DB", "database_name": "karte-docs", "database_id": "REPLACE_WITH_DOCS_ID", "migrations_dir": "migrations" },
+    { "binding": "AUDIT", "database_name": "karte-audit", "database_id": "REPLACE_WITH_AUDIT_ID", "migrations_dir": "migrations-audit" }
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  // GOOGLE_SERVICE_ACCOUNT_JSON is a Worker secret.
+  "vars": {
+    "DRIVE_ID": "REPLACE_WITH_DRIVE_ID",
+    "DRIVE_ROOT_FOLDER_ID": "REPLACE_WITH_M1_TEST_FOLDER_ID"
+  }
+}

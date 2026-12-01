@@ -1,0 +1,24 @@
+{
+  "protocol_version": "1.0",
+  "actors": {
+    "agent:grok": {
+      "sensitivity_ceiling": "internal",
+      "projects": ["agents"],
+      "denied_tags": ["BLOCKED"],
+      "provenance_types": ["canonical"],
+      "capabilities": ["search", "read"]
+    },
+    "agent:muse": {
+      "sensitivity_ceiling": "confidential",
+      "projects": ["*"],
+      "allowed_tags": ["TEAM"],
+      "capabilities": ["search"]
+    },
+    "agent:muse:nomatch": {
+      "sensitivity_ceiling": "restricted",
+      "projects": ["*"],
+      "provenance_types": [],
+      "capabilities": ["search", "read"]
+    }
+  }
+}

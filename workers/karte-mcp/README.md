@@ -1,0 +1,50 @@
+# Karte MCP Worker（M1）
+
+共有ドライブの `M1-test` にある合成 Markdown を D1 に取り込みます。認証した agent は、policy が許す文書を `POST /mcp` の `karte_search` と `karte_read` で参照できます。
+
+- `src/drive/` はサービスアカウントで Drive を読みます。同期は `DriveAccess` を通して Drive に接続します。
+- `src/sync/` は1分ごとの cron で取り込みを進めます。最初と7日ごとに全体を調べ、ふだんは Drive の変更を1ページずつ読みます。
+- `DB` は文書、索引、トークンのハッシュ、policy、同期の状態を持ちます。`AUDIT` は検索と読み取りの記録を持ちます。
+
+## ローカルで試す
+
+Node.js の LTS を使い、このディレクトリで実行します。テストはローカルの D1 と偽の Drive を使います。
+
+```sh
+npm ci
+npm run typecheck
+npm test
+npx wrangler d1 migrations apply DB --local
+npx wrangler d1 migrations apply AUDIT --local
+npx wrangler dev
+```
+
+初期 policy ではすべての agent を拒否します。合成 policy の SQL は `node scripts/put-policy.mjs test/fixtures/workspace/.mdsys/context/v1/policy.json` で作れます。発行、取り消し、policy 設定のスクリプトは既定で SQL を表示します。ローカルで使う場合は、表示された SQL を `npx wrangler d1 execute DB --local --command '<SQL>'` に渡します。
+
+`node scripts/issue-token.mjs agent:grok:synthetic` はトークンを一度表示し、SQL にはハッシュだけを含めます。再発行すると以前のトークンは使えなくなります。`node scripts/revoke-token.mjs agent:grok:synthetic` は取り消しの SQL を出します。`--apply` を付けると設定済みのリモート D1 に SQL を適用します。
+
+同期の続きや失敗は `DB` で確認できます。
+
+```sql
+SELECT page_token, scanning, rebuild, generation, last_scan_at, failures, last_error
+FROM sync_state;
+SELECT path, code FROM sync_diagnostics ORDER BY path;
+```
+
+## Go 版の期待値を更新する
+
+リポジトリのルートで実行します。Go 版は合成文書の更新時刻を固定して HTTP で問い合わせに答えます。Worker のテストは同じ文書を偽の Drive から同期し、同じ問い合わせの結果を比較します。
+
+```sh
+UPDATE_WORKER_GOLDEN=1 go test -run '^TestWorkerParity$' ./internal/contextcore/mcp
+```
+
+## 設定
+
+| 名前 | 用途 |
+| --- | --- |
+| `DB` | 文書と同期用の D1。マイグレーションは `migrations/` |
+| `AUDIT` | 監査用の D1。マイグレーションは `migrations-audit/` |
+| `DRIVE_ID` | 共有ドライブの ID |
+| `DRIVE_ROOT_FOLDER_ID` | 共有ドライブにある `M1-test` フォルダの ID。このフォルダが `content/` に当たります |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | 読み取り用サービスアカウントの JSON を入れる Worker secret |
