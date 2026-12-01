@@ -35,7 +35,7 @@ main にマージすると自動で公開されます．公開しても，下の
 - [ ] Run workflow（`main`）を押す．最後の確認で `https://karte.hacksick.com/mcp` が 401 を返せば成功です．
 - [ ] 成功したら，variable `KARTE_MCP_URL` を `https://karte.hacksick.com/mcp` に変える．`workers.dev` の URL も残るので，今のコネクタは止まりません．
 
-## 4. policy を入れる（手元の Mac）
+## 4. policy と名簿を入れる（手元の Mac）
 
 Karte の作業フォルダで，`workers/karte-mcp` に入ります．`wrangler.jsonc` の D1 と Drive の ID は，手元だけで本物に書き換えておきます（M1 のときと同じ）．
 
@@ -44,50 +44,43 @@ cd workers/karte-mcp
 npx wrangler login
 npx wrangler whoami
 node scripts/put-policy.mjs examples/policy.grok-bots.json --apply
+node scripts/put-members.mjs KT-0001 KT-0002 KT-0003 KT-0004 KT-0005 KT-0006 --apply
 ```
 
 - この policy は，`agent:grok:...` のすべての bot に，機密度 internal までの検索，読み取り，書き込みを許します．
-- 書き込みは，コードで「その bot 自身の `agents/<メンバーID>/` の下だけ」に絞ってあります．ほかの bot の場所や，ほかの文書には書けません．
-- bot ごとに範囲を変えたいときは，`actors` に `"agent:grok:lab": {...}` のように足します．
+- 名簿にあるメンバー ID の場所だけに書けます．保存先は `agents/<メンバーID>/` の下です．名簿を変えるときは，全員の ID を指定して入れ直します．
 
-## 5. bot ごとにトークンを出す（手元の Mac）
-
-メンバー ID は今の名簿（`architecture/KARTE_BOT_SHARING_SETUP.md`）に合わせています．工廠と電子研究所は新しく足す案です．ID と名前を変えたいときは，コマンドの値を変えてください．
-
-| bot | 接続元 ID | メンバー ID |
-| --- | --- | --- |
-| 霧峰帝国 | `agent:grok:teikoku` | `KT-0001` |
-| 霧峰帝国立研究所 | `agent:grok:lab` | `KT-0002` |
-| HackSick | `agent:grok:hacksick` | `KT-0003` |
-| 霧峰帝国開発室 | `agent:grok:dev` | `KT-0004` |
-| 霧峰帝国工廠 | `agent:grok:kosho` | `KT-0005` |
-| 霧峰帝国電子研究所 | `agent:grok:denshi` | `KT-0006` |
-
-1つずつ実行します．実行すると，最後の行に `agent:grok:teikoku.<長い文字列>` が1回だけ出ます．すぐ6章の手順でその bot のアプリに入れて，画面を消してから次へ進みます．
+## 5. 共用のトークンを1本出す（手元の Mac）
 
 ```sh
-node scripts/issue-token.mjs agent:grok:teikoku --member KT-0001 --apply
-node scripts/issue-token.mjs agent:grok:lab --member KT-0002 --apply
-node scripts/issue-token.mjs agent:grok:hacksick --member KT-0003 --apply
-node scripts/issue-token.mjs agent:grok:dev --member KT-0004 --apply
-node scripts/issue-token.mjs agent:grok:kosho --member KT-0005 --apply
-node scripts/issue-token.mjs agent:grok:denshi --member KT-0006 --apply
+node scripts/issue-token.mjs agent:grok:shared --apply
 ```
 
-- `agent:grok:dev` は今のトークンにメンバー ID がないので，出し直します．出し直すと前のトークンは使えなくなるので，開発室のコネクタも新しいものに入れ替えてください．
-- ほかの bot を足すときも同じ形です．接続元 ID は `agent:grok:<英小文字と数字>`，メンバー ID は次の番号（`KT-0007` など）にします．
-- 名簿 `.mdsys/decision-members.json` にも，工廠と電子研究所を足しておくと，手元の Karte と揃います．
-- 止めたいときは `node scripts/revoke-token.mjs agent:grok:kosho --apply` です．
-- 終わったら，ターミナルの画面を消して閉じ，クリップボードも消してください．
+トークンは最後の行に1回だけ出ます．すぐ6章の手順で入れます．
+前に bot ごとに出したトークンは，必要に応じて `node scripts/revoke-token.mjs <接続元ID> --apply` で止められます．
+あとで bot ごとのトークンが必要になったら，`--member KT-0004` のように ID を付けて発行できます．
 
-## 6. 各 bot のアプリにコネクタを入れる（Grok Bot アプリ）
+## 6. Grok Bot アプリにコネクタを1つ入れる
 
-bot ごとに，その bot の Grok Bot アプリの設定でコネクタ（MCP）を足します．
+Grok Bot アプリの設定でコネクタ（MCP）を1つ足します．どの bot からも同じコネクタが見えます．
 
 - [ ] URL：`https://karte.hacksick.com/mcp`（3章がまだなら `https://karte-mcp.shizuku-kirimine.workers.dev/mcp`）．
 - [ ] 認証の欄：5章で出た文字列．欄の名前が Authorization なら，前に `Bearer ` を付けて入れる．
 - [ ] トークンはチャットに貼らない．bot に「入れておいて」と頼まない．アプリの設定画面に直接入れる．
 - [ ] 入れたら，その bot に「Karte で `agents` を検索して」と頼み，答えが返るか見る．
+
+各 bot の説明（指示）に「Karte に書くときは `member_id` に自分の ID（例：`KT-0004`）を入れる」と書きます．ID は次の表に合わせます．
+
+| bot | メンバー ID |
+| --- | --- |
+| 霧峰帝国 | `KT-0001` |
+| 霧峰帝国立研究所 | `KT-0002` |
+| HackSick | `KT-0003` |
+| 霧峰帝国開発室 | `KT-0004` |
+| 霧峰帝国工廠 | `KT-0005` |
+| 霧峰帝国電子研究所 | `KT-0006` |
+
+共用トークンでの名乗りは自己申告です．申告した ID と `self_declared = 1` が監査に残ります．見られる文書の機密度は `internal` までです．
 
 ## 7. 確かめ
 
@@ -96,5 +89,5 @@ bot ごとに，その bot の Grok Bot アプリの設定でコネクタ（MCP�
 - [ ] 監査は次で見られます．本文は入っていません．
 
 ```sh
-npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, status, path FROM write_audit_events ORDER BY recorded_at DESC LIMIT 20;"
+npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, member_id, self_declared, status, path FROM write_audit_events ORDER BY recorded_at DESC LIMIT 20;"
 ```
