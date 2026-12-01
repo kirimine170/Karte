@@ -141,6 +141,19 @@ D1 と Drive の ID は秘密ではありません．Environment に置くと，
 
 失敗したら Actions のログで止まった段階を見ます．Worker を前の版に戻すときは，手元で `npx wrangler rollback` を実行します．D1 に適用済みの変更は残ります．
 
+## 10. 書き込みを使えるようにする（M2）
+
+1. Google Drive で `Karte` 共有ドライブを開きます．メンバーの管理で，サービスアカウントを「コンテンツ管理者」に上げます．Google API の scope は Worker が切り替えます．Google 側で変えるのは共有ドライブの権限だけです．閲覧者の間も検索と読み取りは使えます．書き込みの権限がなければ，道具は `denied` を返します．
+2. 書き込みを許す bot の policy に `write` を足し，対象に `agents` を含めます．トークンを発行するときに `--member KT-0004` のように bot のメンバー ID を指定します．再発行した場合は bot 側のトークンも差し替えます．
+3. 合成の日報やメモを書き，すぐに検索と読み取りができることを確かめます．
+
+## 11. karte.hacksick.com を付ける
+
+1. CI の Cloudflare API トークンに，Zone の `Workers Routes: Edit` を足します．対象は `hacksick.com` だけです．Cloudflare の公式資料ではこの権限を `Workers Routes Write` と呼びます．Custom Domain の DNS レコードと証明書は Cloudflare が作ります．既存の DNS レコードを API トークンで変更する必要がある場合だけ，同じゾーンに `DNS: Edit` も足します．[権限の資料](https://developers.cloudflare.com/workers/authorization/)・[Custom Domain の資料](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+2. Cloudflare の DNS で `karte.hacksick.com` のレコードがないことを確かめます．既存のレコードとぶつかると設定に失敗します．
+3. GitHub の `karte-mcp-production` Environment に variable `KARTE_CUSTOM_DOMAIN` を足し，値を `karte.hacksick.com` にします．Actions で Karte MCP Worker Deploy を開き，Run workflow で `main` を選びます．
+4. 公開後の確認に通ったら，`KARTE_MCP_URL` を `https://karte.hacksick.com/mcp` に変えてもかまいません．
+
 ## 止めるとき
 
 - bot を1つ止める：`node scripts/revoke-token.mjs agent:grok:dev --apply`．

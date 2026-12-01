@@ -1,0 +1,10 @@
+{
+  "protocol_version": "1.0",
+  "actors": {
+    "agent:grok": {
+      "sensitivity_ceiling": "internal",
+      "projects": ["*"],
+      "capabilities": ["search", "read", "write"]
+    }
+  }
+}
