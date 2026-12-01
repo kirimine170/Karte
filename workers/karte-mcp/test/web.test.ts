@@ -3,7 +3,7 @@ import { env as bindings } from "cloudflare:workers";
 import { base64url, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import worker from "../src/index";
-import { encode, sha256, type Env } from "../src/shared";
+import { decode, encode, sha256, type Env } from "../src/shared";
 import { loginCookie, sessionCookie } from "../src/web/auth";
 
 const db = bindings as Env & { DOC_MIGRATIONS: D1Migration[]; AUDIT_MIGRATIONS: D1Migration[] };
@@ -60,8 +60,10 @@ async function complete(overrides: JWTPayload = {}, config = env, state?: string
   const outbound = vi.fn(async (url: string, init?: RequestInit) => {
     if (String(url) === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [jwk] });
     expect(url).toBe("https://oauth2.googleapis.com/token");
-    expect(init?.method).toBe("POST");
-    const params = init?.body as URLSearchParams;
+    const exchange = new Request(url, init);
+    expect(exchange.method).toBe("POST");
+    expect(exchange.redirect).toBe("manual");
+    const params = new URLSearchParams(decode(await exchange.arrayBuffer()));
     expect(Object.fromEntries(params)).toMatchObject({
       grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret,
       redirect_uri: origin + "/auth/callback", code: "synthetic-code",
