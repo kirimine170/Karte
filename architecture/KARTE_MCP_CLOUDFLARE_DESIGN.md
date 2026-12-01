@@ -6,6 +6,10 @@
 - 調べたもの：Karte の main（`bafa250`，#382 まで），#379 のブランチ `feature/google-drive-folder-sync`，`architecture/KARTE_BOT_SHARING_SETUP.md`，`architecture/GOOGLE_DRIVE_FOLDER_SYNC_TEST.md`，ノート `karte-bot-sharing-design-20261130.md`．Cloudflare と Google の公式資料（「16. 出典」）．`hacksick.com` の公開 DNS．
 - この資料のために，push，PR，deploy はしていない．
 
+## ブラウザ版
+
+ブラウザ版は MCP と同じ Worker に置きます．D1 の索引と検索を共有でき，公開の CI も1つで済みます．画面は Google ログインと許可リストで保護し，`public` と `internal` の文書だけを表示します．MCP は従来のトークンで認証します．設定は [Google ログインの手順](KARTE_WEB_GOOGLE_LOGIN.md) を参照してください．
+
 ## 0. 決まったこと
 
 ### 2026-11-30

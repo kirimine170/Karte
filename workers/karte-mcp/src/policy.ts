@@ -69,3 +69,9 @@ export function resolve(grant: Grant, operation: string, projects: string[], tag
     canonical: !provenance || provenance.includes("*") || provenance.includes("canonical"),
   };
 }
+
+const webGrant: Grant = { sensitivity_ceiling: "internal", projects: ["*"], capabilities: ["search", "read"] };
+
+export function webScope(operation: "search" | "read") {
+  return resolve(webGrant, operation, [], [], webGrant.sensitivity_ceiling);
+}

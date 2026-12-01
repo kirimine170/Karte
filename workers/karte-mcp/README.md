@@ -17,6 +17,10 @@
 
 Worker の書き込み引数は `member_id` です。Go 版の日報では `member` を使います。
 
+## ブラウザ版
+
+MCP と同じ Worker に置くことで，同じ D1 と検索を使い，今の CI でまとめて公開できます．設定は [Google ログインの手順](../../architecture/KARTE_WEB_GOOGLE_LOGIN.md) を参照してください．
+
 ## ローカルで試す
 
 Node.js の LTS を使い、このディレクトリで実行します。テストはローカルの D1 と偽の Drive を使います。

@@ -29,6 +29,8 @@ jobs:
       KARTE_DRIVE_ID: ${{ vars.KARTE_DRIVE_ID }}
       KARTE_DRIVE_ROOT_FOLDER_ID: ${{ vars.KARTE_DRIVE_ROOT_FOLDER_ID }}
       KARTE_CUSTOM_DOMAIN: ${{ vars.KARTE_CUSTOM_DOMAIN }}
+      KARTE_WEB_ALLOWED_EMAILS: ${{ vars.KARTE_WEB_ALLOWED_EMAILS }}
+      KARTE_WEB_ALLOWED_DOMAINS: ${{ vars.KARTE_WEB_ALLOWED_DOMAINS }}
       KARTE_MCP_URL: ${{ vars.KARTE_MCP_URL }}
     defaults:
       run:
@@ -68,7 +70,10 @@ jobs:
           npx wrangler d1 migrations apply karte-docs --remote --config wrangler.ci.jsonc
           npx wrangler d1 migrations apply karte-audit --remote --config wrangler.ci.jsonc
       - name: Deploy Worker
-        env: *cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/karte-deploy.jsonl
         run: npx wrangler deploy --config wrangler.ci.jsonc
       - name: Check MCP authentication
         run: |
@@ -101,3 +106,28 @@ jobs:
           done
           echo "::error::Expected HTTP 401 from MCP custom domain, got ${status:-no response}"
           exit 1
+      - name: Check web routes
+        env:
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/karte-deploy.jsonl
+        run: |
+          workers_url=$(node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          const entries = readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, "utf8").trim().split("\n").map(line => JSON.parse(line));
+          const target = entries.findLast(entry => entry.type === "deploy")?.targets.find(value =>
+            /^https:\/\/karte-mcp\.[a-z0-9-]+\.workers\.dev$/.test(value));
+          if (!target) throw new Error("Missing workers.dev deployment target");
+          console.log(target);
+          JS
+          )
+          if [[ $(curl -sS --max-time 10 --output /dev/null --write-out '%{http_code}' -- "${workers_url}/") != 404 ]]; then
+            echo "::error::Expected HTTP 404 from the workers.dev root"
+            exit 1
+          fi
+          if [[ -n "$KARTE_CUSTOM_DOMAIN" ]]; then
+            result=$(curl -sS --max-time 10 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+              -- "https://${KARTE_CUSTOM_DOMAIN}/")
+            if [[ "$result" != "404 " && "$result" != "302 https://${KARTE_CUSTOM_DOMAIN}/auth/login" ]]; then
+              echo "::error::Expected HTTP 404 or a redirect to /auth/login from the custom domain root"
+              exit 1
+            fi
+          fi

@@ -47,6 +47,9 @@ test("replaces the D1 and Drive placeholders", (t) => {
     Object.fromEntries(config.d1_databases.map((db) => [db.database_name, db.database_id])),
     { "karte-docs": ids.KARTE_DOCS_D1_ID, "karte-audit": ids.KARTE_AUDIT_D1_ID },
   );
+  assert.equal(config.vars.WEB_HOST, "");
+  assert.equal(config.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(config.vars.WEB_ALLOWED_DOMAINS, "");
   assert.equal(config.vars.DRIVE_ID, ids.KARTE_DRIVE_ID);
   assert.equal(config.vars.DRIVE_ROOT_FOLDER_ID, ids.KARTE_DRIVE_ROOT_FOLDER_ID);
 });
@@ -79,6 +82,7 @@ test("adds a custom domain when configured", (t) => {
   assert.equal(result.status, 0, result.stderr);
   const config = JSON.parse(readFileSync(output, "utf8"));
   assert.equal(config.workers_dev, true);
+  assert.equal(config.vars.WEB_HOST, "karte.example.com");
   assert.deepEqual(config.routes, [{ pattern: "karte.example.com", custom_domain: true }]);
 });
 
@@ -93,6 +97,34 @@ for (const domain of ["https://karte.example.com", "karte.example.com/mcp", "*.e
     const { result, output } = generate(t, template, { ...ids, KARTE_CUSTOM_DOMAIN: domain });
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), "Invalid KARTE_CUSTOM_DOMAIN");
+    assert.equal(existsSync(output), false);
+  });
+}
+
+test("normalizes the web allowlists", (t) => {
+  const { result, output } = generate(t, template, {
+    ...ids,
+    KARTE_WEB_ALLOWED_EMAILS: " Reader+Test@Example.COM , writer@example.org, reader+test@example.com ",
+    KARTE_WEB_ALLOWED_DOMAINS: " EXAMPLE.COM , example.org ",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const { vars } = JSON.parse(readFileSync(output, "utf8"));
+  assert.equal(vars.WEB_ALLOWED_EMAILS, "reader+test@example.com,writer@example.org");
+  assert.equal(vars.WEB_ALLOWED_DOMAINS, "example.com,example.org");
+});
+
+for (const [name, value] of [
+  ["KARTE_WEB_ALLOWED_EMAILS", "@example.com"],
+  ["KARTE_WEB_ALLOWED_EMAILS", "reader@example.com,"],
+  ["KARTE_WEB_ALLOWED_EMAILS", "reader@example.com@other.example"],
+  ["KARTE_WEB_ALLOWED_DOMAINS", "*.example.com"],
+  ["KARTE_WEB_ALLOWED_DOMAINS", "https://example.com"],
+  ["KARTE_WEB_ALLOWED_DOMAINS", "example.com,,example.org"],
+]) {
+  test(`rejects ${JSON.stringify(value)} for ${name}`, (t) => {
+    const { result, output } = generate(t, template, { ...ids, [name]: value });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), `Invalid ${name}`);
     assert.equal(existsSync(output), false);
   });
 }
