@@ -1,0 +1,26 @@
+{
+  "body": "# 合成日報\n\nREPORT_TEST_812\n",
+  "doc_id": "report-KT-9001-2028-02-29",
+  "fields": {
+    "actor": "agent:grok",
+    "author": "テスト秘書",
+    "author_id": "KT-9001",
+    "kind": "report",
+    "project": "agents",
+    "provenance": {
+      "actor": "agent:grok",
+      "type": "canonical"
+    },
+    "self_declared": true,
+    "sensitivity": "internal"
+  },
+  "result": {
+    "status": "ok",
+    "doc_id": "report-KT-9001-2028-02-29",
+    "relative_path": "content/agents/KT-9001/reports/2028-02-29.md",
+    "sha256": "",
+    "action": "created"
+  },
+  "tags": "report,daily,合成 資料",
+  "title": "テスト秘書 の日報 2028-02-29"
+}

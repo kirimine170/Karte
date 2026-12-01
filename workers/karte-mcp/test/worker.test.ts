@@ -4,11 +4,13 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile } from "../src/drive/access";
 import { assertion, ServiceAccountDrive } from "../src/drive/service-account";
 import { mcp } from "../src/mcp";
-import { encode, sha256, type Env } from "../src/shared";
+import { decode, encode, sha256, type Env } from "../src/shared";
+import { frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
 import policy from "./fixtures/workspace/.mdsys/context/v1/policy.json";
 import queries from "./golden/queries.json";
 import golden from "./golden/results.json";
+import goReport from "./golden/report.json";
 
 const env = bindings as Env & { DOC_MIGRATIONS: D1Migration[]; AUDIT_MIGRATIONS: D1Migration[] };
 const root = "root";
@@ -60,6 +62,29 @@ class FakeDrive implements DriveAccess {
     return { files: files.slice(offset, next), nextPageToken: next < files.length ? String(next) : undefined };
   }
 
+  async namedChildren(id: string, name: string) {
+    return { files: [...this.files.values()].filter(file =>
+      file.parents?.includes(id) && file.name === name && !file.trashed) };
+  }
+
+  async createFolder(parent: string, name: string) {
+    const id = crypto.randomUUID();
+    this.folder(id, parent, name);
+    return this.files.get(id)!;
+  }
+
+  async createMarkdown(parent: string, name: string, source: ArrayBuffer) {
+    const id = crypto.randomUUID();
+    this.put(id, decode(source), parent, name);
+    return this.files.get(id)!;
+  }
+
+  async updateMarkdown(id: string, source: ArrayBuffer) {
+    const file = this.files.get(id)!;
+    this.put(id, decode(source), file.parents![0], file.name);
+    return this.files.get(id)!;
+  }
+
   async changes(token: string) {
     this.calls++;
     this.seenTokens.push(token);
@@ -102,10 +127,10 @@ const paths = async () => (await env.DB.prepare("SELECT path FROM docs ORDER BY 
   .results.map(row => row.path);
 const markdown = (id: string, body = "Synthetic body") => `---\ndoc_id: ${id}\n---\n\n${body}\n`;
 
-async function issue(id = agent) {
+async function issue(id = agent, member: string | null = null) {
   const secret = crypto.getRandomValues(new Uint8Array(32));
   const token = btoa(String.fromCharCode(...secret)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  await env.DB.prepare("INSERT INTO agent_tokens VALUES (?, ?, ?, NULL)").bind(id, await sha256(secret), fixed).run();
+  await env.DB.prepare("INSERT INTO agent_tokens VALUES (?, ?, ?, NULL, ?)").bind(id, await sha256(secret), fixed, member).run();
   return id + "." + token;
 }
 
@@ -313,7 +338,7 @@ test("signs a Drive JWT using an RSA key generated in the test", async () => {
   const unpack = (part: string) => atob(part.replace(/-/g, "+").replace(/_/g, "/"));
   expect(JSON.parse(unpack(header))).toEqual({ alg: "RS256", typ: "JWT" });
   expect(JSON.parse(unpack(claims))).toEqual({
-    iss: "synthetic@example.invalid", scope: "https://www.googleapis.com/auth/drive.readonly",
+    iss: "synthetic@example.invalid", scope: "https://www.googleapis.com/auth/drive",
     aud: "https://oauth2.googleapis.com/token", iat: issued, exp: issued + 3600,
   });
   const bytes = Uint8Array.from(unpack(signature), value => value.charCodeAt(0));
@@ -321,7 +346,7 @@ test("signs a Drive JWT using an RSA key generated in the test", async () => {
 });
 
 test("uses a cached token and validates shared Drive requests and media ranges", async () => {
-  await env.DB.prepare("INSERT INTO google_token VALUES (1, ?, ?)").bind("synthetic-access", Date.now() / 1000 + 3600).run();
+  await env.DB.prepare("INSERT INTO drive_token VALUES (1, ?, ?)").bind("synthetic-access", Date.now() / 1000 + 3600).run();
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     const request = new Request(url, init);
     const parsed = new URL(request.url);
@@ -457,4 +482,239 @@ test("matches the Go shared context handler on the same synthetic documents", as
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events").first("count")).toBe(queries.length);
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events WHERE actor_id IS NULL").first("count")).toBe(2);
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events WHERE error_code = 'invalid_arguments'").first("count")).toBe(2);
+});
+
+const member = "KT-9001";
+const writeReport = "karte_write_report";
+const writeNote = "karte_write_note";
+const report = { date: "2028-02-29", content: "# 合成日報\n\nREPORT_TEST_812\n", tags: [" 合成　資料 ", "Daily"] };
+
+async function writer(linked: string | null = member, overrides = {}) {
+  const grant = { sensitivity_ceiling: "internal", projects: ["*"], capabilities: ["read", "search", "write"], ...overrides };
+  await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
+    .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
+  const token = await issue(agent, linked);
+  return async (name: string, args: object, testEnv = env) => {
+    const response = await mcp(new Request("https://worker.test/mcp", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify(rpc("tools/call", { name, arguments: args })),
+    }), { ...testEnv, DRIVE_ROOT_FOLDER_ID: root });
+    const { result } = await response.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+    return { failed: result.isError ?? false, value: JSON.parse(result.content[0].text) };
+  };
+}
+
+async function mockDrive(drive: FakeDrive) {
+  await env.DB.prepare("INSERT INTO drive_token VALUES (1, 'synthetic-access', ?)").bind(Date.now() / 1000 + 3600).run();
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    const request = new Request(url, init);
+    const { pathname, searchParams } = new URL(url);
+    const id = pathname.split("/")[searchParams.get("uploadType") ? 5 : 4];
+    expect(searchParams.get("supportsAllDrives")).toBe("true");
+    const type = request.headers.get("Content-Type");
+    if (request.method === "POST" && searchParams.get("uploadType") === "multipart") {
+      expect(type).toMatch(/^multipart\/related; boundary=/);
+      const boundary = type!.split("boundary=")[1];
+      const [, metadata, media] = decode(await request.arrayBuffer()).split("--" + boundary);
+      const [, json] = metadata.split("\r\n\r\n");
+      const { name, parents, mimeType } = JSON.parse(json);
+      expect(mimeType).toBe("text/markdown");
+      expect(media).toMatch(/^\r\nContent-Type: text\/markdown\r\n\r\n/);
+      const source = media.slice(media.indexOf("\r\n\r\n") + 4, -2);
+      return Response.json(await drive.createMarkdown(parents[0], name, encode(source).buffer));
+    }
+    if (request.method === "PATCH") {
+      expect(searchParams.get("uploadType")).toBe("media");
+      expect(type).toBe("text/markdown");
+      return Response.json(await drive.updateMarkdown(id, await request.arrayBuffer()));
+    }
+    if (request.method === "POST") {
+      expect(pathname).toBe("/drive/v3/files");
+      const { name, parents, mimeType } = await request.json<{ name: string; parents: string[]; mimeType: string }>();
+      expect(mimeType).toBe(folderMime);
+      return Response.json(await drive.createFolder(parents[0], name));
+    }
+    if (searchParams.get("alt") === "media") return new Response(drive.bodies.get(id));
+    if (id) return Response.json(await drive.file(id));
+    const match = /^'([^']+)' in parents and trashed = false and name = '([^']+)'$/.exec(searchParams.get("q") ?? "");
+    expect(match).not.toBeNull();
+    return Response.json(await drive.namedChildren(match![1], match![2]));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+
+test("creates and indexes a report, audits its hash, and requires the current base for updates", async () => {
+  const call = await writer();
+  const drive = new FakeDrive();
+  const fetcher = await mockDrive(drive);
+  try {
+    expect(await call(writeReport, { ...report, base_sha256: "0".repeat(64) })).toMatchObject({
+      failed: true, value: { status: "conflict", code: "conflict" },
+    });
+    expect(drive.files.size).toBe(0);
+    await env.AUDIT.prepare("DELETE FROM write_audit_events").run();
+
+    const doc_id = "report-KT-9001-2028-02-29";
+    const relative_path = "content/agents/KT-9001/reports/2028-02-29.md";
+    const { failed, value: created } = await call(writeReport, report);
+    expect(failed).toBe(false);
+    expect(created).toMatchObject({ status: "ok", action: "created", doc_id, relative_path });
+    const [bytes] = drive.bodies.values();
+    expect(created.sha256).toBe(await sha256(bytes));
+    const parsed = frontmatter(decode(bytes))!;
+    const { created_at, updated_at, doc_id: parsedID, title, tags, ...fields } = parsed.data;
+    expect(created_at).toBe(updated_at);
+    expect(updated_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect({
+      result: { ...created, sha256: "" },
+      doc_id: parsedID,
+      body: parsed.body,
+      title,
+      tags: (tags as string[]).join(","),
+      fields,
+    }).toEqual({
+      ...goReport,
+      title: member + " の日報 " + report.date,
+      fields: { ...goReport.fields, author: member, actor: agent, self_declared: false,
+        provenance: { ...goReport.fields.provenance, actor: agent } },
+    });
+    expect((await call("karte_search", { query: "REPORT_TEST_812" })).value.results).toEqual([expect.objectContaining({ doc_id })]);
+    expect((await call("karte_read", { doc_id })).value.document).toMatchObject({ doc_id, sha256: created.sha256 });
+    expect((await env.AUDIT.prepare("SELECT operation, status, path, sha256 FROM write_audit_events").all()).results)
+      .toEqual([{ operation: "write", status: "ok", path: relative_path, sha256: created.sha256 }]);
+
+    for (const base of [{}, { base_sha256: "0".repeat(64) }]) {
+      expect(await call(writeReport, { ...report, ...base })).toEqual({
+        failed: true, value: { status: "conflict", code: "conflict", sha256: created.sha256 },
+      });
+    }
+    const updated = await call(writeReport, { ...report, content: "REPORT_UPDATED_812", base_sha256: created.sha256 });
+    expect(updated).toMatchObject({ failed: false, value: { action: "updated", doc_id } });
+    expect(updated.value.sha256).not.toBe(created.sha256);
+    expect((await call("karte_read", { doc_id })).value.document).toMatchObject({ sha256: updated.value.sha256 });
+    expect(frontmatter(decode([...drive.bodies.values()][0]))?.data.created_at).toBe(parsed.data.created_at);
+    expect(fetcher.mock.calls.length).toBeLessThan(50);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("lists both write tools for a grant with write capability", async () => {
+  const grant = { projects: ["agents"], capabilities: ["write"], sensitivity_ceiling: "internal" };
+  await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
+    .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
+  const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
+  expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
+    name, annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
+  })));
+});
+
+test("rejects bad arguments, unsafe paths and another member", async () => {
+  const call = await writer();
+  const cases = [
+    [writeReport, { ...report, unknown: 1 }],
+    [writeReport, { ...report, content: "青".repeat(90_000) }],
+    [writeReport, { ...report, date: "2027-02-29" }],
+    [writeReport, { ...report, date: "0000-01-01" }],
+    [writeReport, { ...report, content: "---\ntitle: fake\n---\nbody" }],
+    [writeNote, { slug: "a\n", content: "body" }],
+    ...["../outside", "a/../b", ".trash", ".karte", ".mdsys"].map(slug => [writeNote, { slug, content: "body" }] as const),
+  ] as const;
+  for (const [name, args] of cases) {
+    expect(await call(name, args)).toEqual({ failed: true, value: { status: "invalid", code: "invalid_arguments" } });
+  }
+  expect(await call(writeReport, { ...report, member: "KT-9002" })).toEqual({
+    failed: true, value: { status: "denied", code: "member_mismatch" },
+  });
+});
+
+test.each([
+  { projects: ["different"] }, { denied_tags: ["daily"] }, { allowed_tags: ["different"] },
+  { provenance_types: ["imported"] }, { sensitivity_ceiling: "public" }, { capabilities: ["read"] },
+])("checks the write policy %j", async overrides => {
+  const call = await writer(member, overrides);
+  expect(await call(writeReport, report)).toEqual({ failed: true, value: { status: "denied", code: "unauthorized" } });
+});
+
+test("requires a linked identity and rejects a self-declared member", async () => {
+  const call = await writer(null);
+  expect((await call(writeReport, report)).value).toEqual({ status: "invalid", code: "invalid_arguments" });
+  expect((await call(writeReport, { ...report, member })).value).toEqual({ status: "denied", code: "unknown_member" });
+});
+
+test("serializes writes and preserves reads when Drive refuses an upload", async () => {
+  const call = await writer();
+  const drive = new FakeDrive();
+  drive.put("existing", markdown("existing"));
+  await drive.tick();
+  const fetcher = await mockDrive(drive);
+  const fetchDrive = fetcher.getMockImplementation()!;
+  let unblock!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>(resolve => { unblock = resolve; });
+  const uploading = new Promise<void>(resolve => { entered = resolve; });
+  fetcher.mockImplementation(async (url, init) => {
+    if (url.includes("uploadType=multipart")) {
+      entered();
+      await waiting;
+      return new Response(null, { status: 403 });
+    }
+    return fetchDrive(url, init);
+  });
+  const note = { slug: "synthetic-note", content: "Note body" };
+  try {
+    const first = call(writeNote, note);
+    await uploading;
+    try {
+      expect(await call(writeNote, note)).toEqual({ failed: true, value: { status: "busy", code: "busy" } });
+    } finally {
+      unblock();
+    }
+    expect(await first).toMatchObject({ failed: true, value: { status: "denied", code: "drive_write_forbidden", reason: expect.any(String) } });
+    expect((await call("karte_read", { doc_id: "existing" })).value.status).toBe("ok");
+    expect(await paths()).toEqual(["content/existing.md"]);
+    fetcher.mockImplementation(fetchDrive);
+    expect(await call(writeNote, note)).toMatchObject({
+      failed: false, value: { relative_path: "content/agents/KT-9001/notes/synthetic-note.md" },
+    });
+    const [bytes] = [...drive.bodies.values()].slice(1);
+    expect(frontmatter(decode(bytes))?.data).toMatchObject({ kind: "note", author_id: member });
+  } finally {
+    unblock();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("rebuilds the index when the configured root changes", async () => {
+  const drive = new FakeDrive();
+  drive.put("old", markdown("old"));
+  await drive.tick();
+  expect(await paths()).toEqual(["content/old.md"]);
+
+  drive.folder("new-root", "shared-drive");
+  drive.put("new", markdown("new"), "new-root");
+  await sync(env.DB, drive, "new-root");
+  expect(await paths()).toEqual(["content/new.md"]);
+  expect(await env.DB.prepare("SELECT root_id FROM sync_state").first("root_id")).toBe("new-root");
+  expect(drive.starts).toBe(2);
+});
+
+test("upgrades an M1 database without discarding the existing index or token", async () => {
+  await reset();
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS.slice(0, 1));
+  await applyD1Migrations(env.AUDIT, env.AUDIT_MIGRATIONS.slice(0, 1));
+  await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'").bind(JSON.stringify(policy)).run();
+  const bytes = new Uint8Array(32);
+  const token = agent + "." + "A".repeat(43);
+  await env.DB.prepare("INSERT INTO agent_tokens VALUES (?, ?, ?, NULL)").bind(agent, await sha256(bytes), fixed).run();
+  await env.DB.prepare("INSERT INTO folders VALUES (?, 'content')").bind(root).run();
+
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS);
+  await applyD1Migrations(env.AUDIT, env.AUDIT_MIGRATIONS);
+  // The previous release uses a positional insert while the new Worker is rolling out.
+  await env.AUDIT.prepare("INSERT INTO audit_events VALUES ('1.0', 'old-event', 'correlation', 'tool', NULL, 'hash', 'read', 'ok', 1, NULL, ?)").bind(fixed).run();
+  expect(await env.DB.prepare("SELECT root_id FROM sync_state").first("root_id")).toBe(root);
+  expect(await env.DB.prepare("SELECT id FROM folders WHERE path = 'content'").first("id")).toBe(root);
+  expect((await send(rpc("ping"), token)).status).toBe(200);
 });
