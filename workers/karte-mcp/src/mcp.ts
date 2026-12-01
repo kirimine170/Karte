@@ -1,7 +1,7 @@
 import { read, search } from "./documents";
-import { actorGrant, agentPattern, baseAgent, levels, projectPattern, resolve, type Grant } from "./policy";
-import { decode, encode, now, object, sha256, strings, trim, type Env } from "./shared";
-import { tools } from "./tools";
+import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
+import { decode, encode, now, object, sha256, type Env } from "./shared";
+import { tools, validateArguments } from "./tools";
 
 const currentVersion = "2025-06-18";
 const earlierVersion = "2025-03-26";
@@ -119,8 +119,10 @@ async function dispatch(input: string, env: Env, agent: string, grant: Grant) {
         return error(-32602, "invalid params");
       }
       const name = params.name ?? "";
-      if (name !== "karte_search" && name !== "karte_read") return error(-32602, `unknown tool: ${name}`);
-      return reply({ result: await call(env, agent, grant, name === "karte_search" ? "search" : "read", params.arguments) });
+      const tool = tools.find(tool => tool.name === name);
+      if (!tool) return error(-32602, `unknown tool: ${name}`);
+      return reply({ result: await call(env, agent, grant, tool.name === "karte_search" ? "search" : "read",
+        params.arguments, validateArguments(tool.inputSchema, params.arguments)) });
     }
     default:
       return error(-32601, `method not found: ${req.method ?? ""}`);
@@ -129,30 +131,11 @@ async function dispatch(input: string, env: Env, agent: string, grant: Grant) {
 
 type Operation = "search" | "read";
 
-function invalidArguments(operation: Operation, args: Record<string, unknown>) {
-  const allowed = operation === "search" ? ["query", "top_k", "projects", "tags", "sensitivity"] : ["doc_id"];
-  if (Object.keys(args).some(key => !allowed.includes(key))) return "invalid_arguments";
-  if (operation === "read") {
-    if (typeof args.doc_id !== "string" || !trim(args.doc_id)) return "invalid_arguments";
-    return [...args.doc_id].length > 256 ? "invalid_read" : null;
-  }
-  const { query, top_k, projects, tags, sensitivity } = args;
-  if (typeof query !== "string" || !trim(query) ||
-      (top_k !== undefined && (!Number.isInteger(top_k) || (top_k as number) < 1 || (top_k as number) > 20)) ||
-      (projects !== undefined && (!strings(projects) || projects.length === 0)) ||
-      (tags !== undefined && (!strings(tags) || tags.length === 0)) ||
-      (sensitivity !== undefined && !levels.includes(sensitivity as string))) return "invalid_arguments";
-  if ((strings(projects) && (projects.length > 64 || projects.some(project => project !== "*" && !projectPattern.test(project)))) ||
-      (strings(tags) && (tags.length > 64 || tags.some(tag => !trim(tag) || [...tag].length > 128)))) return "invalid_scope";
-  return [...query].length > 2048 ? "invalid_search" : null;
-}
-
-async function call(env: Env, agent: string, grant: Grant, operation: Operation, args: unknown) {
-  const invalid = object(args) ? invalidArguments(operation, args) : "invalid_arguments";
+async function call(env: Env, agent: string, grant: Grant, operation: Operation, args: unknown, invalid: string | undefined) {
   let status = "invalid";
   let count = 0;
-  let code = invalid;
-  let content = [{ type: "text", text: "processing failed" }];
+  let code = invalid ? "invalid_arguments" : null;
+  let content = [{ type: "text", text: invalid ? `invalid arguments: ${invalid}` : "processing failed" }];
   if (!invalid && object(args)) {
     try {
       const scope = resolve(grant, operation, args.projects as string[] ?? [], args.tags as string[] ?? [],

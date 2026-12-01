@@ -289,6 +289,55 @@ test("uses a cached token and validates shared Drive requests and media ranges",
   }
 });
 
+test("returns field errors and audits rejected tool calls", async () => {
+  const token = await issue();
+  const cases = [
+    ["karte_read", { id: "alpha" }, "doc_id: required"],
+    ["karte_read", {}, "doc_id: required"],
+    ["karte_read", { doc_id: 1 }, "doc_id: must be a string"],
+    ["karte_read", { doc_id: " " }, "doc_id: must not be blank"],
+    ["karte_read", { doc_id: "青".repeat(257) }, "doc_id: must have at most 256 characters"],
+    ["karte_read", { doc_id: "alpha", id: "extra" }, "id: unknown field"],
+    ["karte_read", [], "arguments: must be an object"],
+    ["karte_read", null, "arguments: must be an object"],
+    ["karte_read", "alpha", "arguments: must be an object"],
+    ["karte_read", undefined, "arguments: required"],
+    ["karte_search", {}, "query: required"],
+    ["karte_search", { query: "API", top_k: 21 }, "top_k: must be <= 20"],
+    ["karte_search", { query: "API", top_k: 1.5 }, "top_k: must be an integer"],
+    ["karte_search", { query: "API", tags: [1] }, "tags[0]: must be a string"],
+    ["karte_search", { query: "API", tags: [] }, "tags: must have at least 1 items"],
+    ["karte_search", { query: "API", projects: ["bad/project"] }, "projects[0]: invalid format"],
+    ["karte_search", { query: "API", sensitivity: "unsupported" }, "sensitivity: unsupported value"],
+  ] as const;
+  for (const [name, args, issue] of cases) {
+    const response = await send(rpc("tools/call", { name, arguments: args }), token);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0", id: 1,
+      result: { content: [{ type: "text", text: `invalid arguments: ${issue}` }], isError: true },
+    });
+  }
+  const unknown = await send(rpc("tools/call", { name: "unknown", arguments: [] }), token);
+  expect(await unknown.json()).toEqual({
+    jsonrpc: "2.0", id: 1, error: { code: -32602, message: "unknown tool: unknown" },
+  });
+  expect(await env.AUDIT.prepare(
+    "SELECT count(*) AS count FROM audit_events WHERE status = 'invalid' AND result_count = 0 AND error_code = 'invalid_arguments'",
+  ).first("count")).toBe(cases.length);
+});
+
+test("redacts internal D1 failures during a valid tool call", async () => {
+  const token = await issue();
+  await env.DB.prepare("DROP TABLE docs").run();
+  const response = await send(rpc("tools/call", { name: "karte_read", arguments: { doc_id: "alpha" } }), token);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    jsonrpc: "2.0", id: 1,
+    result: { content: [{ type: "text", text: "processing failed" }], isError: true },
+  });
+});
+
 test("matches the Go shared context handler on the same synthetic documents", async () => {
   const fixtures = import.meta.glob([
     "./fixtures/workspace/content/**/*.{md,MD}",
@@ -321,6 +370,15 @@ test("matches the Go shared context handler on the same synthetic documents", as
     expect(result.content).toEqual([{ type: "text", text: expect.any(String) }]);
     const text = result.content[0].text;
     actual.push({ isError: !!result.isError, payload: result.isError ? text : JSON.parse(text) });
+  }
+  // Go redacts these two input errors. Check the Worker messages before comparing the shared fixture.
+  const inputErrors = [
+    [queries.length - 2, "invalid arguments: query: unknown field"],
+    [queries.length - 1, "invalid arguments: top_k: must be >= 1"],
+  ] as const;
+  for (const [index, message] of inputErrors) {
+    expect(actual[index]).toEqual({ isError: true, payload: message });
+    actual[index] = { isError: true, payload: "processing failed" };
   }
   expect(actual).toEqual(golden);
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events").first("count")).toBe(queries.length);

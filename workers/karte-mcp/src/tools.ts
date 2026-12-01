@@ -1,6 +1,8 @@
+import { object, trim } from "./shared";
+
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
-export const tools = [
+export const tools: { name: string; annotations: typeof annotations; description: string; inputSchema: InputSchema }[] = [
   {
     name: "karte_search",
     annotations,
@@ -32,3 +34,63 @@ export const tools = [
     },
   },
 ];
+
+type Field =
+  | { type: "string"; description?: string; minLength?: number; maxLength?: number; pattern?: string; enum?: readonly string[] }
+  | { type: "integer"; default?: number; minimum: number; maximum: number }
+  | { type: "array"; description?: string; minItems: number; maxItems: number; items: Field };
+
+type InputSchema = {
+  type: "object";
+  properties: Record<string, Field>;
+  required: readonly string[];
+  additionalProperties: boolean;
+};
+
+export function validateArguments(schema: InputSchema, args: unknown) {
+  if (args === undefined) return "arguments: required";
+  if (!object(args)) return "arguments: must be an object";
+
+  for (const name of [...new Set([...Object.keys(args), ...schema.required])].sort()) {
+    if (!Object.hasOwn(args, name)) return `${name}: required`;
+    if (!Object.hasOwn(schema.properties, name)) {
+      if (schema.additionalProperties) continue;
+      const label = /^[a-zA-Z_][a-zA-Z_0-9]{0,63}$/.test(name) ? name : "arguments";
+      return `${label}: unknown field`;
+    }
+    const issue = fieldIssue(schema.properties[name], args[name], name);
+    if (issue) return issue;
+  }
+}
+
+function fieldIssue(field: Field, value: unknown, name: string): string | undefined {
+  switch (field.type) {
+    case "string": {
+      if (typeof value !== "string") return `${name}: must be a string`;
+      const length = [...value].length;
+      if (field.minLength !== undefined && length < field.minLength) {
+        return `${name}: must have at least ${field.minLength} characters`;
+      }
+      if (field.minLength && !trim(value)) return `${name}: must not be blank`;
+      if (field.maxLength !== undefined && length > field.maxLength) {
+        return `${name}: must have at most ${field.maxLength} characters`;
+      }
+      if (field.pattern && !new RegExp(field.pattern).test(value)) return `${name}: invalid format`;
+      if (field.enum && !field.enum.includes(value)) return `${name}: unsupported value`;
+      return;
+    }
+    case "integer":
+      if (typeof value !== "number" || !Number.isInteger(value)) return `${name}: must be an integer`;
+      if (value < field.minimum) return `${name}: must be >= ${field.minimum}`;
+      if (value > field.maximum) return `${name}: must be <= ${field.maximum}`;
+      return;
+    case "array":
+      if (!Array.isArray(value)) return `${name}: must be an array`;
+      if (value.length < field.minItems) return `${name}: must have at least ${field.minItems} items`;
+      if (value.length > field.maxItems) return `${name}: must have at most ${field.maxItems} items`;
+      for (const [index, item] of value.entries()) {
+        const issue = fieldIssue(field.items, item, `${name}[${index}]`);
+        if (issue) return issue;
+      }
+  }
+}
