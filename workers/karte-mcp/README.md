@@ -41,6 +41,8 @@ UPDATE_WORKER_GOLDEN=1 go test -run '^TestWorkerParity$' ./internal/contextcore/
 
 ## 設定
 
+本番への公開は GitHub Actions で行います。[手順書の9章](../../architecture/KARTE_MCP_CLOUDFLARE_M1_SETUP.md#9-github-actions-で公開する)を参照してください。
+
 | 名前 | 用途 |
 | --- | --- |
 | `DB` | 文書と同期用の D1。マイグレーションは `migrations/` |

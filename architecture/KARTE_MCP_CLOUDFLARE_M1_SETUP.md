@@ -85,6 +85,8 @@ node scripts/put-policy.mjs test/fixtures/workspace/.mdsys/context/v1/policy.jso
 
 ## 6. 公開する
 
+手元からの公開は，最初の1回と困ったときに使います．ふだんは9章の GitHub Actions で公開します．
+
 ```sh
 npx wrangler deploy
 ```
@@ -115,6 +117,29 @@ D1 にはハッシュだけが入り，トークンは画面に1回だけ出ま�
 - 入れ終わったら端末の画面を閉じます．コピーして貼ったときは，クリップボードの履歴も消します．
 
 開発室は，`karte_search` で合成データを探し，手元の Go 版と同じ答えになるかを確かめます．
+
+## 9. GitHub Actions で公開する
+
+1. Cloudflare のダッシュボードで My Profile → API Tokens → Create Token → Custom token と進みます．Account の権限に `Workers Scripts: Edit` と `D1: Edit` を付けます．Account Resources は `hacksick.com` のアカウントだけに絞ります．`workers.dev` で公開する間は Zone の権限は要りません．`karte.hacksick.com` を付けるときに見直します．トークンには期限を付けるのがおすすめです．チャットやサンドボックスには貼らないでください．
+2. Cloudflare のダッシュボードで対象のアカウントを選びます．Workers & Pages の右側などにある Account ID を控えます．
+3. GitHub の Settings → Environments で `karte-mcp-production` を作ります．Deployment branches に `main` だけを登録します．Required reviewers にしずくを入れて，公開前に承認が要るようにするのがおすすめです．
+4. 同じ Environment に次の secrets と variables を入れます．D1 の ID は，Cloudflare にログインした手元の環境で `npx wrangler d1 list` を実行すると確認できます．
+
+| 登録先 | 名前 | 入れるもの |
+| --- | --- | --- |
+| Environment secrets | `CLOUDFLARE_API_TOKEN` | 手順1で作った API トークン |
+| Environment secrets | `CLOUDFLARE_ACCOUNT_ID` | 手順2で控えた Account ID |
+| Environment variables | `KARTE_DOCS_D1_ID` | `karte-docs` の ID |
+| Environment variables | `KARTE_AUDIT_D1_ID` | `karte-audit` の ID |
+| Environment variables | `KARTE_DRIVE_ID` | 共有ドライブの ID |
+| Environment variables | `KARTE_DRIVE_ROOT_FOLDER_ID` | `M1-test` フォルダの ID |
+| Environment variables | `KARTE_MCP_URL` | `https://karte-mcp.shizuku-kirimine.workers.dev/mcp` |
+
+D1 と Drive の ID は秘密ではありません．Environment に置くと，公開リポジトリに載せずに済み，手元で書き換えた `wrangler.jsonc` ともぶつかりません．
+
+手動で公開するときは，Actions → Karte MCP Worker Deploy → Run workflow と進み，`main` を選びます．`workers/karte-mcp/` または公開用 workflow の変更が `main` に入ると，自動で動きます．その前に secrets と variables を入れてください．空の項目があると，最初の確認で止まります．
+
+失敗したら Actions のログで止まった段階を見ます．Worker を前の版に戻すときは，手元で `npx wrangler rollback` を実行します．D1 に適用済みの変更は残ります．
 
 ## 止めるとき
 
