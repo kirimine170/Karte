@@ -91,9 +91,10 @@ export class ServiceAccountDrive implements DriveAccess {
   }
 
   async changes(pageToken: string) {
+    // Each change can use three D1 calls. Leave room for ingest and lease updates.
     return (await this.get("changes", {
-      driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", pageToken, pageSize: "20",
-      fields: `nextPageToken,newStartPageToken,changes(fileId,removed,file(${fields}))`,
+      driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", pageToken, pageSize: "5",
+      fields: `nextPageToken,newStartPageToken,changes(changeType,fileId,removed,file(${fields}))`,
     })).json<ChangesPage>();
   }
 
