@@ -3,8 +3,9 @@ import { object, trim } from "./shared";
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
 export const bodyLimit = 256 * 1024;
-export const memberPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const memberPattern = "^KT-[0-9]{4}$";
 const writeFields: Record<string, Field> = {
+  member_id: { type: "string", pattern: memberPattern, description: "Member ID. Must match the token if it is linked to a member." },
   title: { type: "string" },
   content: { type: "string", minLength: 1, maxLength: bodyLimit, description: "Markdown without frontmatter, at most 256 KiB in UTF-8." },
   sensitivity: { type: "string", enum: ["public", "internal"], default: "internal" },
@@ -46,12 +47,11 @@ export const tools: { name: string; annotations: typeof annotations; description
   {
     name: "karte_write_report",
     annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
-    description: "Write a daily Markdown report for a registered member. Updates require the current file SHA-256.",
+    description: "Write a daily Markdown report for the specified member. Updates require the current file SHA-256.",
     inputSchema: {
-      type: "object", additionalProperties: false, required: ["date", "content"],
+      type: "object", additionalProperties: false, required: ["date", "content", "member_id"],
       properties: {
         ...writeFields,
-        member: { type: "string", minLength: 1, description: "Required unless the token is linked to a member." },
         date: { type: "string", format: "date" },
       },
     },
@@ -59,9 +59,9 @@ export const tools: { name: string; annotations: typeof annotations; description
   {
     name: "karte_write_note",
     annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
-    description: "Write a Markdown note for the member linked to this token. Updates require the current file SHA-256.",
+    description: "Write a Markdown note for the specified member. Updates require the current file SHA-256.",
     inputSchema: {
-      type: "object", additionalProperties: false, required: ["slug", "content"],
+      type: "object", additionalProperties: false, required: ["slug", "content", "member_id"],
       properties: { ...writeFields, slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
     },
   },

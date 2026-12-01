@@ -4,11 +4,11 @@ import { ServiceAccountDrive } from "./drive/service-account";
 import { resolve, type Grant } from "./policy";
 import { decode, encode, lower, normalize, sha256, strings, trim, type Env } from "./shared";
 import { documentWrites, excludedDocument, frontmatter } from "./sync/document";
-import { bodyLimit, memberPattern } from "./tools";
+import { bodyLimit } from "./tools";
 
 export type Kind = "report" | "note";
 export interface WriteArgs {
-  member?: string;
+  member_id: string;
   date?: string;
   slug?: string;
   title?: string;
@@ -98,7 +98,7 @@ async function current(drive: DriveAccess, budget: Budget, file: DriveFile, docI
 }
 
 export async function save(
-  env: Env, actor: string, member: string | null, grant: Grant, kind: Kind, args: WriteArgs,
+  env: Env, actor: string, linkedMember: string | null, grant: Grant, kind: Kind, args: WriteArgs,
   onPath: (path: string) => void,
 ) {
   if (!grant.capabilities?.includes("write")) throw denied();
@@ -116,12 +116,14 @@ export async function save(
     if (!tags.includes(tag)) tags.push(tag);
   }
   if (!permitted(grant, sensitivity, tags)) throw denied();
-  if (!member) {
-    if (!args.member) throw invalid();
-    throw new WriteError("denied", "unknown_member");
+  const member = args.member_id;
+  const selfDeclared = linkedMember === null;
+  if (!selfDeclared && member !== linkedMember) throw new WriteError("denied", "member_mismatch");
+  const roster = await env.DB.prepare("SELECT value FROM config WHERE key = 'members'").first<string>("value");
+  if (roster !== null) {
+    const members: unknown = JSON.parse(roster);
+    if (!strings(members) || !members.includes(member)) throw new WriteError("denied", "unknown_member");
   }
-  if (!memberPattern.test(member) || /[\r\n]/.test(member)) throw new WriteError("denied", "invalid_member_id");
-  if (args.member !== undefined && trim(args.member) !== member) throw new WriteError("denied", "member_mismatch");
 
   const key = kind === "report" ? args.date : args.slug;
   if (!key) throw invalid();
@@ -166,7 +168,7 @@ export async function save(
 
     const header = {
       actor, author: member, author_id: member, created_at: created, doc_id: docID, kind, project: "agents",
-      provenance: { actor, type: "canonical" }, self_declared: false, sensitivity, tags, title, updated_at: time,
+      provenance: { actor, type: "canonical" }, self_declared: selfDeclared, sensitivity, tags, title, updated_at: time,
     };
     const yaml = stringify(header, { defaultStringType: "QUOTE_DOUBLE", indent: 4, lineWidth: 0 });
     const source = "---\n" + yaml + "---\n\n" + args.content;

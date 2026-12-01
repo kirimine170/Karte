@@ -7,6 +7,7 @@ import { mcp } from "../src/mcp";
 import { decode, encode, sha256, type Env } from "../src/shared";
 import { frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
+import grokPolicy from "../examples/policy.grok-bots.json";
 import policy from "./fixtures/workspace/.mdsys/context/v1/policy.json";
 import queries from "./golden/queries.json";
 import golden from "./golden/results.json";
@@ -482,25 +483,38 @@ test("matches the Go shared context handler on the same synthetic documents", as
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events").first("count")).toBe(queries.length);
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events WHERE actor_id IS NULL").first("count")).toBe(2);
   expect(await env.AUDIT.prepare("SELECT count(*) AS count FROM audit_events WHERE error_code = 'invalid_arguments'").first("count")).toBe(2);
+
+  const devToken = await issue("agent:grok:dev");
+  for (const index of [0, 7]) {
+    const { name, arguments: args } = queries[index];
+    const response = await send(rpc("tools/call", { name, arguments: args }), devToken);
+    expect(response.status).toBe(200);
+    const { result } = await response.json<{ result: { content: { text: string }[]; isError?: boolean } }>();
+    expect({ isError: !!result.isError, payload: JSON.parse(result.content[0].text) }).toEqual(golden[index]);
+  }
 });
 
 const member = "KT-9001";
 const writeReport = "karte_write_report";
 const writeNote = "karte_write_note";
-const report = { date: "2028-02-29", content: "# 合成日報\n\nREPORT_TEST_812\n", tags: [" 合成　資料 ", "Daily"] };
+const report = { member_id: member, date: "2028-02-29", content: "# 合成日報\n\nREPORT_TEST_812\n", tags: [" 合成　資料 ", "Daily"] };
 
 async function writer(linked: string | null = member, overrides = {}) {
   const grant = { sensitivity_ceiling: "internal", projects: ["*"], capabilities: ["read", "search", "write"], ...overrides };
   await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
-  const token = await issue(agent, linked);
+  const actor = linked === null ? "agent:grok:shared" : agent;
+  if (linked === null) {
+    await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'").bind(JSON.stringify(grokPolicy)).run();
+  }
+  const token = await issue(actor, linked);
   return async (name: string, args: object, testEnv = env) => {
     const response = await mcp(new Request("https://worker.test/mcp", {
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify(rpc("tools/call", { name, arguments: args })),
     }), { ...testEnv, DRIVE_ROOT_FOLDER_ID: root });
     const { result } = await response.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
-    return { failed: result.isError ?? false, value: JSON.parse(result.content[0].text) };
+    return { failed: result.isError ?? false, value: result.content[0].text.startsWith("{") ? JSON.parse(result.content[0].text) : result.content[0].text };
   };
 }
 
@@ -581,8 +595,8 @@ test("creates and indexes a report, audits its hash, and requires the current ba
     });
     expect((await call("karte_search", { query: "REPORT_TEST_812" })).value.results).toEqual([expect.objectContaining({ doc_id })]);
     expect((await call("karte_read", { doc_id })).value.document).toMatchObject({ doc_id, sha256: created.sha256 });
-    expect((await env.AUDIT.prepare("SELECT operation, status, path, sha256 FROM write_audit_events").all()).results)
-      .toEqual([{ operation: "write", status: "ok", path: relative_path, sha256: created.sha256 }]);
+    expect((await env.AUDIT.prepare("SELECT operation, status, path, sha256, member_id, self_declared FROM write_audit_events").all()).results)
+      .toEqual([{ operation: "write", status: "ok", path: relative_path, sha256: created.sha256, member_id: member, self_declared: 0 }]);
 
     for (const base of [{}, { base_sha256: "0".repeat(64) }]) {
       expect(await call(writeReport, { ...report, ...base })).toEqual({
@@ -606,7 +620,8 @@ test("lists both write tools for a grant with write capability", async () => {
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
   expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
-    name, annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
+    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT-[0-9]{4}$" } } },
+    annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));
 });
 
@@ -618,13 +633,13 @@ test("rejects bad arguments, unsafe paths and another member", async () => {
     [writeReport, { ...report, date: "2027-02-29" }],
     [writeReport, { ...report, date: "0000-01-01" }],
     [writeReport, { ...report, content: "---\ntitle: fake\n---\nbody" }],
-    [writeNote, { slug: "a\n", content: "body" }],
-    ...["../outside", "a/../b", ".trash", ".karte", ".mdsys"].map(slug => [writeNote, { slug, content: "body" }] as const),
+    [writeNote, { member_id: member, slug: "a\n", content: "body" }],
+    ...["../outside", "a/../b", ".trash", ".karte", ".mdsys"].map(slug => [writeNote, { member_id: member, slug, content: "body" }] as const),
   ] as const;
   for (const [name, args] of cases) {
     expect(await call(name, args)).toEqual({ failed: true, value: { status: "invalid", code: "invalid_arguments" } });
   }
-  expect(await call(writeReport, { ...report, member: "KT-9002" })).toEqual({
+  expect(await call(writeReport, { ...report, member_id: "KT-9002" })).toEqual({
     failed: true, value: { status: "denied", code: "member_mismatch" },
   });
 });
@@ -637,10 +652,37 @@ test.each([
   expect(await call(writeReport, report)).toEqual({ failed: true, value: { status: "denied", code: "unauthorized" } });
 });
 
-test("requires a linked identity and rejects a self-declared member", async () => {
+test.each([
+  [writeReport, report, "reports/2028-02-29.md"],
+  [writeNote, { member_id: member, slug: "synthetic-note", content: "Note body" }, "notes/synthetic-note.md"],
+] as const)("%s accepts a shared token and audits the member claim", async (name, args, suffix) => {
   const call = await writer(null);
-  expect((await call(writeReport, report)).value).toEqual({ status: "invalid", code: "invalid_arguments" });
-  expect((await call(writeReport, { ...report, member })).value).toEqual({ status: "denied", code: "unknown_member" });
+  const { member_id, ...missing } = args;
+  expect(await call(name, missing)).toEqual({ failed: true, value: "invalid arguments: member_id: required" });
+  expect(await call(name, { ...args, member_id: "KT-9001\n" })).toEqual({
+    failed: true, value: { status: "invalid", code: "invalid_arguments" },
+  });
+  await env.DB.prepare("INSERT INTO config VALUES ('members', ?)").bind(JSON.stringify([member_id])).run();
+  expect(await call(name, { ...args, member_id: "KT-9002" })).toEqual({
+    failed: true, value: { status: "denied", code: "unknown_member" },
+  });
+  expect(await call(name, { ...args, sensitivity: "confidential" })).toMatchObject({ failed: true });
+
+  const drive = new FakeDrive();
+  await mockDrive(drive);
+  try {
+    const path = `content/agents/${member_id}/${suffix}`;
+    expect(await call(name, args)).toMatchObject({ failed: false, value: { relative_path: path } });
+    const [bytes] = drive.bodies.values();
+    expect(frontmatter(decode(bytes))?.data).toMatchObject({
+      actor: "agent:grok:shared", author_id: member_id, self_declared: true,
+    });
+    expect((await env.AUDIT.prepare(
+      "SELECT actor_id, member_id, self_declared, path FROM write_audit_events WHERE status = 'ok'",
+    ).all()).results).toEqual([{ actor_id: "agent:grok:shared", member_id, self_declared: 1, path }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("serializes writes and preserves reads when Drive refuses an upload", async () => {
@@ -662,7 +704,7 @@ test("serializes writes and preserves reads when Drive refuses an upload", async
     }
     return fetchDrive(url, init);
   });
-  const note = { slug: "synthetic-note", content: "Note body" };
+  const note = { member_id: member, slug: "synthetic-note", content: "Note body" };
   try {
     const first = call(writeNote, note);
     await uploading;
