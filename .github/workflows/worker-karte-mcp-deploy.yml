@@ -28,6 +28,7 @@ jobs:
       KARTE_AUDIT_D1_ID: ${{ vars.KARTE_AUDIT_D1_ID }}
       KARTE_DRIVE_ID: ${{ vars.KARTE_DRIVE_ID }}
       KARTE_DRIVE_ROOT_FOLDER_ID: ${{ vars.KARTE_DRIVE_ROOT_FOLDER_ID }}
+      KARTE_CUSTOM_DOMAIN: ${{ vars.KARTE_CUSTOM_DOMAIN }}
       KARTE_MCP_URL: ${{ vars.KARTE_MCP_URL }}
     defaults:
       run:
@@ -83,4 +84,20 @@ jobs:
             fi
           done
           echo "::error::Expected HTTP 401 from MCP, got ${status:-no response}"
+          exit 1
+      - name: Check custom domain authentication
+        if: env.KARTE_CUSTOM_DOMAIN != ''
+        run: |
+          for attempt in {1..12}; do
+            if status=$(curl -s --max-time 10 --output /dev/null --write-out '%{http_code}' \
+              --request POST --header 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"ping"}' -- "https://${KARTE_CUSTOM_DOMAIN}/mcp") &&
+              [[ "$status" == 401 ]]; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 12 ]]; then
+              sleep 10
+            fi
+          done
+          echo "::error::Expected HTTP 401 from MCP custom domain, got ${status:-no response}"
           exit 1
