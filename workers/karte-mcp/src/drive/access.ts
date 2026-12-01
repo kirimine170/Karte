@@ -47,7 +47,8 @@ export class Budget {
   fetch(url: string, init: RequestInit) {
     if (this.requests <= 0) throw new Error("Drive request budget exhausted");
     this.requests--;
-    return fetch(url, { ...init, redirect: "error" });
+    // Callers reject non-2xx responses. Manual mode keeps credentials off redirect targets.
+    return fetch(url, { ...init, redirect: "manual" });
   }
 
   reserve(length: number) {

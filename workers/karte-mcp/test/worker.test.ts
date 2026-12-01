@@ -250,11 +250,12 @@ test("signs a Drive JWT using an RSA key generated in the test", async () => {
 test("uses a cached token and validates shared Drive requests and media ranges", async () => {
   await env.DB.prepare("INSERT INTO google_token VALUES (1, ?, ?)").bind("synthetic-access", Date.now() / 1000 + 3600).run();
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-    const parsed = new URL(url);
+    const request = new Request(url, init);
+    const parsed = new URL(request.url);
     expect(parsed.origin).toBe("https://www.googleapis.com");
-    const headers = new Headers(init.headers);
+    const headers = request.headers;
     expect(headers.get("Authorization")).toBe("Bearer synthetic-access");
-    expect(init.redirect).toBe("error");
+    expect(request.redirect).toBe("manual");
     expect(parsed.searchParams.get("supportsAllDrives")).toBe("true");
     if (parsed.searchParams.get("alt") === "media") {
       expect(headers.get("Range")).toBe("bytes=4-6");
@@ -275,10 +276,14 @@ test("uses a cached token and validates shared Drive requests and media ranges",
     expect(new TextDecoder().decode(await drive.download("file", 4, 3, 8))).toBe("abc");
     fetcher.mockResolvedValueOnce(new Response("abcdef", { status: 200 }));
     await expect(drive.download("file", 4, 3, 8)).rejects.toThrow("range mismatch");
-    expect(budget.requests).toBe(17);
+    fetcher.mockResolvedValueOnce(new Response(null, {
+      status: 302, headers: { Location: "https://redirect-target.invalid" },
+    }));
+    await expect(drive.startToken()).rejects.toThrow("Drive API returned HTTP 302");
+    expect(budget.requests).toBe(16);
     budget.requests = 0;
     await expect(drive.startToken()).rejects.toThrow("request budget exhausted");
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   } finally {
     vi.unstubAllGlobals();
   }
