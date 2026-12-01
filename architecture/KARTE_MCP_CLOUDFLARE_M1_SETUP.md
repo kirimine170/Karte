@@ -4,6 +4,8 @@ M1 は読むだけの試作です．共有ドライブ `Karte` の中の `M1-tes
 
 設計の全体は [KARTE_MCP_CLOUDFLARE_DESIGN.md](KARTE_MCP_CLOUDFLARE_DESIGN.md) にあります．開発者向けの説明は [workers/karte-mcp/README.md](../workers/karte-mcp/README.md) です．
 
+ブラウザで文書を読むには，[Google ログインの手順](KARTE_WEB_GOOGLE_LOGIN.md) を参照してください．
+
 ## 守ること
 
 - サービスアカウントの鍵（JSON）と bot のトークンは，チャット，サンドボックス，リポジトリ，画面共有に出さないでください．

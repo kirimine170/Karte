@@ -217,6 +217,7 @@ GoとNode.jsのバージョンは、それぞれ [go.mod](go.mod) と [.node-ver
 
 - 決定事項ログの仕様。[決定事項ログ v0.2](architecture/KARTE_DECISION_LOG_V0_2.md)
 - 許可された文書をAIから検索・閲覧するための接続手順。Workspaceの文書を共有するには `karte-mcp --shared-context` の明示指定が必要です。[ChatGPT／Grok MCP接続ガイド](architecture/CHATGPT_GROK_KARTE_MCP_QUICKSTART.md)
+- ブラウザ版 Karte を MCP と同じ Worker で動かす手順です．D1 の索引と検索を共有し，公開も同じ CI で行います．[Google ログインの手順](architecture/KARTE_WEB_GOOGLE_LOGIN.md)
 - Ephyの候補を確認し、採用した内容をMarkdownに反映する手順と障害回復。[KarteとEphyのoutbox仕様](architecture/KARTE_EPHY_OUTBOX.md)
 - 設計上の判断と理由。[ADR一覧](architecture/adr/README.md)
 
