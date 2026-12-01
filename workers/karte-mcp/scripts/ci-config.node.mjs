@@ -72,3 +72,27 @@ for (const [name, value] of Object.entries({
     assert.equal(existsSync(output), false);
   });
 }
+
+test("adds a custom domain when configured", (t) => {
+  const { result, output } = generate(t, template.replace('"main":', '"workers_dev": true, "main":'),
+    { ...ids, KARTE_CUSTOM_DOMAIN: "karte.example.com" });
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(readFileSync(output, "utf8"));
+  assert.equal(config.workers_dev, true);
+  assert.deepEqual(config.routes, [{ pattern: "karte.example.com", custom_domain: true }]);
+});
+
+test("omits routes when the custom domain is empty", (t) => {
+  const { result, output } = generate(t, template, { ...ids, KARTE_CUSTOM_DOMAIN: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(Object.hasOwn(JSON.parse(readFileSync(output, "utf8")), "routes"), false);
+});
+
+for (const domain of ["https://karte.example.com", "karte.example.com/mcp", "*.example.com", "-karte.example.com", "karte.example.com\n"]) {
+  test(`rejects the custom domain ${JSON.stringify(domain)}`, (t) => {
+    const { result, output } = generate(t, template, { ...ids, KARTE_CUSTOM_DOMAIN: domain });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.trim(), "Invalid KARTE_CUSTOM_DOMAIN");
+    assert.equal(existsSync(output), false);
+  });
+}

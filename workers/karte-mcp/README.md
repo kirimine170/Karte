@@ -1,10 +1,19 @@
-# Karte MCP Worker（M1）
+# Karte MCP Worker（M2）
 
-共有ドライブの `M1-test` にある合成 Markdown を D1 に取り込みます。認証した agent は、policy が許す文書を `POST /mcp` の `karte_search` と `karte_read` で参照できます。
+共有ドライブの `M1-test` にある合成 Markdown を D1 に取り込みます。認証した agent は `POST /mcp` で次の道具を使えます。
 
-- `src/drive/` はサービスアカウントで Drive を読みます。同期は `DriveAccess` を通して Drive に接続します。
+| 道具 | 用途 |
+| --- | --- |
+| `karte_search` | policy が許す文書を探す |
+| `karte_read` | policy が許す文書を ID で読む |
+| `karte_write_report` | トークンに結びついたメンバーの日報を書く |
+| `karte_write_note` | トークンに結びついたメンバーのメモを書く |
+
+書き込みには policy の `write` と，トークンに結びついたメンバー ID が必要です。既存の文書を更新するときは，現在の `sha256` を `base_sha256` に指定します。
+
+- `src/drive/` はサービスアカウントで Drive を読み書きします。同期と書き込みは `DriveAccess` を通して Drive に接続します。
 - `src/sync/` は1分ごとの cron で取り込みを進めます。最初と7日ごとに全体を調べ、ふだんは Drive の変更を1ページずつ読みます。
-- `DB` は文書、索引、トークンのハッシュ、policy、同期の状態を持ちます。`AUDIT` は検索と読み取りの記録を持ちます。
+- `DB` は文書、索引、トークンのハッシュ、policy、同期の状態を持ちます。`AUDIT` は検索，読み取り，書き込みの記録を持ちます。
 
 ## ローカルで試す
 
@@ -49,4 +58,4 @@ UPDATE_WORKER_GOLDEN=1 go test -run '^TestWorkerParity$' ./internal/contextcore/
 | `AUDIT` | 監査用の D1。マイグレーションは `migrations-audit/` |
 | `DRIVE_ID` | 共有ドライブの ID |
 | `DRIVE_ROOT_FOLDER_ID` | 共有ドライブにある `M1-test` フォルダの ID。このフォルダが `content/` に当たります |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | 読み取り用サービスアカウントの JSON を入れる Worker secret |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Drive 用サービスアカウントの JSON を入れる Worker secret |

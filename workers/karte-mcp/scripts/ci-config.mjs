@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const hostname = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const driveId = /^[A-Za-z0-9_-]+$/;
 const settings = [
   ["REPLACE_WITH_DOCS_ID", "KARTE_DOCS_D1_ID", uuid],
@@ -30,6 +31,15 @@ function generateConfig() {
 
   if (config.includes("REPLACE_WITH_")) {
     throw new Error("Unreplaced placeholder in Wrangler config");
+  }
+  const domain = process.env.KARTE_CUSTOM_DOMAIN;
+  if (domain) {
+    if (domain !== domain.trim() || !hostname.test(domain)) {
+      throw new Error("Invalid KARTE_CUSTOM_DOMAIN");
+    }
+    const generated = JSON.parse(config);
+    generated.routes = [{ pattern: domain, custom_domain: true }];
+    config = JSON.stringify(generated, null, 2);
   }
   writeFileSync("wrangler.ci.jsonc", config + "\n");
 }
