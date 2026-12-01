@@ -12,6 +12,7 @@ interface State {
   rebuild: number;
   last_scan_at: string | null;
   generation: number;
+  root_id: string | null;
 }
 
 interface Pending {
@@ -31,8 +32,8 @@ const markdown = (file: DriveFile) => /\.md$/i.test(file.name) && !file.mimeType
 
 export async function sync(db: D1Database, drive: DriveAccess, root: string, budget = new Budget()) {
   const lease = crypto.randomUUID();
-  const acquired = await db.prepare("UPDATE sync_state SET lease = ?, lease_until = ? WHERE lease_until <= ?")
-    .bind(lease, Date.now() + 16 * 60 * 1000, Date.now()).run();
+  const acquired = await db.prepare("UPDATE sync_state SET lease = ?, lease_until = ? WHERE lease_until <= ? AND (SELECT expires_at FROM write_lease) <= ?")
+    .bind(lease, Date.now() + 16 * 60 * 1000, Date.now(), Date.now()).run();
   if (!acquired.meta.changes) return;
   try {
     await new SyncRun(db, drive, root, budget).run();
@@ -62,6 +63,10 @@ class SyncRun {
 
   async run() {
     let state = (await this.sql("SELECT * FROM sync_state").first<State>())!;
+    if (state.root_id !== this.root) {
+      await this.clearRoot();
+      state = { ...state, scanning: 0, rebuild: 1, page_token: null };
+    }
     if (!state.scanning && (state.rebuild || !state.page_token || !state.last_scan_at ||
         Date.now() - Date.parse(state.last_scan_at) >= weekly)) {
       let token;
@@ -208,7 +213,7 @@ class SyncRun {
     await this.db.batch([
       this.sql("DELETE FROM docs"), this.sql("DELETE FROM folders"), this.sql("DELETE FROM scan_queue"),
       this.sql("DELETE FROM pending_files"), this.sql("DELETE FROM sync_diagnostics"),
-      this.sql("UPDATE sync_state SET scanning = 0, rebuild = 1"),
+      this.sql("UPDATE sync_state SET scanning = 0, rebuild = 1, page_token = NULL, last_scan_at = NULL, root_id = ?", this.root),
     ]);
   }
 

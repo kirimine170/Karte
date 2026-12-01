@@ -1,9 +1,10 @@
 import { encode, type Env } from "../shared";
-import { Budget, DriveError, type ChangesPage, type DriveAccess, type DriveFile, type FilesPage } from "./access";
+import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile, type FilesPage } from "./access";
 
 const endpoint = "https://www.googleapis.com/drive/v3/";
 const tokenURL = "https://oauth2.googleapis.com/token";
 const fields = "id,name,mimeType,parents,trashed,md5Checksum,modifiedTime,size,version";
+const writeFields = fields + ",sha256Checksum";
 
 interface Account {
   client_email: string;
@@ -18,7 +19,7 @@ export async function assertion(account: Account, issued: number) {
   const packed = (value: object) => base64url(encode(JSON.stringify(value)));
   const claims = packed({
     iss: account.client_email,
-    scope: "https://www.googleapis.com/auth/drive.readonly",
+    scope: "https://www.googleapis.com/auth/drive",
     aud: tokenURL,
     iat: issued,
     exp: issued + 3600,
@@ -39,7 +40,7 @@ export class ServiceAccountDrive implements DriveAccess {
   private async token() {
     if (this.accessToken) return this.accessToken;
     const issued = Math.floor(Date.now() / 1000);
-    const cached = await this.env.DB.prepare("SELECT access_token FROM google_token WHERE expires_at > ?")
+    const cached = await this.env.DB.prepare("SELECT access_token FROM drive_token WHERE expires_at > ?")
       .bind(issued + 60).first<string>("access_token");
     if (cached) return this.accessToken = cached;
     let jwt: string;
@@ -58,21 +59,25 @@ export class ServiceAccountDrive implements DriveAccess {
     if (typeof token.access_token !== "string" || !token.access_token || !Number.isFinite(token.expires_in)) {
       throw new Error("Invalid Google token response");
     }
-    await this.env.DB.prepare("INSERT OR REPLACE INTO google_token VALUES (1, ?, ?)")
+    await this.env.DB.prepare("INSERT OR REPLACE INTO drive_token VALUES (1, ?, ?)")
       .bind(token.access_token, issued + token.expires_in).run();
     return this.accessToken = token.access_token;
   }
 
   private async get(path: string, params: Record<string, string>, range?: string) {
+    return this.request(endpoint, path, params, range ? { headers: { Range: range } } : {});
+  }
+
+  private async request(base: string, path: string, params: Record<string, string>, init: RequestInit) {
     const query = new URLSearchParams({ supportsAllDrives: "true", ...params });
-    const headers = new Headers({ Authorization: "Bearer " + await this.token() });
-    if (range) headers.set("Range", range);
-    const response = await this.budget.fetch(endpoint + path + "?" + query, { headers });
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", "Bearer " + await this.token());
+    const response = await this.budget.fetch(base + path + "?" + query, { ...init, headers });
     if (!response.ok) {
       await response.body?.cancel();
       if (response.status === 401) {
         this.accessToken = undefined;
-        await this.env.DB.prepare("DELETE FROM google_token").run();
+        await this.env.DB.prepare("DELETE FROM drive_token").run();
       }
       throw new DriveError(response.status);
     }
@@ -92,18 +97,57 @@ export class ServiceAccountDrive implements DriveAccess {
     })).json<ChangesPage>();
   }
 
-  async children(id: string, token?: string) {
+  children(id: string, token?: string) {
+    return this.list(id, token);
+  }
+
+  namedChildren(id: string, name: string, token?: string) {
+    return this.list(id, token, name);
+  }
+
+  private async list(id: string, token?: string, name?: string) {
     const parent = id.replace(/[\\']/g, "\\$&");
     return (await this.get("files", {
       driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", corpora: "drive",
-      q: `'${parent}' in parents and trashed = false`, pageSize: "30",
+      q: `'${parent}' in parents and trashed = false` +
+        (name === undefined ? "" : ` and name = '${name.replace(/[\\']/g, "\\$&")}'`), pageSize: "30",
       fields: `nextPageToken,files(${fields})`,
       ...(token ? { pageToken: token } : {}),
     })).json<FilesPage>();
   }
 
-  async file(id: string) {
-    return (await this.get("files/" + encodeURIComponent(id), { fields })).json<DriveFile>();
+  async createFolder(parent: string, name: string) {
+    return (await this.request(endpoint, "files", { fields }, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, parents: [parent], mimeType: folderMime }),
+    })).json<DriveFile>();
+  }
+
+  async createMarkdown(parent: string, name: string, source: ArrayBuffer) {
+    const boundary = crypto.randomUUID();
+    const meta = JSON.stringify({ name, parents: [parent], mimeType: "text/markdown" });
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`,
+      `--${boundary}\r\nContent-Type: text/markdown\r\n\r\n`, source, `\r\n--${boundary}--\r\n`,
+    ]);
+    return this.upload("files", "multipart", {
+      method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body,
+    });
+  }
+
+  updateMarkdown(id: string, source: ArrayBuffer) {
+    return this.upload("files/" + encodeURIComponent(id), "media", {
+      method: "PATCH", headers: { "Content-Type": "text/markdown" }, body: source,
+    });
+  }
+
+  private async upload(path: string, uploadType: string, init: RequestInit) {
+    return (await this.request("https://www.googleapis.com/upload/drive/v3/", path, { uploadType, fields: writeFields }, init))
+      .json<DriveFile>();
+  }
+
+  async file(id: string, checksum = false) {
+    return (await this.get("files/" + encodeURIComponent(id), { fields: checksum ? writeFields : fields })).json<DriveFile>();
   }
 
   async download(id: string, offset: number, length: number, size: number) {

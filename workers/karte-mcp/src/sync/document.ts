@@ -5,7 +5,7 @@ import type { DriveFile } from "../drive/access";
 
 export const reservedID = /^decision-[a-f0-9]{64}$/;
 
-function frontmatter(source: string) {
+export function frontmatter(source: string) {
   const match = /^---[\t\n\f\r ]*\n([\s\S]*?)\n---[\t\n\f\r ]*(?:\n|$)/.exec(source);
   if (!match) return;
   try {
@@ -23,12 +23,21 @@ function frontmatter(source: string) {
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 
-export async function documentWrites(db: D1Database, file: DriveFile, path: string, bytes: ArrayBuffer, generation: number) {
-  const source = decode(bytes);
+export function excludedDocument(name: string, source: string) {
+  return name.startsWith("ephy-v2-") || source.includes("runtime_record:") || source.includes("karte-v2:item");
+}
+
+export async function documentWrites(db: D1Database, file: DriveFile, path: string, bytes: ArrayBuffer, generation: number,
+  prepared?: { parsed: NonNullable<ReturnType<typeof frontmatter>>; hash: string },
+) {
   const parts = path.split("/");
   const name = parts[parts.length - 1];
-  if (name.startsWith("ephy-v2-") || source.includes("runtime_record:") || source.includes("karte-v2:item")) return "v2_record_excluded";
-  const parsed = frontmatter(source);
+  let parsed = prepared?.parsed;
+  if (!parsed) {
+    const source = decode(bytes);
+    if (excludedDocument(name, source)) return "v2_record_excluded";
+    parsed = frontmatter(source);
+  }
   if (!parsed) return "invalid_frontmatter";
   const { data, body } = parsed;
   if (data.tags != null && typeof data.tags !== "string" && !strings(data.tags)) return "invalid_frontmatter";
@@ -50,7 +59,7 @@ export async function documentWrites(db: D1Database, file: DriveFile, path: stri
       (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
        md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(file.id, path, id, title, project, kind, sensitivity, JSON.stringify(tags), updated, await sha256(bytes),
+      .bind(file.id, path, id, title, project, kind, sensitivity, JSON.stringify(tags), updated, prepared?.hash ?? await sha256(bytes),
         file.md5Checksum ?? "", bytes.byteLength, body, lower(title), lower(tags.join(" ")),
         JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation),
     db.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(file.id, lower(body)),
