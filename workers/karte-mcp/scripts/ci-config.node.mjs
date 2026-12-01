@@ -7,7 +7,21 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("./ci-config.mjs", import.meta.url));
-const template = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+// A fixed copy of the committed placeholders. The local wrangler.jsonc may hold real IDs.
+const template = `{
+  "name": "karte-mcp",
+  "main": "src/index.ts",
+  // A comment with a URL: https://example.com/a
+  "d1_databases": [
+    { "binding": "DB", "database_name": "karte-docs", "database_id": "REPLACE_WITH_DOCS_ID", "migrations_dir": "migrations" },
+    { "binding": "AUDIT", "database_name": "karte-audit", "database_id": "REPLACE_WITH_AUDIT_ID", "migrations_dir": "migrations-audit" }
+  ],
+  "vars": {
+    "DRIVE_ID": "REPLACE_WITH_DRIVE_ID",
+    "DRIVE_ROOT_FOLDER_ID": "REPLACE_WITH_M1_TEST_FOLDER_ID"
+  }
+}
+`;
 const ids = {
   KARTE_DOCS_D1_ID: "11111111-1111-4111-8111-111111111111",
   KARTE_AUDIT_D1_ID: "22222222-2222-4222-8222-222222222222",
