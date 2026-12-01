@@ -94,7 +94,7 @@ test("disables all web routes until the settings are present and keeps MCP separ
     { GOOGLE_OAUTH_CLIENT_ID: "" }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
     { WEB_SESSION_SECRET: "" }, { WEB_HOST: "" }, { WEB_ALLOWED_DOMAINS: " , " },
   ]) {
-    for (const path of ["/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/assets/app.css"]) {
+    for (const path of ["/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/?theme=dark", "/assets/app.css"]) {
       const hidden = await request(path, undefined, { ...env, ...overrides });
       expect(hidden.status).toBe(404);
       expect(await hidden.text()).toBe("404");
@@ -120,7 +120,7 @@ test("checks the host before serving web routes and sends visitors to Google thr
   expect((await request("https://worker.example.test/")).status).toBe(404);
   expect((await request("/", { headers: { Host: "worker.example.test" } })).status).toBe(404);
   expect((await request("http://" + host + "/")).status).toBe(404);
-  for (const path of ["/?q=synthetic", "/doc/x"]) {
+  for (const path of ["/?q=synthetic", "/?theme=dark", "/doc/x"]) {
     const response = await request(path);
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe("/auth/login");
@@ -203,7 +203,7 @@ test("accepts explicitly allowed addresses without granting domain access", asyn
 
 test("reuses the index and audit, hides sensitive documents and renders safe Markdown", async () => {
   const body = "synthetic\n\n## Heading\n\n<script>alert(1)</script>\n\n" +
-    "[bad](javascript:alert%281%29) [relative](./next) [external](https://example.test/) [mail](mailto:reader@example.test)";
+    "[bad](javascript:alert%281%29) [relative](./next) [external](https://example.test/) [mail](mailto:reader@example.test)\n\n![image](https://example.test/image.png)";
   for (const [id, level] of [
     ["public", "public"], ["internal", "internal"], ["confidential", "confidential"], ["restricted", "restricted"],
     ["..", "public"],
@@ -218,32 +218,51 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   }
   const { cookie } = await complete();
   const headers = { Cookie: cookie };
+  await db.DB.prepare("UPDATE docs SET updated_at = '2026-01-03' WHERE doc_id = 'public'").run();
+  const recent = await request("/", { headers });
+  expect(recent.status).toBe(200);
+  assertSecurity(recent);
+  const home = await recent.text();
+  expect(home).toContain("最近の文書");
+  expect(home).toContain('href="/doc/public"');
+  expect(home).toContain('href="/doc/internal"');
+  expect(home.indexOf('href="/doc/public"')).toBeLessThan(home.indexOf('href="/doc/?id=.."'));
+  expect(home).toContain("content/note.md");
+  expect(home).not.toMatch(/confidential|restricted|Heading/);
   const result = await request("/?q=synthetic", { headers });
   expect(result.status).toBe(200);
   assertSecurity(result);
   const html = await result.text();
   for (const level of ["public", "internal"]) {
-    expect(html).toContain(`href="/doc/${level}"`);
+    expect(html).toContain(`href="/doc/${level}?q=synthetic"`);
   }
   for (const level of ["confidential", "restricted"]) {
     expect(html).not.toContain(level);
     expect((await request("/doc/" + level, { headers })).status).toBe(404);
   }
-  expect(html).toContain('href="/doc/?id=.."');
+  expect(html).toContain('href="/doc/?id=..&amp;q=synthetic"');
   const dot = await request("/doc/?id=..", { headers });
   expect(dot.status).toBe(200);
   expect(await dot.text()).toContain("<h1>synthetic-..</h1>");
-  const doc = await request("/doc/internal", { headers });
+  const doc = await request("/doc/internal?q=synthetic", { headers });
   expect(doc.status).toBe(200);
   assertSecurity(doc);
   const article = await doc.text();
+  expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
+  expect(article).toContain('value="synthetic"');
   expect(article).toContain("<h2>Heading</h2>");
   expect(article).toContain("&lt;script&gt;");
   expect(article).not.toContain("<script>");
+  expect(article).not.toContain("<img");
   expect(article).not.toContain('href="javascript:');
   expect(article).not.toContain('href="mailto:');
   expect(article).toContain('href="./next"');
   expect(article).toContain('href="https://example.test/"');
+  for (const page of [home, html, article]) {
+    for (const marker of ['class="topbar"', 'role="search"', 'class="documents"', 'class="preview"']) {
+      expect(page).toContain(marker);
+    }
+  }
   const audit = await db.AUDIT.prepare("SELECT actor_id, operation, status, result_count FROM audit_events ORDER BY operation, result_count").all();
   expect(audit.results).toEqual([
     { actor_id: "web:" + email, operation: "read", status: "denied", result_count: 0 },
@@ -251,5 +270,37 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
     { actor_id: "web:" + email, operation: "read", status: "ok", result_count: 1 },
     { actor_id: "web:" + email, operation: "read", status: "ok", result_count: 1 },
     { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
+    { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
   ]);
+});
+
+
+test("uses the theme cookie and applies the preference without JavaScript", async () => {
+  const { cookie } = await complete();
+  for (const [preference, expected] of [["", "light"], ["dark", "dark"], ["hc", "hc"], ['bad"value', "light"]]) {
+    const response = await request("/", { headers: { Cookie: cookie + "; karte_theme=" + preference } });
+    assertSecurity(response);
+    const html = await response.text();
+    expect(html).toContain(`data-theme="${expected}"`);
+    expect(html).toContain(`<option value="${expected}" selected>`);
+    expect(html).not.toContain("<script");
+  }
+
+  const changed = await request("/doc/?id=..&q=synthetic&theme=hc", { headers: { Cookie: cookie } });
+  expect(changed.status).toBe(302);
+  expect(changed.headers.get("Location")).toBe("/doc/?id=..&q=synthetic");
+  expect(changed.headers.getSetCookie()).toEqual([
+    "karte_theme=hc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax",
+  ]);
+
+  const headers = { Cookie: cookie + "; karte_theme=hc", Origin: origin };
+  const logout = await request("/auth/logout", { method: "POST", headers });
+  const failed = await request("/auth/callback", { headers: { Cookie: "karte_theme=dark" } });
+  const unavailable = await request("/", { headers }, { ...env, DB: {} as D1Database });
+  expect(unavailable.status).toBe(500);
+  expect(await unavailable.text()).toContain('data-theme="hc"');
+  expect(failed.status).toBe(403);
+  expect(await failed.text()).toContain('data-theme="dark"');
+  expect(await logout.text()).toContain('data-theme="hc"');
+  expect(logout.headers.getSetCookie().every(value => !value.startsWith("karte_theme="))).toBe(true);
 });

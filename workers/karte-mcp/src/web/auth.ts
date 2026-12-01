@@ -38,7 +38,7 @@ async function seal(config: Config, purpose: Purpose, value: object) {
   return payload + "." + base64url.encode(new Uint8Array(signature));
 }
 
-function cookieValue(request: Request, name: string) {
+export function cookieValue(request: Request, name: string) {
   return request.headers.get("Cookie")?.split(";").map(part => part.trim())
     .find(part => part.startsWith(name + "="))?.slice(name.length + 1);
 }
