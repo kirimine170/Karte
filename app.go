@@ -203,9 +203,7 @@ func NewApp() *App {
 
 // NewAppWithFileSystem creates a new App with the provided FileSystem.
 func NewAppWithFileSystem(fs FileSystem) *App {
-	return &App{fs: fs, googleSession: googlesync.NewSession(googlesync.Config{
-		ClientID: os.Getenv("KARTE_GOOGLE_CLIENT_ID"), ClientSecret: os.Getenv("KARTE_GOOGLE_CLIENT_SECRET"),
-	})}
+	return &App{fs: fs, googleSession: googlesync.NewDesktopSession()}
 }
 
 // startup is called when the app starts. The context is saved

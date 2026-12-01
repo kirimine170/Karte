@@ -14,6 +14,29 @@
       <button class="btn" id="galleryToggle" title="画像ギャラリーを表示/非表示">🖼️</button>
       <button class="btn" id="csvToggle" title="CSV管理を表示/非表示">📊</button>
       <button class="btn" id="workspaceToggle" title="グラフ/コルクボードを広く表示">🖥️</button>
+      <details id="googleLogin" class="google-login" hidden>
+        <summary class="btn">Google同期</summary>
+        <section class="google-login-panel" aria-label="Google同期">
+          <div data-google-guide hidden>
+            <p>Googleでログインすると，ほかの端末と決定ログを同期できます．</p>
+            <button class="btn" type="button" data-google-later>あとで</button>
+          </div>
+          <p data-google-status role="status"></p>
+          <button class="btn" type="button" data-google-sign-in hidden>Googleでログイン</button>
+          <button class="btn" type="button" data-google-sign-out hidden>ログアウト</button>
+          <p data-google-sync-help hidden>同期を始めるには，「候補レビュー」の「決定ログ」で同期IDを設定してください．</p>
+          <form data-google-config hidden autocomplete="off">
+            <p>Google Cloudで作ったデスクトップ アプリの設定を入力してください．</p>
+            <label>クライアントID
+              <input name="clientId" type="password" required autocomplete="off" />
+            </label>
+            <label>クライアントシークレット
+              <input name="clientSecret" type="password" required autocomplete="off" />
+            </label>
+            <button class="btn" type="submit">設定を保存</button>
+          </form>
+        </section>
+      </details>
       <div class="toolbar-divider" aria-hidden="true"></div>
       <div class="toolbar">
         <label class="hint" for="theme">Theme</label>
@@ -448,7 +471,7 @@
         <details id="decisionGoogleAccount">
           <summary>Googleアカウント</summary>
           <p data-google-status role="status"></p>
-          <button class="btn" data-google-sign-in type="button">Googleでログイン</button>
+          <button class="btn" data-google-sign-in type="button" hidden>Googleでログイン</button>
           <button class="btn btn-secondary" data-google-sign-out type="button" hidden>ログアウト</button>
           <form id="decisionGoogleSync" hidden>
             <label for="decisionGoogleSyncName">同期ID</label>

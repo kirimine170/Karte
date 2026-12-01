@@ -147,7 +147,7 @@ export function createBrowserApi() {
         },
 
         async GoogleAccountStatus() {
-            return { connected: false };
+            return { connected: false, configured: false, clientStorage: false, showGuide: false };
         },
 
         async SignInGoogle() {
@@ -155,6 +155,12 @@ export function createBrowserApi() {
         },
 
         async SignOutGoogle() {},
+
+        async SaveGoogleClientConfig() {
+            throw new Error('Googleログインの設定はデスクトップアプリで保存できます．');
+        },
+
+        async DismissGoogleLoginGuide() {},
 
         async GoogleDecisionSyncStatus() {
             return { enabled: false, conflicts: 0 };

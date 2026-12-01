@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -233,7 +234,33 @@ func runWailsBuild(ctx context.Context, t target) error {
 			fmt.Printf("WARN: failed to configure Windows build PATH: %v\n", err)
 		}
 	}
-	return runCommand(ctx, ".", env, "wails", args...)
+	flags := googleLinkFlags(os.Getenv("KARTE_GOOGLE_CLIENT_ID"), os.Getenv("KARTE_GOOGLE_CLIENT_SECRET"))
+	if flags == "" {
+		return runCommand(ctx, ".", env, "wails", args...)
+	}
+	// Wails lists linker flags in its build output. Keep credential builds quiet,
+	// including tool errors that could echo the command.
+	args = append(args, "-v", "0", "-ldflags", flags)
+	cmd := exec.CommandContext(ctx, "wails", args...)
+	cmd.Env = mergeEnv(os.Environ(), env)
+	if err := cmd.Run(); err != nil {
+		return errors.New("Wails build with Google settings failed")
+	}
+	return nil
+}
+
+func googleLinkFlags(id, secret string) string {
+	var flags []string
+	for _, item := range []struct{ name, value string }{
+		{"defaultClientID", id},
+		{"defaultClientSecret", secret},
+	} {
+		if value := strings.TrimSpace(item.value); value != "" {
+			encoded := base64.RawURLEncoding.EncodeToString([]byte(value))
+			flags = append(flags, "-X", "karte/internal/googlesync."+item.name+"=base64:"+encoded)
+		}
+	}
+	return strings.Join(flags, " ")
 }
 
 func isWindowsTarget(t target) bool {
