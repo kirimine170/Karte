@@ -3,6 +3,8 @@ import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./poli
 import { decode, encode, now, object, sha256, type Env } from "./shared";
 import { tools, validateArguments } from "./tools";
 
+import { save, WriteError, type Kind, type WriteArgs } from "./writes";
+
 const currentVersion = "2025-06-18";
 const earlierVersion = "2025-03-26";
 const maxBytes = 1024 * 1024;
@@ -14,12 +16,12 @@ async function authenticate(db: D1Database, authorization: string) {
   const token = authorization.slice(8 + parts[1].length);
   if (!/[AEIMQUYcgkosw048]$/.test(token)) return;
   const agent = parts[1];
-  const row = await db.prepare("SELECT sha256, revoked_at FROM agent_tokens WHERE agent = ?").bind(agent)
-    .first<{ sha256: string; revoked_at: string | null }>();
+  const row = await db.prepare("SELECT sha256, revoked_at, member_id FROM agent_tokens WHERE agent = ?").bind(agent)
+    .first<{ sha256: string; revoked_at: string | null; member_id: string | null }>();
   if (!row || row.revoked_at !== null) return;
   const secret = Uint8Array.from(atob(token.replace(/-/g, "+").replace(/_/g, "/") + "="), char => char.charCodeAt(0));
   const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: BufferSource, b: BufferSource): boolean };
-  if (subtle.timingSafeEqual(encode(await sha256(secret)), encode(row.sha256))) return agent;
+  if (subtle.timingSafeEqual(encode(await sha256(secret)), encode(row.sha256))) return { agent, member: row.member_id };
 }
 
 function plain(status: number, message: string, headers?: Record<string, string>) {
@@ -56,10 +58,12 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
   if (request.headers.has("Origin")) return plain(403, "Origin is not allowed");
   if (request.method !== "POST") return plain(405, "Method not allowed", { Allow: "POST" });
   try {
-    const agent = await authenticate(env.DB, request.headers.get("Authorization") ?? "");
-    const raw = agent && await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
-    const grant = agent && raw ? actorGrant(JSON.parse(raw), agent) : undefined;
-    if (!agent || !grant) return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
+    const identity = await authenticate(env.DB, request.headers.get("Authorization") ?? "");
+    if (!identity) return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
+    const { agent, member } = identity;
+    const raw = await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
+    const grant = raw ? actorGrant(JSON.parse(raw), agent) : undefined;
+    if (!grant) return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
     const version = request.headers.get("MCP-Protocol-Version");
     if (version && version !== currentVersion && version !== earlierVersion) {
       return plain(400, "Unsupported MCP protocol version");
@@ -74,13 +78,13 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
     } catch {
       return plain(400, "Invalid request body");
     }
-    return await dispatch(input, env, agent, grant);
+    return await dispatch(input, env, agent, member, grant);
   } catch {
     return plain(500, "MCP processing failed");
   }
 }
 
-async function dispatch(input: string, env: Env, agent: string, grant: Grant) {
+async function dispatch(input: string, env: Env, agent: string, member: string | null, grant: Grant) {
   const headers = { "Cache-Control": "no-store" };
   let id: unknown = null;
   const reply = (data: object) => Response.json({ jsonrpc: "2.0", id, ...data }, { headers });
@@ -108,12 +112,17 @@ async function dispatch(input: string, env: Env, agent: string, grant: Grant) {
         protocolVersion: params.protocolVersion === earlierVersion ? earlierVersion : currentVersion,
         serverInfo: { name: "karte-context", version: "0.1.0" },
         capabilities: { tools: { listChanged: false } },
-        instructions: "Search and read authorized Workspace Markdown. Tools: karte_search, karte_read.",
+        instructions: "Search and read authorized Workspace Markdown. Write reports and notes when authorized.",
       } });
     case "ping":
       return reply({ result: {} });
-    case "tools/list":
-      return reply({ result: { tools: tools.filter(tool => grant.capabilities?.includes(tool.name.slice(6))) } });
+    case "tools/list": {
+      const allowed = tools.filter(({ name }) => {
+        const capability = name.startsWith("karte_write_") ? "write" : name.slice(6);
+        return grant.capabilities?.includes(capability);
+      });
+      return reply({ result: { tools: allowed } });
+    }
     case "tools/call": {
       if (!Object.hasOwn(req, "params") || !object(params) || (params.name != null && typeof params.name !== "string")) {
         return error(-32602, "invalid params");
@@ -121,8 +130,13 @@ async function dispatch(input: string, env: Env, agent: string, grant: Grant) {
       const name = params.name ?? "";
       const tool = tools.find(tool => tool.name === name);
       if (!tool) return error(-32602, `unknown tool: ${name}`);
+      const invalid = validateArguments(tool.inputSchema, params.arguments);
+      if (name === "karte_write_report" || name === "karte_write_note") {
+        return reply({ result: await writeCall(env, agent, member, grant, name === "karte_write_report" ? "report" : "note",
+          params.arguments, invalid) });
+      }
       return reply({ result: await call(env, agent, grant, tool.name === "karte_search" ? "search" : "read",
-        params.arguments, validateArguments(tool.inputSchema, params.arguments)) });
+        params.arguments, invalid) });
     }
     default:
       return error(-32601, `method not found: ${req.method ?? ""}`);
@@ -158,9 +172,35 @@ async function call(env: Env, agent: string, grant: Grant, operation: Operation,
   return code ? { content, isError: true } : { content };
 }
 
-async function audit(db: D1Database, agent: string, operation: Operation, status: string, count: number, code: string | null) {
+async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind, args: unknown, invalid?: string) {
+  let path: string | undefined;
+  let payload;
+  let failure: WriteError | undefined;
+  try {
+    if (invalid) throw new WriteError("invalid", "invalid_arguments");
+    payload = await save(env, agent, member, grant, kind, args as WriteArgs, value => { path = value; });
+  } catch (error) {
+    failure = error instanceof WriteError ? error : new WriteError("error", kind + "_failed");
+    payload = failure.payload();
+  }
+  try {
+    await audit(env.AUDIT, agent, "write", payload.status, failure ? 0 : 1, failure?.code ?? null, path, payload.sha256);
+  } catch {
+    return { content: [{ type: "text", text: "processing failed" }], isError: true };
+  }
+  return { content: [{ type: "text", text: JSON.stringify(payload) }], ...(failure && { isError: true }) };
+}
+
+async function audit(db: D1Database, agent: string, operation: Operation | "write", status: string, count: number,
+  code: string | null, path?: string, hash?: string) {
   const [correlation, actorHash] = await Promise.all([sha256(crypto.randomUUID()), sha256(agent)]);
   const event = await sha256([correlation, "tool", actorHash, operation, status, count, code ?? ""].join("\0"));
-  await db.prepare("INSERT INTO audit_events VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?)")
-    .bind(event, correlation, baseAgent(agent) === agent ? null : agent, actorHash, operation, status, count, code, now()).run();
+  const values = [event, correlation, baseAgent(agent) === agent ? null : agent, actorHash, operation, status, count, code, now()];
+  if (operation === "write") {
+    await db.prepare("INSERT INTO write_audit_events VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(...values, path ?? null, hash ?? null).run();
+  } else {
+    await db.prepare("INSERT INTO audit_events VALUES ('1.0', ?, ?, 'tool', ?, ?, ?, ?, ?, ?, ?)")
+      .bind(...values).run();
+  }
 }

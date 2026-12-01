@@ -7,6 +7,7 @@ export interface DriveFile {
   parents?: string[];
   trashed?: boolean;
   md5Checksum?: string;
+  sha256Checksum?: string;
   modifiedTime?: string;
   size?: string;
   version?: string;
@@ -27,7 +28,11 @@ export interface DriveAccess {
   startToken(): Promise<string>;
   changes(token: string): Promise<ChangesPage>;
   children(id: string, token?: string): Promise<FilesPage>;
-  file(id: string): Promise<DriveFile>;
+  namedChildren(id: string, name: string, token?: string): Promise<FilesPage>;
+  createFolder(parent: string, name: string): Promise<DriveFile>;
+  createMarkdown(parent: string, name: string, source: ArrayBuffer): Promise<DriveFile>;
+  updateMarkdown(id: string, source: ArrayBuffer): Promise<DriveFile>;
+  file(id: string, checksum?: boolean): Promise<DriveFile>;
   download(id: string, offset: number, length: number, size: number): Promise<ArrayBuffer>;
 }
 
@@ -44,11 +49,13 @@ export class Budget {
   requests = maxRequests;
   bytes = maxDownloadBytes;
 
+  constructor(private readonly signal?: AbortSignal) {}
+
   fetch(url: string, init: RequestInit) {
     if (this.requests <= 0) throw new Error("Drive request budget exhausted");
     this.requests--;
     // Callers reject non-2xx responses. Manual mode keeps credentials off redirect targets.
-    return fetch(url, { ...init, redirect: "manual" });
+    return fetch(url, { ...init, signal: this.signal, redirect: "manual" });
   }
 
   reserve(length: number) {

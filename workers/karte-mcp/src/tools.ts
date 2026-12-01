@@ -2,6 +2,16 @@ import { object, trim } from "./shared";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
+export const bodyLimit = 256 * 1024;
+export const memberPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const writeFields: Record<string, Field> = {
+  title: { type: "string" },
+  content: { type: "string", minLength: 1, maxLength: bodyLimit, description: "Markdown without frontmatter, at most 256 KiB in UTF-8." },
+  sensitivity: { type: "string", enum: ["public", "internal"], default: "internal" },
+  tags: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 128 } },
+  base_sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+};
+
 export const tools: { name: string; annotations: typeof annotations; description: string; inputSchema: InputSchema }[] = [
   {
     name: "karte_search",
@@ -33,12 +43,34 @@ export const tools: { name: string; annotations: typeof annotations; description
       additionalProperties: false,
     },
   },
+  {
+    name: "karte_write_report",
+    annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
+    description: "Write a daily Markdown report for a registered member. Updates require the current file SHA-256.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["date", "content"],
+      properties: {
+        ...writeFields,
+        member: { type: "string", minLength: 1, description: "Required unless the token is linked to a member." },
+        date: { type: "string", format: "date" },
+      },
+    },
+  },
+  {
+    name: "karte_write_note",
+    annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
+    description: "Write a Markdown note for the member linked to this token. Updates require the current file SHA-256.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["slug", "content"],
+      properties: { ...writeFields, slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
+    },
+  },
 ];
 
 type Field =
-  | { type: "string"; description?: string; minLength?: number; maxLength?: number; pattern?: string; enum?: readonly string[] }
+  | { type: "string"; description?: string; minLength?: number; maxLength?: number; pattern?: string; format?: "date"; default?: string; enum?: readonly string[] }
   | { type: "integer"; default?: number; minimum: number; maximum: number }
-  | { type: "array"; description?: string; minItems: number; maxItems: number; items: Field };
+  | { type: "array"; description?: string; minItems?: number; maxItems: number; items: Field };
 
 type InputSchema = {
   type: "object";
@@ -67,7 +99,7 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
   switch (field.type) {
     case "string": {
       if (typeof value !== "string") return `${name}: must be a string`;
-      const length = [...value].length;
+      const length = value.length > (field.maxLength ?? Infinity) ? Array.from(value).length : value.length;
       if (field.minLength !== undefined && length < field.minLength) {
         return `${name}: must have at least ${field.minLength} characters`;
       }
@@ -75,7 +107,14 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
       if (field.maxLength !== undefined && length > field.maxLength) {
         return `${name}: must have at most ${field.maxLength} characters`;
       }
-      if (field.pattern && !new RegExp(field.pattern).test(value)) return `${name}: invalid format`;
+      if (field.pattern && !new RegExp(field.pattern + "(?![\\s\\S])").test(value)) return `${name}: invalid format`;
+      if (field.format === "date") {
+        const timestamp = Date.parse(value);
+        if (!/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ||
+            !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== value) {
+          return `${name}: invalid date`;
+        }
+      }
       if (field.enum && !field.enum.includes(value)) return `${name}: unsupported value`;
       return;
     }
@@ -86,7 +125,7 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
       return;
     case "array":
       if (!Array.isArray(value)) return `${name}: must be an array`;
-      if (value.length < field.minItems) return `${name}: must have at least ${field.minItems} items`;
+      if (field.minItems !== undefined && value.length < field.minItems) return `${name}: must have at least ${field.minItems} items`;
       if (value.length > field.maxItems) return `${name}: must have at most ${field.maxItems} items`;
       for (const [index, item] of value.entries()) {
         const issue = fieldIssue(field.items, item, `${name}[${index}]`);
