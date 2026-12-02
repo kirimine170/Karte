@@ -312,6 +312,13 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 		"origin":    map[string]string{"candidate_id": proposal.CandidateID, "producer": sender.ID},
 		"placement": hint, "untrusted": true,
 	}
+	if proposal.Operation == "append" {
+		meta["operation"] = proposal.Operation
+		meta["target_doc_id"] = proposal.TargetDocID
+		meta["target_relative_path"] = proposal.TargetRelativePath
+		meta["base_sha256"] = proposal.BaseSHA256
+		meta["proposed_frontmatter"] = front
+	}
 	if reply := textField(front, "in_reply_to"); reply != "" {
 		meta["in_reply_to"] = reply
 	}

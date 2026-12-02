@@ -216,6 +216,83 @@ func TestInboxReceivesAppendWithoutApplyingIt(t *testing.T) {
 	require.Equal(t, original, after)
 }
 
+func TestInboxReceivesAppendWithOnlyFrontmatter(t *testing.T) {
+	app, root := newEphyTestApp(t)
+	target, original := writeAppendTarget(t, root)
+	_, proposal := readProposalFixture(t, "append-proposal.json")
+	base := canonical.Hash(original)
+	proposal.BaseSHA256 = &base
+	proposal.ProposedBody = ""
+	putInboxProposal(t, root, proposal)
+
+	require.NoError(t, app.processInbox())
+	items, err := app.ListInbox()
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	item, err := app.ReadInboxItem(items[0].ID)
+	require.NoError(t, err)
+	require.Empty(t, item.Body)
+	require.Equal(t, proposal.Operation, item.Metadata["operation"])
+	require.Equal(t, *proposal.TargetDocID, item.Metadata["target_doc_id"])
+	require.Equal(t, *proposal.TargetRelativePath, item.Metadata["target_relative_path"])
+	require.Equal(t, base, item.Metadata["base_sha256"])
+	require.Equal(t, proposal.ProposedFrontmatter, item.Metadata["proposed_frontmatter"])
+	after, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, original, after)
+}
+
+func TestRenameKeepsInboxMessageAndHash(t *testing.T) {
+	app, root := newEphyTestApp(t)
+	target, _ := writeAppendTarget(t, root)
+	oldPath, err := filepath.Rel(root, target)
+	require.NoError(t, err)
+	oldPath = filepath.ToSlash(oldPath)
+	newPath := strings.TrimSuffix(oldPath, ".md") + "-renamed.md"
+	_, proposal := readProposalFixture(t, "consultation-proposal.json")
+	proposal.ProposedBody = "[合成の文書](" + oldPath + ")\n"
+	putInboxProposal(t, root, proposal)
+
+	app.ephyWriteReceipt = func(*ephyoutbox.Store, ephyoutbox.Receipt) error {
+		return errors.New("synthetic receipt failure")
+	}
+	require.Error(t, app.processInbox())
+	items, err := app.ListInbox()
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	before, err := app.ReadInboxItem(items[0].ID)
+	require.NoError(t, err)
+	path := filepath.Join(root, before.Path)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	hash := canonical.Hash(raw)
+	require.Equal(t, hash, before.Events[0].After)
+
+	ref := filepath.Join(root, "content", "reference.md")
+	require.NoError(t, os.WriteFile(ref, []byte(proposal.ProposedBody), 0600))
+	require.NoError(t, app.RenameFile(oldPath, newPath))
+	updated, err := os.ReadFile(ref)
+	require.NoError(t, err)
+	require.Equal(t, "[合成の文書]("+strings.TrimPrefix(newPath, "content/")+")\n", string(updated))
+	after, err := app.ReadInboxItem(before.ID)
+	require.NoError(t, err)
+	require.Equal(t, proposal.ProposedBody, after.Body)
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, hash, canonical.Hash(raw))
+	require.Equal(t, hash, after.Events[0].After)
+
+	app.ephyWriteReceipt = nil
+	require.NoError(t, app.processInbox())
+	store, err := ephyoutbox.NewStore(root)
+	require.NoError(t, err)
+	receipt, err := store.ReadReceipt(proposal.CandidateID)
+	require.NoError(t, err)
+	require.NotNil(t, receipt)
+	require.Equal(t, "accepted", receipt.Result)
+	require.Equal(t, &hash, receipt.ResultingSHA256)
+}
+
 func TestInboxFilesPrivateAgentDecision(t *testing.T) {
 	app, root := newEphyTestApp(t)
 	settings := decisionlog.Settings{Businesses: map[string]string{"workshop": "工作室"}, Decider: decisionlog.Reviewer}
