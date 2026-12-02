@@ -280,6 +280,7 @@ export interface InboxItem {
 }
 
 export interface WailsAppAPI {
+    IsTranslocated(): Promise<boolean>;
     GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
     RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
     SaveInstagramDraft?(draftJSON: string): Promise<string>;

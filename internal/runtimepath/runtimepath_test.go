@@ -1,10 +1,160 @@
 package runtimepath
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+func TestDefaultDataDirOnMacAndLinux(t *testing.T) {
+	placed := filepath.Join("synthetic", "Applications")
+	support := filepath.Join("synthetic", "Library", "Application Support")
+	for _, tc := range []struct {
+		goos, placed, userDir, wantRoot string
+	}{
+		{"darwin", filepath.Join("AppTranslocation", "UUID", "d"), support, filepath.Join(support, "Karte")},
+		{"linux", placed, "", placed},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			root, dataDir, err := DefaultDataDir(tc.goos, tc.placed, tc.userDir)
+			wantDataDir := filepath.Join(tc.wantRoot, "karte_data")
+			if err != nil || root != tc.wantRoot || dataDir != wantDataDir {
+				t.Fatalf("DefaultDataDir() = %q, %q, %v; want %q, %q, nil", root, dataDir, err, tc.wantRoot, wantDataDir)
+			}
+		})
+	}
+	if _, _, err := DefaultDataDir("darwin", placed, ""); err == nil {
+		t.Fatal("expected missing Application Support error")
+	}
+	if _, _, err := DefaultDataDir("linux", filepath.Join(placed, "Karte.app", "Contents"), ""); !errors.Is(err, ErrUnsafeDataDir) {
+		t.Fatalf("unsafe default error = %v", err)
+	}
+}
+
+func TestMacLocationChecks(t *testing.T) {
+	for _, tc := range []struct {
+		path                   string
+		translocated, inBundle bool
+	}{
+		{"/private/var/folders/mock/T/AppTranslocation/UUID/d", true, false},
+		{"/private/var/folders/mock/T/AppTranslocation/UUID/d/Karte.app/Contents/MacOS", true, true},
+		{"/Applications/Karte.app/Contents/MacOS", false, true},
+		{"/Applications/Karte.app", false, true},
+		{"/Applications/karte_data", false, false},
+		{"/Users/me/Downloads", false, false},
+		{"/Users/me/AppTranslocation-backup/Karte.appdata", false, false},
+	} {
+		if got := Translocated(tc.path); got != tc.translocated {
+			t.Errorf("Translocated(%q) = %v; want %v", tc.path, got, tc.translocated)
+		}
+		if got := InsideAppBundle(tc.path); got != tc.inBundle {
+			t.Errorf("InsideAppBundle(%q) = %v; want %v", tc.path, got, tc.inBundle)
+		}
+	}
+}
+
+func TestConfiguredDataDirIgnoresProtectedLocations(t *testing.T) {
+	for _, name := range []string{"AppTranslocation", "Karte.app"} {
+		t.Run(name, func(t *testing.T) {
+			placed := t.TempDir()
+			target := filepath.Join(placed, name, "existing")
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(placed, DataDirConfigName)
+			if err := os.WriteFile(config, []byte(target+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got, configured, err := ConfiguredDataDir(placed); got != "" || configured || !errors.Is(err, ErrUnsafeDataDir) {
+				t.Fatalf("protected pointer = %q, %v, %v", got, configured, err)
+			}
+			corrupt := "content\n" + target + "\n"
+			if err := os.WriteFile(config, []byte(corrupt), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got, recovered, err := RecoverConfiguredDataDir(placed); got != "" || recovered || !errors.Is(err, ErrUnsafeDataDir) {
+				t.Fatalf("recovered protected pointer = %q, %v, %v", got, recovered, err)
+			}
+			raw, err := os.ReadFile(config)
+			if err != nil || string(raw) != corrupt {
+				t.Fatalf("protected pointer was changed: %q, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestCheckDataDirRejectsProtectedSymlinkParent(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "Karte.app")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(bundle, alias); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := CheckDataDir(filepath.Join(alias, "new", "karte_data")); !errors.Is(err, ErrUnsafeDataDir) {
+		t.Fatalf("protected symlink error = %v", err)
+	}
+}
+
+func TestMigrateMacDataDir(t *testing.T) {
+	for _, tc := range []struct {
+		name, placement, existing string
+		copied                    bool
+	}{
+		{"copy", "Applications", "", true},
+		{"temporary", filepath.Join("AppTranslocation", "UUID", "d"), "", false},
+		{"bundle", filepath.Join("Karte.app", "Contents"), "", false},
+		{"existing", "Applications", "keep me", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			placed := filepath.Join(root, tc.placement)
+			legacy := filepath.Join(placed, "karte_data")
+			dest := filepath.Join(root, "Library", "Application Support", "Karte", "karte_data")
+			const filename = "note.md"
+			const original = "synthetic note"
+			if err := os.MkdirAll(legacy, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(legacy, filename), []byte(original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.existing != "" {
+				if err := os.MkdirAll(dest, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dest, filename), []byte(tc.existing), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copied, err := MigrateMacDataDir(placed, dest)
+			if err != nil || copied != tc.copied {
+				t.Fatalf("migration copied = %v, error = %v; want %v, nil", copied, err, tc.copied)
+			}
+			if data, err := os.ReadFile(filepath.Join(legacy, filename)); err != nil || string(data) != original {
+				t.Fatalf("legacy data = %q, %v; want %q, nil", data, err, original)
+			}
+			want := tc.existing
+			if tc.copied {
+				want = original
+			}
+			if want == "" {
+				if _, err := os.Stat(dest); !os.IsNotExist(err) {
+					t.Fatalf("destination should be absent: %v", err)
+				}
+			} else if data, err := os.ReadFile(filepath.Join(dest, filename)); err != nil || string(data) != want {
+				t.Fatalf("destination data = %q, %v; want %q, nil", data, err, want)
+			}
+		})
+	}
+}
 
 func TestDefaultDataDirUsesLocalAppDataOnWindows(t *testing.T) {
 	localAppData := filepath.Join(`C:\`, "Users", "karte", "AppData", "Local")
