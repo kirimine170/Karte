@@ -145,6 +145,13 @@ func (a *App) autoEnableGoogleSync(ctx context.Context) *googlesync.AutoSyncResu
 	return &result
 }
 
+
+func (a *App) emitKeychainDenied(ctx context.Context) {
+	if status, _ := a.googleSession.Status(); status.KeychainDenied && ctx.Err() == nil {
+		runtime.EventsEmit(ctx, "google-account-status")
+	}
+}
+
 func (a *App) runGoogleDecisionSync(ctx context.Context) {
 	a.googleDriveMu.Lock()
 	var setup *googlesync.AutoSyncResult
@@ -154,6 +161,8 @@ func (a *App) runGoogleDecisionSync(ctx context.Context) {
 	a.googleDriveMu.Unlock()
 	if setup != nil && ctx.Err() == nil {
 		runtime.EventsEmit(ctx, "google-sync-setup")
+	} else {
+		a.emitKeychainDenied(ctx)
 	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -161,7 +170,9 @@ func (a *App) runGoogleDecisionSync(ctx context.Context) {
 		if a.googleDriveMu.TryLock() {
 			status, err := a.syncGoogleDecisions(ctx)
 			a.googleDriveMu.Unlock()
-			if err == nil && status.Enabled && ctx.Err() == nil {
+			if ctx.Err() == nil && errors.Is(err, googlesync.ErrKeychainDenied) {
+				runtime.EventsEmit(ctx, "google-account-status")
+			} else if err == nil && status.Enabled && ctx.Err() == nil {
 				runtime.EventsEmit(ctx, "google-decision-sync", status)
 			}
 		}

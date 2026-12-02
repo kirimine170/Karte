@@ -251,3 +251,41 @@ it('offers retry after denial and lets the user confirm a second item separately
     expect(api.RetryGoogleKeychain).toHaveBeenCalledTimes(3);
     expect(api.GoogleAccountStatus).toHaveBeenCalledOnce();
 });
+
+it('refreshes account status after a background keychain denial', async () => {
+    const api = {
+        GoogleAccountStatus: vi.fn()
+            .mockResolvedValueOnce(connected)
+            .mockResolvedValue({
+                ...pending, configured: true, keychainDenied: true,
+                accountError: 'キーチェーンへのアクセスが許可されませんでした．',
+            }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ enabled: true, name: 'main', conflicts: 0 }),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').hidden).toBe(false));
+    listeners.get('google-account-status')!();
+    await vi.waitFor(() => expect(button('[data-google-retry]').hidden).toBe(false));
+    expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
+    expect(panel.open).toBe(true);
+    expect(panel.querySelector('[data-google-status]')!.textContent).toContain('キーチェーン');
+});
+
+it('refreshes account status when the panel is opened', async () => {
+    const api = {
+        GoogleAccountStatus: vi.fn()
+            .mockResolvedValueOnce({ ...connected, showGuide: false })
+            .mockResolvedValue({
+                ...pending, configured: true, keychainDenied: true,
+                accountError: 'キーチェーンへのアクセスが許可されませんでした．',
+            }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').hidden).toBe(false));
+    expect(panel.open).toBe(false);
+    panel.querySelector('summary')!.click();
+    await vi.waitFor(() => expect(button('[data-google-retry]').hidden).toBe(false));
+    expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
+});
+

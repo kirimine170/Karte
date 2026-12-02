@@ -41,6 +41,7 @@ export function bindGoogleLogin(
     let syncValue: GoogleSyncStatus;
     let refreshPending = false;
     let shownAutoEnable = false;
+    let skipOpenRefresh = false;
 
     const renderSync = (value: GoogleSyncStatus) => {
         syncValue = value;
@@ -87,6 +88,10 @@ export function bindGoogleLogin(
         if (account?.autoSync !== value.autoSync) targets.replaceChildren();
         account = value;
         const needsAccess = value.keychainDenied || value.clientConfigPending;
+        if (needsAccess && !panel.open) {
+            skipOpenRefresh = true;
+            panel.open = true;
+        }
         const canEdit = !needsAccess && !value.connected && value.clientStorage;
         if (!value.connected) {
             summary.textContent = 'Google同期';
@@ -155,6 +160,7 @@ export function bindGoogleLogin(
         setSync(name.value, true);
     }, { signal });
     const stopSetup = runtime.EventsOn('google-sync-setup', refresh);
+    const stopAccount = runtime.EventsOn('google-account-status', refresh);
     const stopUpdates = runtime.EventsOn('google-decision-sync', () => {
         if (!signIn.disabled && account?.connected) {
             void run(async () => renderSync(await api.GoogleDecisionSyncStatus()), syncError);
@@ -162,13 +168,17 @@ export function bindGoogleLogin(
     });
     signal.addEventListener('abort', () => {
         stopSetup();
+        stopAccount();
         stopUpdates();
     }, { once: true });
 
     panel.hidden = false;
     void run(async () => {
         const value = await api.GoogleAccountStatus();
-        if ((value.showGuide || value.keychainDenied || value.clientConfigPending) && !signal.aborted) panel.open = true;
+        if ((value.showGuide || value.keychainDenied || value.clientConfigPending) && !signal.aborted) {
+            skipOpenRefresh = true;
+            panel.open = true;
+        }
         return value;
     });
 
@@ -180,10 +190,17 @@ export function bindGoogleLogin(
     }, { signal });
     panel.addEventListener('toggle', () => {
         if (!panel.open) {
+            skipOpenRefresh = false;
             editing = false;
             form.reset();
             details.open = false;
+            return;
         }
+        if (skipOpenRefresh) {
+            skipOpenRefresh = false;
+            return;
+        }
+        if (!signIn.disabled) refresh();
     }, { signal });
     edit.addEventListener('click', () => void run(async () => {
         editing = true;
