@@ -154,6 +154,14 @@ export function createBrowserApi() {
             return { connected: false, configured: false, clientSaved: false, clientStorage: false, showGuide: false };
         },
 
+        async GoogleClientConfigStatus() {
+            return this.GoogleAccountStatus();
+        },
+
+        async RetryGoogleKeychain() {
+            return this.GoogleAccountStatus();
+        },
+
         async SignInGoogle() {
             throw new Error('Googleログインはデスクトップアプリで利用できます');
         },

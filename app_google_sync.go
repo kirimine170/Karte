@@ -13,11 +13,31 @@ import (
 )
 
 func (a *App) GoogleAccountStatus() (googlesync.Status, error) {
-	status, err := a.googleSession.Status()
+	return a.googleStatus(a.googleSession.Status())
+}
+
+func (a *App) GoogleClientConfigStatus() (googlesync.Status, error) {
+	return a.googleStatus(a.googleSession.ClientConfigStatus())
+}
+
+func (a *App) RetryGoogleKeychain() (googlesync.Status, error) {
+	status, err := a.googleSession.RetryKeychain()
+	if err == nil && status.Connected && a.dataDir != "" {
+		a.googleDriveMu.Lock()
+		if a.googleAutoSync.Load() == nil {
+			a.autoEnableGoogleSync(a.ctx)
+		}
+		a.googleDriveMu.Unlock()
+		return a.GoogleAccountStatus()
+	}
+	return a.googleStatus(status, err)
+}
+
+func (a *App) googleStatus(status googlesync.Status, err error) (googlesync.Status, error) {
 	if status.Connected {
 		status.AutoSync = a.googleAutoSync.Load()
 	}
-	if err == nil && status.ClientStorage && !status.Connected && !status.ClientSaved && a.dataDir != "" {
+	if err == nil && status.ClientStorage && !status.KeychainDenied && !status.ClientConfigPending && !status.Connected && !status.ClientSaved && a.dataDir != "" {
 		_, markerErr := os.Stat(a.googleGuidePath())
 		status.ShowGuide = os.IsNotExist(markerErr)
 	}
@@ -28,6 +48,9 @@ func (a *App) SignInGoogle() (googlesync.Status, error) {
 	status, err := a.googleSession.SignIn(a.ctx, func(url string) {
 		runtime.BrowserOpenURL(a.ctx, url)
 	})
+	if errors.Is(err, googlesync.ErrKeychainDenied) {
+		return a.GoogleAccountStatus()
+	}
 	if err == nil && a.dataDir != "" {
 		_ = a.DismissGoogleLoginGuide()
 		a.googleDriveMu.Lock()
@@ -39,6 +62,9 @@ func (a *App) SignInGoogle() (googlesync.Status, error) {
 
 func (a *App) SaveGoogleClientConfig(id, secret string) (googlesync.Status, error) {
 	if err := a.googleSession.SaveClientConfig(googlesync.Config{ClientID: id, ClientSecret: secret}); err != nil {
+		if errors.Is(err, googlesync.ErrKeychainDenied) {
+			return a.GoogleAccountStatus()
+		}
 		return googlesync.Status{}, err
 	}
 	return a.GoogleAccountStatus()
@@ -46,6 +72,9 @@ func (a *App) SaveGoogleClientConfig(id, secret string) (googlesync.Status, erro
 
 func (a *App) ClearGoogleClientConfig() (googlesync.Status, error) {
 	if err := a.googleSession.ClearClientConfig(); err != nil {
+		if errors.Is(err, googlesync.ErrKeychainDenied) {
+			return a.GoogleAccountStatus()
+		}
 		return googlesync.Status{}, err
 	}
 	return a.GoogleAccountStatus()
@@ -106,7 +135,7 @@ func (a *App) autoEnableGoogleSync(ctx context.Context) *googlesync.AutoSyncResu
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	result, err := a.googleSession.AutoEnableSync(ctx, a.dataDir)
-	if errors.Is(err, googlesync.ErrSignedOut) {
+	if errors.Is(err, googlesync.ErrSignedOut) || errors.Is(err, googlesync.ErrKeychainDenied) {
 		return nil
 	}
 	if err != nil {

@@ -14,6 +14,8 @@ import (
 	"unsafe"
 )
 
+const credentialStorageAvailable = true
+
 const keychainAccount = "Karte"
 
 func (s osCredentialStore) load() ([]byte, error) {
@@ -66,6 +68,7 @@ func (s osCredentialStore) findItem() (C.SecKeychainItemRef, error) {
 	service, account := C.CString(s.key), C.CString(keychainAccount)
 	defer C.free(unsafe.Pointer(service))
 	defer C.free(unsafe.Pointer(account))
+	// Request the item reference without reading its password data.
 	var item C.SecKeychainItemRef
 	status := C.SecKeychainFindGenericPassword(0, C.UInt32(len(s.key)), service,
 		C.UInt32(len(keychainAccount)), account, nil, nil, &item)
@@ -78,6 +81,8 @@ func keychainError(status C.OSStatus) error {
 		return nil
 	case C.errSecItemNotFound:
 		return errMissingCredential
+	case C.errSecUserCanceled, C.errSecAuthFailed:
+		return fmt.Errorf("%w (%d)", ErrKeychainDenied, int(status))
 	default:
 		return fmt.Errorf("Keychain credential error (%d)", int(status))
 	}

@@ -25,15 +25,18 @@ func TestDesktopClientConfig(t *testing.T) {
 	if err := s.SaveClientConfig(Config{" saved-id ", " saved-secret "}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SaveClientConfig(Config{"saved-id", "saved-secret"}); err != nil || vault.saves != 1 {
+		t.Fatalf("unchanged settings: %d saves, %v", vault.saves, err)
+	}
 	want := Config{"env-id", "saved-secret"}
 	if s.config != want {
 		t.Fatalf("config after save: got %v, want %v", s.config, want)
 	}
-	if got := newDesktopSession(vault).config; got != want {
+	if got := loadSavedConfig(t, vault, Config{"env-id", "built-secret"}); got != want {
 		t.Fatalf("config after reopen: got %v, want %v", got, want)
 	}
 	t.Setenv("KARTE_GOOGLE_CLIENT_ID", "")
-	if got := newDesktopSession(vault).config; got != (Config{"saved-id", "saved-secret"}) {
+	if got := loadSavedConfig(t, vault, Config{"built-id", "built-secret"}); got != (Config{"saved-id", "saved-secret"}) {
 		t.Fatalf("saved values: got %v", got)
 	}
 }
@@ -89,5 +92,57 @@ func TestClearSavedClientConfig(t *testing.T) {
 	}
 	if vault.data != nil {
 		t.Fatal("cleared store still has data")
+	}
+}
+
+func loadSavedConfig(t *testing.T, vault *testCredentials, initial Config) Config {
+	t.Helper()
+	loads := vault.loads
+	s := newDesktopSession(vault)
+	s.store = &testCredentials{}
+	if s.config != initial || vault.loads != loads {
+		t.Fatal("desktop session read saved settings at construction")
+	}
+	if status, _ := s.Status(); !status.Configured || status.ClientSaved || vault.loads != loads {
+		t.Fatalf("status read saved settings with defaults available: %+v", status)
+	}
+	for range 2 {
+		if status, _ := s.ClientConfigStatus(); !status.ClientSaved || vault.loads != loads+1 {
+			t.Fatalf("saved settings should be loaded once: %+v, loads=%d", status, vault.loads-loads)
+		}
+	}
+	return s.config
+}
+
+func TestRetryReadsOneItemWithSavedClient(t *testing.T) {
+	id, secret := defaultClientID, defaultClientSecret
+	t.Cleanup(func() { defaultClientID, defaultClientSecret = id, secret })
+	defaultClientID, defaultClientSecret = "built-id", "built-secret"
+	t.Setenv("KARTE_GOOGLE_CLIENT_ID", "")
+	t.Setenv("KARTE_GOOGLE_CLIENT_SECRET", "")
+	client := &testCredentials{data: []byte(`{"ClientID":"custom-id","ClientSecret":"synthetic-secret"}`)}
+	token := &testCredentials{
+		data:    []byte(`{"access_token":"access","refresh_token":"refresh","client_id":"custom-id","subject":"subject"}`),
+		loadErr: ErrKeychainDenied,
+	}
+	s := newDesktopSession(client)
+	s.store = token
+	if status, _ := s.Status(); !status.KeychainDenied || token.loads != 1 || client.loads != 0 {
+		t.Fatalf("initial denial: %+v, token loads=%d, client loads=%d", status, token.loads, client.loads)
+	}
+	token.loadErr = nil
+	if status, _ := s.RetryKeychain(); !status.ClientConfigPending || status.KeychainDenied || token.loads != 2 || client.loads != 0 {
+		t.Fatalf("token retry: %+v, token loads=%d, client loads=%d", status, token.loads, client.loads)
+	}
+	if status, _ := s.Status(); !status.ClientConfigPending || client.loads != 0 {
+		t.Fatalf("background status: %+v, client loads=%d", status, client.loads)
+	}
+	client.loadErr = ErrKeychainDenied
+	if status, _ := s.RetryKeychain(); !status.KeychainDenied || token.loads != 2 || client.loads != 1 {
+		t.Fatalf("client denial: %+v, token loads=%d, client loads=%d", status, token.loads, client.loads)
+	}
+	client.loadErr = nil
+	if status, _ := s.RetryKeychain(); !status.Connected || status.KeychainDenied || token.loads != 2 || client.loads != 2 {
+		t.Fatalf("client retry: %+v, token loads=%d, client loads=%d", status, token.loads, client.loads)
 	}
 }
