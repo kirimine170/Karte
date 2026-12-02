@@ -37,6 +37,18 @@ func decisionPolicyResource(record decisionlog.Record) Resource {
 	}
 }
 
+// CheckAgentDecisionProposal applies the same grant when queuing and receiving a draft.
+func CheckAgentDecisionProposal(policy Policy, actor Actor, business string) error {
+	grant, err := policy.Authorize(actor, CapabilityPropose, Resource{
+		Project: business, Kind: "decision", Sensitivity: decisionlog.Internal,
+		Tags: []string{"decision-log", "decision:open"}, ProvenanceTypes: []string{"meeting-summary"},
+	})
+	if err != nil || !grant.Allowed {
+		return decisionlog.ErrAgentUnauthorized
+	}
+	return nil
+}
+
 // CheckDecisionPolicy applies the current Workspace policy to a local decision action.
 func CheckDecisionPolicy(policy Policy, record decisionlog.Record, capability Capability) error {
 	return checkDecisionPolicy(policy, Actor{Type: "human", ID: "local-human"}, record, capability)

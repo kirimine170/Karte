@@ -12,6 +12,7 @@ type ReviewOptions struct {
 	// Edit is nil when rejecting a pending decision.
 	Edit          func(Record) (Record, error)
 	Authorize     func(Record) error
+	BeforeReceipt func(*canonical.Writer, ephyoutbox.Proposal, ephyoutbox.Receipt) error
 	WriteReceipt  func(*ephyoutbox.Store, ephyoutbox.Receipt) error
 	RejectMessage *string
 	AcceptMessage string
@@ -112,6 +113,11 @@ func FinishReview(root, candidateID string, options ReviewOptions) (*ephyoutbox.
 			path := Path(committed.ID)
 			receipt.Result, receipt.Message = "accepted", &options.AcceptMessage
 			receipt.DocID, receipt.RelativePath, receipt.ResultingSHA256 = &committed.ID, &path, &committed.SHA256
+		}
+		if options.BeforeReceipt != nil {
+			if err := options.BeforeReceipt(w, proposal, *receipt); err != nil {
+				return err
+			}
 		}
 		if options.WriteReceipt != nil {
 			err = options.WriteReceipt(store, *receipt)

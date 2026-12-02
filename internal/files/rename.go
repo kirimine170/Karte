@@ -10,6 +10,7 @@ import (
 
 	"karte/internal/decisionlog"
 	fm "karte/internal/frontmatter"
+	"karte/internal/inbox"
 	"karte/internal/markdown"
 )
 
@@ -31,6 +32,16 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 	newAbsPath, ok := s.ResolveContentPath(newPath)
 	if !ok {
 		return fmt.Errorf("invalid new path: %s", newPath)
+	}
+
+	for _, name := range []string{oldAbsPath, newAbsPath} {
+		relative, err := s.canonicalContentRelative(name)
+		if err != nil {
+			return err
+		}
+		if inbox.IsPath(relative) {
+			return fmt.Errorf("受信箱の文書は移動できません")
+		}
 	}
 
 	// Check if old file exists
@@ -123,7 +134,7 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 					}
 
 					// 自分自身（リネーム対象ファイル）は除外
-					if refContentPath != "" && refContentPath != newContentPath {
+					if refContentPath != "" && refContentPath != newContentPath && !s.isInboxReference(refContentPath) {
 						referencingSet[refContentPath] = struct{}{}
 					}
 				}
@@ -142,14 +153,20 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 		if err != nil {
 			return err
 		}
-		if rel, err := filepath.Rel(s.DataDir, p); err == nil && decisionlog.IsPath(rel) {
+		rel, err := filepath.Rel(s.DataDir, p)
+		if err != nil {
+			return err
+		}
+		if decisionlog.IsPath(rel) || inbox.IsPath(rel) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if info.Mode()&os.ModeSymlink != 0 && s.IsDecisionStoragePath != nil && s.IsDecisionStoragePath(p) {
-			return nil
+		if info.Mode()&os.ModeSymlink != 0 {
+			if s.isInboxReference(filepath.ToSlash(rel)) || (s.IsDecisionStoragePath != nil && s.IsDecisionStoragePath(p)) {
+				return nil
+			}
 		}
 		if info.IsDir() || !strings.HasSuffix(strings.ToLower(info.Name()), ".md") {
 			return nil
@@ -208,10 +225,7 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 		}
 
 		if hasReference {
-			relPath, err := filepath.Rel(s.DataDir, p)
-			if err == nil {
-				referencingSet[filepath.ToSlash(relPath)] = struct{}{}
-			}
+			referencingSet[filepath.ToSlash(rel)] = struct{}{}
 		}
 
 		return nil
@@ -223,7 +237,9 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 
 	// マップから最終的なスライスを構築
 	for p := range referencingSet {
-		referencingFiles = append(referencingFiles, p)
+		if !s.isInboxReference(p) {
+			referencingFiles = append(referencingFiles, p)
+		}
 	}
 
 	s.logInfo(fmt.Sprintf("Found %d files referencing %s (doc_id: %s)", len(referencingFiles), oldPath, docID))
@@ -293,4 +309,16 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 
 	s.logInfo(fmt.Sprintf("Successfully renamed file %s -> %s", oldPath, newPath))
 	return nil
+}
+
+func (s Service) isInboxReference(path string) bool {
+	if inbox.IsPath(filepath.Clean(path)) {
+		return true
+	}
+	abs, err := filepath.EvalSymlinks(filepath.Join(s.DataDir, path))
+	if err != nil {
+		return false
+	}
+	relative, err := s.canonicalContentRelative(abs)
+	return err == nil && inbox.IsPath(relative)
 }

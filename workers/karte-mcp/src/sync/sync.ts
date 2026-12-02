@@ -1,7 +1,7 @@
 import { Budget, DriveError, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
 import { lower, now } from "../shared";
 import { errorReason } from "./errors";
-import { documentWrites } from "./document";
+import { documentWrites, inboxPath } from "./document";
 
 export const maxFileBytes = 1_900_000;
 const weekly = 7 * 24 * 60 * 60 * 1000;
@@ -105,7 +105,7 @@ class SyncRun {
   private childPath(parent: string, file: DriveFile) {
     if (file.trashed || !eligible(file.name)) return;
     const path = parent + "/" + file.name;
-    if (lower(path) === "content/.decision-log") return;
+    if (lower(path) === "content/.decision-log" || inboxPath(path)) return;
     return path;
   }
 

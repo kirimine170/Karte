@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"karte/internal/canonical"
 	"karte/internal/decisionlog"
+	"karte/internal/inbox"
 	"os"
 	"path/filepath"
 	"sort"
@@ -220,7 +221,7 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 			counts["path_escape"]++
 			return nil
 		}
-		if decisionlog.IsPath(relative) {
+		if decisionlog.IsPath(relative) || inbox.IsPath(relative) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

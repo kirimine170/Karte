@@ -123,12 +123,8 @@ func (s *Server) proposeDecision(raw json.RawMessage) (any, error) {
 		if err != nil {
 			return err
 		}
-		grant, err := policy.Authorize(actor, contextcore.CapabilityPropose, contextcore.Resource{
-			Project: record.Business, Kind: "decision", Sensitivity: decisionlog.Internal,
-			Tags: []string{"decision-log", "decision:open"}, ProvenanceTypes: []string{"meeting-summary"},
-		})
-		if err != nil || !grant.Allowed {
-			return decisionlog.ErrAgentUnauthorized
+		if err := contextcore.CheckAgentDecisionProposal(policy, actor, record.Business); err != nil {
+			return err
 		}
 		if input.Member != nil || decisionlog.BaseAgent(actor.ID) != actor.ID {
 			registry, err := decisionlog.LoadMembers(w)

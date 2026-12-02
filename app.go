@@ -68,6 +68,7 @@ type App struct {
 
 	clipQueue job.Queue
 
+	ephyReviewMu     sync.Mutex
 	ephySaveFile     func(path, content string) error
 	ephyWriteReceipt func(store *ephyoutbox.Store, receipt ephyoutbox.Receipt) error
 
