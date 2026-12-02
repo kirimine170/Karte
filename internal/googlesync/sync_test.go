@@ -182,6 +182,7 @@ func TestAutoEnableSync(t *testing.T) {
 		names            []string
 		legacy           bool
 		local, remote    bool
+		settings         bool
 		configured, stop bool
 		state, name      string
 	}{
@@ -190,7 +191,8 @@ func TestAutoEnableSync(t *testing.T) {
 		{label: "multiple targets", names: []string{"fixture", "other"}, state: "choose"},
 		{label: "legacy target", names: []string{"fixture"}, legacy: true, state: "choose"},
 		{label: "both have records", names: []string{"fixture"}, local: true, remote: true, state: "choose"},
-		{label: "remote target without records", names: []string{"fixture"}, local: true, state: "enabled", name: "fixture"},
+		{label: "remote version without records", names: []string{"fixture"}, local: true, state: "choose"},
+		{label: "local settings without records", names: []string{"fixture"}, settings: true, remote: true, state: "choose"},
 		{label: "already enabled", configured: true, state: "configured", name: "saved"},
 		{label: "stopped", configured: true, stop: true, state: "configured", name: "saved"},
 	} {
@@ -213,10 +215,13 @@ func TestAutoEnableSync(t *testing.T) {
 					}
 				}
 			}
-			if tc.local {
+			if tc.local || tc.settings {
 				if err := canonical.WithWriter(root, func(w *canonical.Writer) error {
 					if err := decisionlog.InitializeSettings(w); err != nil {
 						return err
+					}
+					if !tc.local {
+						return nil
 					}
 					_, err := decisionlog.Accept(w, record)
 					return err
@@ -237,7 +242,8 @@ func TestAutoEnableSync(t *testing.T) {
 					t.Error("configured workspaces must not query Drive")
 				}
 				if r.URL.Query().Get("alt") == "media" {
-					_, _ = w.Write(body)
+					t.Error("auto setup must use the version list")
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				var files []driveFile
@@ -279,11 +285,35 @@ func TestAutoEnableSync(t *testing.T) {
 			if err != nil || status.Name != tc.name || status.Enabled != (tc.name != "" && !tc.stop) {
 				t.Fatalf("unexpected saved status: %+v, %v", status, err)
 			}
+			var link workspaceLink
 			if status.Name != "" {
 				err = canonical.WithWriter(root, func(w *canonical.Writer) error {
-					link, err := readLink(w)
+					var err error
+					link, err = readLink(w)
 					if link.Account != accountHash(value) {
 						t.Error("link was not tied to the signed-in account")
+					}
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.state == "enabled" && tc.remote {
+				ctx := context.Background()
+				id := canonical.Hash(body)
+				drive := &memoryDrive{files: map[string]driveRevision{}, data: map[string]revision{}}
+				if err := drive.create(ctx, id, item, body); err != nil {
+					t.Fatal(err)
+				}
+				status, err := syncWithStore(ctx, root, link, drive)
+				if err != nil || status.Conflicts != 0 || len(drive.files) != 1 {
+					t.Fatalf("first sync branched: %+v, %v", status, err)
+				}
+				err = canonical.WithWriter(root, func(w *canonical.Writer) error {
+					local, err := decisionlog.ReadSnapshot(w)
+					if err == nil && snapshotHash(local) != snapshotHash(item.Snapshot) {
+						t.Error("first sync did not restore the remote snapshot")
 					}
 					return err
 				})

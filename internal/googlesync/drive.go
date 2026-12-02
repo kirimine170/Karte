@@ -173,27 +173,6 @@ func (d driveStore) listFiles(ctx context.Context, prefix string, visit func(dri
 	}
 }
 
-func (d driveStore) hasRecords(ctx context.Context) (bool, error) {
-	revisions, err := d.list(ctx)
-	if err != nil {
-		return false, err
-	}
-	tips, err := revisionTips(revisions)
-	if err != nil {
-		return false, err
-	}
-	for _, tip := range tips {
-		item, err := d.read(ctx, tip)
-		if err != nil {
-			return false, err
-		}
-		if len(item.Snapshot.Records) > 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (d driveStore) read(ctx context.Context, file driveRevision) (revision, error) {
 	raw, err := d.request(ctx, http.MethodGet, d.filesURL+"/"+url.PathEscape(file.FileID)+"?alt=media", "", nil)
 	if err != nil {

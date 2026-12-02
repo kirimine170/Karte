@@ -56,17 +56,13 @@ func (s *Session) AutoEnableSync(ctx context.Context, root string) (AutoSyncResu
 	}
 	choice := AutoSyncResult{State: "choose", Targets: targets}
 	name := "main"
-	remoteRecords := false
+	hasVersions := false
 	switch {
 	case len(targets) > 1 || (len(targets) == 1 && targets[0].Name == ""):
 		return choice, nil
 	case len(targets) == 1:
 		name = targets[0].Name
-		store = s.drive(value, name)
-		remoteRecords, err = store.hasRecords(ctx)
-		if err != nil {
-			return AutoSyncResult{}, err
-		}
+		hasVersions = targets[0].Versions > 0
 	}
 
 	result := AutoSyncResult{State: "configured"}
@@ -75,12 +71,12 @@ func (s *Session) AutoEnableSync(ctx context.Context, root string) (AutoSyncResu
 		if err != nil || link.Name != "" {
 			return err
 		}
-		if remoteRecords {
+		if hasVersions {
 			local, err := decisionlog.ReadSnapshot(w)
 			if err != nil {
 				return err
 			}
-			if len(local.Records) > 0 {
+			if !snapshotEmpty(local) {
 				result = choice
 				return nil
 			}
@@ -248,7 +244,7 @@ func syncWithStore(ctx context.Context, root string, link workspaceLink, store r
 
 	previous := link
 	content := snapshotHash(local)
-	changed := content != link.BaseContent && (link.Base != "" || local.Settings != nil || len(local.Records) != 0)
+	changed := content != link.BaseContent && (link.Base != "" || !snapshotEmpty(local))
 	if changed {
 		if err := local.Validate(); err != nil {
 			return link.SyncStatus, err
@@ -321,6 +317,10 @@ func syncWithStore(ctx context.Context, root string, link workspaceLink, store r
 		return saveLink(w, link)
 	})
 	return link.SyncStatus, err
+}
+
+func snapshotEmpty(snapshot decisionlog.Snapshot) bool {
+	return len(snapshot.Records) == 0 && snapshot.Settings == nil
 }
 
 func snapshotHash(snapshot decisionlog.Snapshot) string {

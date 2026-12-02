@@ -25,13 +25,13 @@ func (a *App) GoogleAccountStatus() (googlesync.Status, error) {
 }
 
 func (a *App) SignInGoogle() (googlesync.Status, error) {
-	a.googleDriveMu.Lock()
-	defer a.googleDriveMu.Unlock()
 	status, err := a.googleSession.SignIn(a.ctx, func(url string) {
 		runtime.BrowserOpenURL(a.ctx, url)
 	})
 	if err == nil && a.dataDir != "" {
 		_ = a.DismissGoogleLoginGuide()
+		a.googleDriveMu.Lock()
+		defer a.googleDriveMu.Unlock()
 		status.AutoSync = a.autoEnableGoogleSync(a.ctx)
 	}
 	return status, err
