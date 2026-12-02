@@ -328,10 +328,8 @@ func (a *App) startup(ctx context.Context) {
 			migrated, migrationErr = runtimepath.MigrateMacDataDir(appPlacedDir, a.dataDir)
 		}
 		if migrationErr != nil {
-			a.logError("legacy data directory migration failed")
-			return
-		}
-		if migrated {
+			a.writeOperationalLog("WARN", "Could not copy the old data directory: "+migrationErr.Error())
+		} else if migrated {
 			defer a.writeOperationalLog("INFO", "Copied the old data directory and kept the original")
 		}
 	}

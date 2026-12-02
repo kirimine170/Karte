@@ -335,7 +335,14 @@ func copyDir(src, dst string) error {
 			return err
 		}
 		if entryInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symbolic link migration is not supported: %s", srcPath)
+			target, err := os.Readlink(srcPath)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(target, dstPath); err != nil {
+				return err
+			}
+			continue
 		}
 		if entry.IsDir() {
 			if err := copyDir(srcPath, dstPath); err != nil {

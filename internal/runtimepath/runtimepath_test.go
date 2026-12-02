@@ -156,6 +156,38 @@ func TestMigrateMacDataDir(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyDataDirPreservesSymlinks(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "legacy")
+	dest := filepath.Join(root, "dest")
+	if err := os.MkdirAll(legacy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "note.md"), []byte("synthetic"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("note.md", filepath.Join(legacy, "link")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	copied, err := MigrateLegacyDataDir(legacy, dest)
+	if err != nil || !copied {
+		t.Fatalf("migration copied = %v, error = %v", copied, err)
+	}
+	got, err := os.Readlink(filepath.Join(dest, "link"))
+	if err != nil || got != "note.md" {
+		t.Fatalf("copied symlink = %q, %v; want note.md", got, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "link")); err != nil || string(data) != "synthetic" {
+		t.Fatalf("followed copied symlink = %q, %v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(legacy, "link")); err != nil {
+		t.Fatalf("legacy symlink was changed: %v", err)
+	}
+}
+
 func TestDefaultDataDirUsesLocalAppDataOnWindows(t *testing.T) {
 	localAppData := filepath.Join(`C:\`, "Users", "karte", "AppData", "Local")
 	root, dataDir, err := DefaultDataDir("windows", filepath.Join(`C:\`, "Apps", "Karte"), localAppData)
