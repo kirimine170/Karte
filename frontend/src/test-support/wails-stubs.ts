@@ -1,4 +1,8 @@
 // @ts-nocheck
+export async function IsTranslocated() {
+  return false;
+}
+
 export async function GetFileList() {
   return [];
 }

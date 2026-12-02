@@ -4,6 +4,27 @@ import { App } from '../app';
 import { Sidebar } from '../components/sidebar';
 import { useDocStore } from '../stores/doc-store';
 
+describe('macOS startup notice', () => {
+    it.each([false, true])('shows a dismissible notice only when translocated (%s)', async (translocated) => {
+        const notice = document.createElement('aside');
+        notice.id = 'translocationNotice';
+        notice.hidden = true;
+        const close = document.createElement('button');
+        notice.append(close);
+        document.body.append(notice);
+        try {
+            const app = new App() as any;
+            app.api = { IsTranslocated: vi.fn().mockResolvedValue(translocated) };
+            await app.showTranslocationNotice();
+            expect(notice.hidden).toBe(!translocated);
+            close.click();
+            expect(notice.hidden).toBe(true);
+        } finally {
+            notice.remove();
+        }
+    });
+});
+
 describe('App file events', () => {
     beforeEach(() => {
         useDocStore.setState({ files: [] });

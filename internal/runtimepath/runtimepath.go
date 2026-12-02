@@ -1,6 +1,7 @@
 package runtimepath
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 )
+
+var ErrUnsafeDataDir = errors.New("unsafe data directory")
 
 const (
 	DataDirConfigName = ".karte-data-dir"
@@ -40,7 +43,10 @@ func ConfiguredDataDir(appPlacedDir string) (string, bool, error) {
 	if err != nil {
 		return "", true, fmt.Errorf("resolve configured data directory: %w", err)
 	}
-	return filepath.Clean(abs), true, nil
+	if err := CheckDataDir(abs); err != nil {
+		return "", false, err
+	}
+	return abs, true, nil
 }
 
 // WriteConfiguredDataDir atomically records the absolute Personal Context root
@@ -119,6 +125,12 @@ func RecoverConfiguredDataDir(appPlacedDir string) (string, bool, error) {
 	for candidate := range unique {
 		recovered = candidate
 	}
+	if err := CheckDataDir(recovered); err != nil {
+		return "", false, err
+	}
+	if err := CheckDataDir(path); err != nil {
+		return "", false, err
+	}
 	if _, err := WriteConfiguredDataDir(appPlacedDir, recovered); err != nil {
 		return "", false, err
 	}
@@ -186,18 +198,68 @@ func RemoveRuntimePID(dataDir string, pid int) error {
 }
 
 // DefaultDataDir returns the default root and workspace paths for a packaged
-// application. Windows keeps writable state under LocalAppData; other
-// platforms retain the existing application-adjacent workspace behaviour.
-func DefaultDataDir(goos, appPlacedDir, localAppData string) (root, dataDir string, err error) {
-	if goos != "windows" {
-		return appPlacedDir, filepath.Join(appPlacedDir, "karte_data"), nil
+// application. userDir is LocalAppData on Windows and Application Support on macOS.
+func DefaultDataDir(goos, appPlacedDir, userDir string) (root, dataDir string, err error) {
+	root = appPlacedDir
+	if goos == "windows" || goos == "darwin" {
+		userDir = strings.TrimSpace(userDir)
+		if userDir == "" {
+			if goos == "windows" {
+				return "", "", fmt.Errorf("LOCALAPPDATA is not set")
+			}
+			return "", "", fmt.Errorf("Application Support is unavailable")
+		}
+		root = filepath.Join(userDir, "Karte")
 	}
-	localAppData = strings.TrimSpace(localAppData)
-	if localAppData == "" {
-		return "", "", fmt.Errorf("LOCALAPPDATA is not set")
+	dataDir = filepath.Join(root, "karte_data")
+	if err := CheckDataDir(dataDir); err != nil {
+		return "", "", err
 	}
-	root = filepath.Join(localAppData, "Karte")
-	return root, filepath.Join(root, "karte_data"), nil
+	return root, dataDir, nil
+}
+
+// Translocated reports whether the path is under macOS App Translocation.
+func Translocated(path string) bool {
+	return strings.Contains("/"+filepath.ToSlash(filepath.Clean(path))+"/", "/AppTranslocation/")
+}
+
+// InsideAppBundle reports whether a path is inside a bundle or names the bundle itself.
+func InsideAppBundle(path string) bool {
+	return strings.Contains(strings.ToLower(filepath.ToSlash(filepath.Clean(path)))+"/", ".app/")
+}
+
+// CheckDataDir checks the path and its existing parents for protected locations,
+// including when a symbolic link points into one.
+func CheckDataDir(path string) error {
+	for candidate := filepath.Clean(path); ; candidate = filepath.Dir(candidate) {
+		if Translocated(candidate) {
+			return fmt.Errorf("%w: App Translocation", ErrUnsafeDataDir)
+		}
+		if InsideAppBundle(candidate) {
+			return fmt.Errorf("%w: inside an app bundle", ErrUnsafeDataDir)
+		}
+		if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+			if Translocated(resolved) {
+				return fmt.Errorf("%w: App Translocation", ErrUnsafeDataDir)
+			}
+			if InsideAppBundle(resolved) {
+				return fmt.Errorf("%w: inside an app bundle", ErrUnsafeDataDir)
+			}
+			return nil
+		}
+		if filepath.Dir(candidate) == candidate {
+			return nil
+		}
+	}
+}
+
+// MigrateMacDataDir skips legacy workspaces in temporary or bundled locations.
+func MigrateMacDataDir(appPlacedDir, dataDir string) (bool, error) {
+	legacyDir := filepath.Join(appPlacedDir, "karte_data")
+	if CheckDataDir(legacyDir) != nil {
+		return false, nil
+	}
+	return MigrateLegacyDataDir(legacyDir, dataDir)
 }
 
 // MigrateLegacyDataDir copies an application-adjacent workspace into the new
@@ -273,7 +335,14 @@ func copyDir(src, dst string) error {
 			return err
 		}
 		if entryInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symbolic link migration is not supported: %s", srcPath)
+			target, err := os.Readlink(srcPath)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(target, dstPath); err != nil {
+				return err
+			}
+			continue
 		}
 		if entry.IsDir() {
 			if err := copyDir(srcPath, dstPath); err != nil {

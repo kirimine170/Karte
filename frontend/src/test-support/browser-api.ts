@@ -75,6 +75,10 @@ export function createBrowserApi() {
     }
 
     return researchWallPreview({
+        async IsTranslocated() {
+            return false;
+        },
+
         async GetFileList() {
             return [
                 { path: 'content/README.md', title: 'README', modTime: '2026-06-06T08:00:00.000Z' },

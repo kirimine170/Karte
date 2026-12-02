@@ -182,9 +182,15 @@ Karte/
 
 ### データフォルダー
 
-配布版の既定の保存先はWindowsでは `%LOCALAPPDATA%\Karte\karte_data`、macOS／Linuxではアプリと同じ場所にある `karte_data/` です。通常の起動ではアプリの隣にある `.karte-data-dir` が既定の保存先より優先されます。Ephy同梱版では、このファイルを使って手動での再起動後も同じ保管庫を開きます。
+配布版の既定の保存先は次のとおりです。
 
-開発時に実行ファイルが `build/bin/` にあり、起動時の作業ディレクトリに `karte_data/` があれば、そのフォルダーを優先します。起動方法を問わず、環境変数 `KARTE_DATA_DIR` で保存先を明示できます。
+- macOS は `~/Library/Application Support/Karte/karte_data` です。引き継ぎと起動時の案内については [macOS での使い方](macos.md) を参照してください。
+- Windows は `%LOCALAPPDATA%\Karte\karte_data` です。
+- Linux はアプリの隣にある `karte_data/` です。
+
+保存先は、環境変数 `KARTE_DATA_DIR`、開発用フォルダー、アプリの隣の `.karte-data-dir`、上記の既定値の順に選びます。開発用フォルダーは、実行ファイルが `build/bin/` にあり、起動時の作業ディレクトリに `karte_data/` がある場合に使います。Ephy同梱版では、`.karte-data-dir` を使って手動での再起動後も同じ保管庫を開きます。
+
+アプリの中や macOS が起動時に使う一時的な場所を `.karte-data-dir` が指している場合は、既定の保存先を使います。`KARTE_DATA_DIR` で明示した場合は、指定した場所を使います。
 
 以下は実行時のデータフォルダーの中に作られます。配布用の初期データは [templates/karte_data_template](templates/karte_data_template) にあります。
 

@@ -67,6 +67,9 @@ export class App {
             // Wails APIの取得
             this.api = await getWailsAppAPI();
             this.runtime = await getWailsRuntimeAPI();
+            void this.showTranslocationNotice().catch((error) => {
+                console.error('Failed to check app location:', error);
+            });
 
             // EventLoggerにAPIを設定
             if (this.api) {
@@ -100,6 +103,15 @@ export class App {
             console.error('Failed to initialize:', error);
             useUIStore.getState().setStatusMessage('初期化に失敗しました', 5000);
         }
+    }
+
+    private async showTranslocationNotice(): Promise<void> {
+        const notice = document.getElementById('translocationNotice');
+        if (!notice || !await this.api?.IsTranslocated()) return;
+        notice.querySelector('button')?.addEventListener('click', () => {
+            notice.hidden = true;
+        }, { once: true });
+        notice.hidden = false;
     }
 
     private async initComponents(): Promise<void> {
