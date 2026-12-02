@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"karte/internal/canonical"
 	"karte/internal/decisionlog"
+	"karte/internal/inbox"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,7 +88,7 @@ func (v *VCS) ensureGitignore() error {
 		}
 		text := string(data)
 		rules := []string{"content/**/ephy-v2-*.md", ".mdsys/ephy/outbox/v2/", ".mdsys/ephy/records/v2/", ".mdsys/context/v2/", ".mdsys/write.lock",
-			"/.mdsys/context/v1/responses/", "/.mdsys/decision-sync/", "/.mdsys/decision-agents.json", "/" + decisionlog.SettingsPath, "/" + decisionlog.Directory + "/", "/.mdsys/ephy/outbox/*/decision-*.json"}
+			"/content/inbox/", "/.mdsys/inbox/", "/.mdsys/context/v1/responses/", "/.mdsys/decision-sync/", "/.mdsys/decision-agents.json", "/" + decisionlog.SettingsPath, "/" + decisionlog.Directory + "/", "/.mdsys/ephy/outbox/*/decision-*.json"}
 		lines := map[string]bool{}
 		for _, line := range strings.Split(text, "\n") {
 			lines[line] = true
@@ -340,7 +341,7 @@ func (v *VCS) checkAutomaticCommit(paths []string) error {
 		}
 		protected := func(path string) bool {
 			slash := filepath.ToSlash(path)
-			if decisionlog.IsStoragePath(slash) {
+			if decisionlog.IsStoragePath(slash) || inbox.IsStoragePath(slash) {
 				return true
 			}
 			if strings.HasPrefix(slash, ".mdsys/ephy/records/v2/") || strings.HasPrefix(slash, ".mdsys/ephy/outbox/v2/") || strings.HasPrefix(slash, ".mdsys/context/v2/") {

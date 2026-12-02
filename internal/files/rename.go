@@ -10,6 +10,7 @@ import (
 
 	"karte/internal/decisionlog"
 	fm "karte/internal/frontmatter"
+	"karte/internal/inbox"
 	"karte/internal/markdown"
 )
 
@@ -31,6 +32,16 @@ func (s Service) RenameFile(oldPath, newPath string) error {
 	newAbsPath, ok := s.ResolveContentPath(newPath)
 	if !ok {
 		return fmt.Errorf("invalid new path: %s", newPath)
+	}
+
+	for _, name := range []string{oldAbsPath, newAbsPath} {
+		relative, err := s.canonicalContentRelative(name)
+		if err != nil {
+			return err
+		}
+		if inbox.IsPath(relative) {
+			return fmt.Errorf("受信箱の文書は移動できません")
+		}
 	}
 
 	// Check if old file exists

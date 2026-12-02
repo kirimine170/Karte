@@ -170,3 +170,19 @@ export async function SaveCsvFile() {
 export async function SaveEventLogs() {
   return true;
 }
+
+export async function ListInbox() {
+  return [];
+}
+
+export async function ReadInboxItem() {
+  throw new Error('受信箱の項目が見つかりません');
+}
+
+export async function MarkInboxRead() {}
+
+export async function TrashInboxItem() {}
+
+export async function RestoreInboxItem() {}
+
+export async function ReturnToInbox() {}

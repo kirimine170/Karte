@@ -113,6 +113,7 @@ type Transaction struct {
 	BaseSHA256      *string `json:"base_sha256"`
 	PreparedContent string  `json:"prepared_content"`
 	State           string  `json:"state"`
+	Auto            bool    `json:"auto,omitempty"`
 	ResultingSHA256 *string `json:"resulting_sha256"`
 	StartedAt       string  `json:"started_at"`
 }
