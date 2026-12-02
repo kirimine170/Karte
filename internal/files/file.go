@@ -12,6 +12,7 @@ import (
 	"karte/internal/ephyrecordsv2"
 	fm "karte/internal/frontmatter"
 	gitvcs "karte/internal/git"
+	"karte/internal/inbox"
 )
 
 // CreateNewFile creates a new markdown file in the content directory
@@ -132,6 +133,9 @@ func (s Service) SaveFile(path, content string, assets []string, beforeReplace f
 	relative, err := s.canonicalContentRelative(absPath)
 	if err != nil {
 		return err
+	}
+	if inbox.IsPath(path) || inbox.IsPath(relative) {
+		return fmt.Errorf("受信箱の文書は編集できません")
 	}
 	var oldHash, newHash string
 	managed := false

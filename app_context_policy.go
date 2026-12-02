@@ -17,7 +17,7 @@ var (
 )
 
 func (a *App) authorizeEphyProposal(proposal ephyoutbox.Proposal, editedFrontmatter map[string]any, authorizationPhase string) (contextcore.Policy, contextcore.Resource, error) {
-	if authorizationPhase != "list" && authorizationPhase != "accept" && authorizationPhase != "reject" {
+	if authorizationPhase != "list" && authorizationPhase != "accept" && authorizationPhase != "reject" && authorizationPhase != "intake" {
 		return contextcore.Policy{}, contextcore.Resource{}, fmt.Errorf("proposal authorization phase is invalid")
 	}
 	correlation := proposal.CandidateID + ":" + authorizationPhase

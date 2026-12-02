@@ -27,9 +27,15 @@ export function excludedDocument(name: string, source: string) {
   return name.startsWith("ephy-v2-") || source.includes("runtime_record:") || source.includes("karte-v2:item");
 }
 
+export function inboxPath(path: string) {
+  const value = lower(path);
+  return value === "content/inbox" || value.startsWith("content/inbox/");
+}
+
 export async function documentWrites(db: D1Database, file: DriveFile, path: string, bytes: ArrayBuffer, generation: number,
   prepared?: { parsed: NonNullable<ReturnType<typeof frontmatter>>; hash: string },
 ) {
+  if (inboxPath(path)) return "inbox_excluded";
   const parts = path.split("/");
   const name = parts[parts.length - 1];
   let parsed = prepared?.parsed;

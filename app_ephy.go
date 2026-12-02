@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"karte/internal/canonical"
 	"karte/internal/decisionlog"
 	"karte/internal/ephyoutbox"
 	fm "karte/internal/frontmatter"
+	"karte/internal/inbox"
 
 	"gopkg.in/yaml.v3"
 )
@@ -134,9 +136,15 @@ func (a *App) resolveEphyProposal(proposal ephyoutbox.Proposal) (*ephyResolvedPr
 // AcceptEphyProposal persists reviewed content and then writes a receipt.
 // For append，editedBody is a fragment and editedFrontmatter is a patch.
 func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[string]any, editedBody string) (*ephyoutbox.Receipt, error) {
+	a.ephyReviewMu.Lock()
+	defer a.ephyReviewMu.Unlock()
 	if decisionlog.ValidID(candidateID) {
 		return a.finishDecisionReview(candidateID, editedBody, false, "")
 	}
+	return a.acceptEphyDocument(candidateID, editedFrontmatter, editedBody, false)
+}
+
+func (a *App) acceptEphyDocument(candidateID string, editedFrontmatter map[string]any, editedBody string, auto bool) (*ephyoutbox.Receipt, error) {
 	store, err := ephyoutbox.NewStore(a.dataDir)
 	if err != nil {
 		return nil, err
@@ -164,15 +172,18 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 	if err := proposal.RequirePublishable(); err != nil {
 		return nil, err
 	}
-	if _, _, policyErr := a.authorizeEphyProposal(proposal, editedFrontmatter, "accept"); policyErr != nil {
-		return nil, fmt.Errorf("proposal is not available under the active Personal Context policy")
-	}
 	transaction, err := store.ReadTransaction(candidateID)
 	if err != nil {
 		return nil, err
 	}
+	if transaction != nil && transaction.Auto {
+		auto, editedFrontmatter, editedBody = true, nil, proposal.ProposedBody
+	}
+	if _, _, policyErr := a.authorizeEphyProposal(proposal, editedFrontmatter, "accept"); policyErr != nil {
+		return nil, fmt.Errorf("proposal is not available under the active Personal Context policy")
+	}
 	if transaction != nil && transaction.State == "saved" && transaction.ResultingSHA256 != nil {
-		return a.finishSavedEphyTransaction(store, transaction)
+		return a.finishSavedEphyTransaction(store, transaction, proposal)
 	}
 	docID := ""
 	if proposal.Operation == "create" {
@@ -203,7 +214,7 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 			if err := store.WriteTransaction(*transaction); err != nil {
 				return nil, err
 			}
-			return a.finishSavedEphyTransaction(store, transaction)
+			return a.finishSavedEphyTransaction(store, transaction, proposal)
 		}
 	}
 	current, readErr := os.ReadFile(absPath)
@@ -260,12 +271,12 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 		transaction = &ephyoutbox.Transaction{
 			SchemaVersion: ephyoutbox.SchemaVersion, CandidateID: proposal.CandidateID,
 			RelativePath: decision.RelativePath, DocID: docID, BaseSHA256: proposal.BaseSHA256,
-			PreparedContent: prepared, State: "prepared", StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			PreparedContent: prepared, State: "prepared", Auto: auto, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		if err := store.WriteTransaction(*transaction); err != nil {
 			return nil, err
 		}
-	} else if transaction.PreparedContent != prepared || transaction.RelativePath != decision.RelativePath {
+	} else if transaction.PreparedContent != prepared || transaction.RelativePath != decision.RelativePath || transaction.Auto != auto {
 		return nil, fmt.Errorf("candidate transaction already exists with different reviewed content")
 	}
 	assets, err := a.saveExperimentFigures(proposal, decision.RelativePath, docID)
@@ -297,10 +308,12 @@ func (a *App) AcceptEphyProposal(candidateID string, editedFrontmatter map[strin
 	if err := store.WriteTransaction(*transaction); err != nil {
 		return nil, err
 	}
-	return a.finishSavedEphyTransaction(store, transaction)
+	return a.finishSavedEphyTransaction(store, transaction, proposal)
 }
 
 func (a *App) RejectEphyProposal(candidateID, message string) (*ephyoutbox.Receipt, error) {
+	a.ephyReviewMu.Lock()
+	defer a.ephyReviewMu.Unlock()
 	if decisionlog.ValidID(candidateID) {
 		return a.finishDecisionReview(candidateID, "", true, message)
 	}
@@ -356,7 +369,7 @@ func (a *App) RejectEphyProposal(candidateID, message string) (*ephyoutbox.Recei
 	return &receipt, nil
 }
 
-func (a *App) finishSavedEphyTransaction(store *ephyoutbox.Store, transaction *ephyoutbox.Transaction) (*ephyoutbox.Receipt, error) {
+func (a *App) finishSavedEphyTransaction(store *ephyoutbox.Store, transaction *ephyoutbox.Transaction, proposal ephyoutbox.Proposal) (*ephyoutbox.Receipt, error) {
 	absPath, ok := a.resolveContentPath(transaction.RelativePath)
 	if !ok {
 		return nil, fmt.Errorf("saved transaction target is invalid")
@@ -372,6 +385,9 @@ func (a *App) finishSavedEphyTransaction(store *ephyoutbox.Store, transaction *e
 	relativePath := transaction.RelativePath
 	docID := transaction.DocID
 	message := "Accepted after human review."
+	if transaction.Auto {
+		message = "自動でファイルしました"
+	}
 	receipt := ephyoutbox.Receipt{
 		SchemaVersion:   ephyoutbox.SchemaVersion,
 		CandidateID:     transaction.CandidateID,
@@ -381,6 +397,17 @@ func (a *App) finishSavedEphyTransaction(store *ephyoutbox.Store, transaction *e
 		ResultingSHA256: &currentSHA,
 		ProcessedAt:     time.Now().UTC().Format(time.RFC3339Nano),
 		Message:         &message,
+	}
+	if transaction.Auto {
+		var messagePath string
+		if err := canonical.WithWriter(a.dataDir, func(w *canonical.Writer) error {
+			var err error
+			_, messagePath, _, err = inbox.Receive(w, proposal, ephyInboxSender, &receipt)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		a.emitEvent("file-changed", messagePath)
 	}
 	if err := a.writeEphyReceipt(store, receipt); err != nil {
 		return nil, err

@@ -261,7 +261,40 @@ export interface ResearchResource {
     editPath: string;
 }
 
+export interface InboxState {
+    read: boolean;
+    read_at: string;
+    trashed: boolean;
+    trashed_at: string;
+    status: 'inbox' | 'filed' | 'review';
+    status_at: string;
+}
+
+export interface InboxEvent {
+    type: 'received' | 'read' | 'unread' | 'trashed' | 'restored' | 'filed' | 'returned';
+    at: string;
+    actor: string;
+    before_sha256: string;
+    after_sha256: string;
+    auto?: boolean;
+    path?: string;
+    sha256?: string;
+}
+
+export interface InboxItem {
+    id: string;
+    path: string;
+    from: { id: string; type: string };
+    subject: string;
+    received_at: string;
+    state: InboxState;
+    body: string;
+    metadata: Record<string, unknown> | null;
+    events: InboxEvent[] | null;
+}
+
 export interface WailsAppAPI {
+    IsTranslocated(): Promise<boolean>;
     GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
     RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
     SaveInstagramDraft?(draftJSON: string): Promise<string>;
@@ -333,6 +366,12 @@ export interface WailsAppAPI {
     SyncGoogleDecisions(): Promise<GoogleSyncStatus>;
     ImportDecisionSummary(sourceURL: string): Promise<DecisionImportResult | null>;
     WithdrawDecision(decisionID: string): Promise<void>;
+    ListInbox(): Promise<InboxItem[]>;
+    ReadInboxItem(id: string): Promise<InboxItem>;
+    MarkInboxRead(id: string, read: boolean): Promise<void>;
+    TrashInboxItem(id: string): Promise<void>;
+    RestoreInboxItem(id: string): Promise<void>;
+    ReturnToInbox(id: string): Promise<void>;
     ListEphyProposals(): Promise<EphyInbox>;
     AcceptEphyProposal(candidateId: string, editedFrontmatter: Record<string, unknown>, editedBody: string): Promise<EphyReceipt>;
     RejectEphyProposal(candidateId: string, message: string): Promise<EphyReceipt>;

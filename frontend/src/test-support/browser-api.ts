@@ -75,6 +75,10 @@ export function createBrowserApi() {
     }
 
     return researchWallPreview({
+        async IsTranslocated() {
+            return false;
+        },
+
         async GetFileList() {
             return [
                 { path: 'content/README.md', title: 'README', modTime: '2026-06-06T08:00:00.000Z' },
@@ -185,6 +189,12 @@ export function createBrowserApi() {
             return null;
         },
         async WithdrawDecision(_decisionID: string) {},
+        async ListInbox() { return []; },
+        async ReadInboxItem() { throw new Error('受信箱の項目が見つかりません'); },
+        async MarkInboxRead() {},
+        async TrashInboxItem() {},
+        async RestoreInboxItem() {},
+        async ReturnToInbox() {},
         async ListEphyProposals() {
             return { proposals: [], errors: [] };
         },

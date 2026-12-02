@@ -13,11 +13,18 @@ import (
 func (a *App) runContextProcessor(ctx context.Context) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	var nextIntake time.Time
 	for {
 		if summary, err := a.ProcessContextRequests(); err != nil {
 			a.logError(fmt.Sprintf("Personal Context request processing failed: %v", err))
 		} else if summary.Processed > 0 || summary.Failed > 0 {
 			a.logInfo(fmt.Sprintf("Personal Context requests processed=%d failed=%d", summary.Processed, summary.Failed))
+		}
+		if time.Now().After(nextIntake) {
+			if err := a.processInbox(); err != nil {
+				a.logError(fmt.Sprintf("Inbox processing failed: %v", err))
+			}
+			nextIntake = time.Now().Add(5 * time.Second)
 		}
 		select {
 		case <-ctx.Done():

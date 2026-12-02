@@ -8,6 +8,7 @@ import (
 
 	"karte/internal/canonical"
 	"karte/internal/decisionlog"
+	"karte/internal/inbox"
 
 	karterenderer "github.com/kirimine170/KarteRenderer"
 )
@@ -53,7 +54,8 @@ func Build(root string) error {
 		if err != nil {
 			return err
 		}
-		if decisionlog.IsPath(filepath.Join("content", p)) {
+		relative := filepath.Join("content", p)
+		if decisionlog.IsPath(relative) || inbox.IsPath(relative) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -66,7 +68,7 @@ func Build(root string) error {
 			return nil
 		}
 		src := filepath.Join(contentDir, p)
-		if d.Type()&os.ModeSymlink != 0 && isDecisionStoragePath(root, src) {
+		if d.Type()&os.ModeSymlink != 0 && isPrivateStoragePath(root, src) {
 			return nil
 		}
 		raw, readErr := os.ReadFile(src)
@@ -117,7 +119,7 @@ func InitProject(root string) error {
 	return nil
 }
 
-func isDecisionStoragePath(root, path string) bool {
+func isPrivateStoragePath(root, path string) bool {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return false
@@ -130,5 +132,5 @@ func isDecisionStoragePath(root, path string) bool {
 	if err != nil {
 		return false
 	}
-	return decisionlog.IsStoragePath(rel)
+	return decisionlog.IsStoragePath(rel) || inbox.IsStoragePath(rel)
 }

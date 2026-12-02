@@ -870,3 +870,40 @@ test("logs a safe reason when the sync state table is unavailable", async () => 
     logged.mockRestore();
   }
 });
+
+test("excludes inbox documents from Drive scans and changes", async () => {
+  const drive = new FakeDrive();
+  drive.folder("inbox", root);
+  drive.folder("2026-12", "inbox");
+  drive.put("message", markdown("private-message"), "2026-12");
+  drive.folder("notes", root);
+  drive.put("visible", markdown("visible"), "notes");
+  await drive.tick();
+  for (let i = 0; i < 15 && (await state())?.scanning; i++) await drive.tick();
+  expect(await paths()).toEqual(["content/notes/visible.md"]);
+  expect(drive.downloads).not.toContain("message");
+
+  drive.files.get("visible")!.parents = ["2026-12"];
+  drive.page = { newStartPageToken: "after-inbox", changes: [
+    { fileId: "visible", file: drive.files.get("visible") },
+    { fileId: "message", file: drive.files.get("message") },
+  ] };
+  await drive.tick();
+  expect(await paths()).toEqual([]);
+  expect(drive.downloads).not.toContain("message");
+});
+
+test("removes previously indexed inbox documents during migration", async () => {
+  await reset();
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS.slice(0, 2));
+  const drive = new FakeDrive();
+  drive.put("message", markdown("old-message"));
+  drive.put("visible", markdown("visible"));
+  await drive.tick();
+  expect(await paths()).toEqual(["content/message.md", "content/visible.md"]);
+  await env.DB.prepare("UPDATE docs SET path = 'content/INBOX/message.md' WHERE drive_file_id = 'message'").run();
+
+  await applyD1Migrations(env.DB, env.DOC_MIGRATIONS);
+  expect(await paths()).toEqual(["content/visible.md"]);
+  expect(await env.DB.prepare("SELECT 1 FROM search_bodies WHERE drive_file_id = 'message'").first()).toBeNull();
+});

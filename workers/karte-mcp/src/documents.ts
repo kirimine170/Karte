@@ -21,7 +21,8 @@ const uniqueID = "(SELECT count(*) FROM docs AS other WHERE other.doc_id = d.doc
 
 function filter(scope: Scope) {
   return [
-    `sensitivity IN (SELECT value FROM json_each(?1))
+    `lower(d.path) NOT LIKE 'content/inbox/%'
+      AND sensitivity IN (SELECT value FROM json_each(?1))
       AND (?2 IS NULL OR project IN (SELECT value FROM json_each(?2)))
       AND NOT EXISTS (SELECT 1 FROM json_each(?3) WHERE value NOT IN (SELECT value FROM json_each(d.policy_tags)))
       AND NOT EXISTS (SELECT 1 FROM json_each(?4) WHERE value IN (SELECT value FROM json_each(d.policy_tags)))

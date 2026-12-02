@@ -1,10 +1,16 @@
 # Karte–Ephy reviewed outbox V1.1
 
+## 受信箱
+
+v1 outbox は[受信箱](KARTE_INBOX.md)への自動受け取りが既定です。Karte は起動後と約5秒ごとに保留中の候補を確認します。置き場所がはっきりした候補は、手動採用と同じ保存処理でファイルします。機密度や設定などで要確認になった候補は、これまでのレビュー画面に残ります。
+
+受け取り結果の形式は引き続き `schema_version: "1.1"` です。受信箱に入った場合も `result: accepted` を返します。`relative_path` は `content/inbox/` の下の `message.md`、`resulting_sha256` は保存したファイルのハッシュ、`message` は「受信箱に入れました」です。自動でファイルした場合は、今までの採用と同じ形式でファイル先を返します。要確認の候補には receipt を書きません。
+
 ## Review flow
 
-Ephy atomically publishes proposal JSON to `KARTE_DATA_DIR/.mdsys/ephy/outbox/pending`．Karte's `Ephy候補` review opens validated candidates and displays operation，Karte-resolved target，placement reason and confidence，alternatives，`base_sha256`，source references，sensitivity，and either a complete create preview or an append diff．The reviewer can accept the original proposal，edit frontmatter／Markdown fragment and accept，or reject it．No action runs automatically．
+Ephy atomically publishes proposal JSON to `KARTE_DATA_DIR/.mdsys/ephy/outbox/pending`．Karte's `Ephy候補` review opens validated candidates and displays operation，Karte-resolved target，placement reason and confidence，alternatives，`base_sha256`，source references，sensitivity，and either a complete create preview or an append diff．The reviewer can accept the original proposal，edit frontmatter／Markdown fragment and accept，or reject it．
 
-Proposal表示前とaccept直前に[Personal Context privacy policy](adr/ADR-0004-personal-context-privacy-provenance-policy.md)を再評価する．Ephy actorには`propose`，local humanには`review` capabilityが必要である．appendはcanonical project／kind／sensitivityと一致しなければならず，append patchで`sensitivity`を変更できない．policy denialはtitle，body，path，tag，canonical documentの存在をUIへ返さない．
+自動受け取りの前、候補の表示前、採用の直前に[Personal Context privacy policy](adr/ADR-0004-personal-context-privacy-provenance-policy.md)を再評価する．Ephy actorには`propose`，local humanには`review` capabilityが必要である．appendはcanonical project／kind／sensitivityと一致しなければならず，append patchで`sensitivity`を変更できない．policy denialはtitle，body，path，tag，canonical documentの存在をUIへ返さない．
 
 Karte checks the pending outbox every five seconds while the review dialog is closed．The top-bar action displays `Ephy候補 (N)` when validated pending proposals exist．Opening the dialog refreshes immediately，and background refresh is suspended while the reviewer is editing so a poll cannot overwrite reviewed frontmatter or body text．
 
@@ -16,7 +22,7 @@ Acceptance is the only path that calls Karte's existing `SaveFile` method．Crea
 
 `project`，`kind`，`year_month`，confidence，and a path-safe filename candidate are mandatory．V1.1 kinds are `note`，`meeting`，`decision`，`plan`，`task`，`research`，`reference`，`report`，`person`，`organization`，and `journal`．Tags remain independent cross-directory search metadata．Cross-project people，organizations，and journals use the `master` project when Ephy and the user classify them that way．
 
-Ephy may retain up to three project／kind alternatives．When classification is unresolved or a similar document may be a better append target，`consultation_required` is true and Ephy must ask the user before publication．Both Ephy and Karte reject unresolved proposals from the executable review path．Sensitivity is displayed and retained but does not silently alter placement in V1.1．
+Ephy may retain up to three project／kind alternatives．When classification is unresolved or a similar document may be a better append target，`consultation_required` is true and Ephy must ask the user before publication．Both Ephy and Karte reject unresolved proposals from the executable review path．Karte can store a consultation candidate as a message without applying its placement hint．
 
 Ephy recommends append only when an exact `doc_id` match also agrees on project and kind and supplies the current canonical byte hash．A similar document without exact identity，or an identity whose content classification disagrees，requires consultation．No exact or similar match produces a create recommendation．
 

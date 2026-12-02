@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -70,6 +71,7 @@ type App struct {
 
 	clipQueue job.Queue
 
+	ephyReviewMu     sync.Mutex
 	ephySaveFile     func(path, content string) error
 	ephyWriteReceipt func(store *ephyoutbox.Store, receipt ephyoutbox.Receipt) error
 
@@ -208,6 +210,16 @@ func NewAppWithFileSystem(fs FileSystem) *App {
 	return &App{fs: fs, googleSession: googlesync.NewDesktopSession()}
 }
 
+// IsTranslocated tells the editor whether to show the macOS startup notice.
+func (a *App) IsTranslocated() bool {
+	if goruntime.GOOS != "darwin" {
+		return false
+	}
+	// The executable path also contains the directory holding the app bundle.
+	exePath, err := os.Executable()
+	return err == nil && runtimepath.Translocated(exePath)
+}
+
 // startup is called when the app starts. The context is saved
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
@@ -225,7 +237,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	exeDir := filepath.Dir(exePath)
 
-	// If running inside a macOS .app bundle, place data next to the app bundle
+	// Resolve the directory next to a macOS app bundle for the pointer and migration.
 	// exeDir: .../Karte.app/Contents/MacOS
 	// appBundleDir := .../Karte.app, appPlacedDir := parent directory of app bundle
 	appPlacedDir := exeDir
@@ -254,7 +266,9 @@ func (a *App) startup(ctx context.Context) {
 		if cwd, err := os.Getwd(); err == nil {
 			devDataDir := filepath.Join(cwd, "karte_data")
 			if strings.HasSuffix(filepath.ToSlash(appPlacedDir), "/build/bin") {
-				if info, statErr := os.Stat(devDataDir); statErr == nil && info.IsDir() {
+				if err := runtimepath.CheckDataDir(devDataDir); err != nil {
+					a.writeOperationalLog("WARN", "Skipping development data directory: "+err.Error())
+				} else if info, statErr := os.Stat(devDataDir); statErr == nil && info.IsDir() {
 					a.root = cwd
 					a.dataDir = devDataDir
 					a.logInfo(fmt.Sprintf("Using development karte_data: %s", a.dataDir))
@@ -265,17 +279,18 @@ func (a *App) startup(ctx context.Context) {
 
 	if a.dataDir == "" {
 		configuredDataDir, configured, configErr := runtimepath.ConfiguredDataDir(appPlacedDir)
-		if configErr != nil {
-			var recovered bool
-			configuredDataDir, recovered, configErr = runtimepath.RecoverConfiguredDataDir(appPlacedDir)
-			if configErr != nil || !recovered {
-				a.logError("persisted data directory unavailable")
-				return
+		if configErr != nil && !errors.Is(configErr, runtimepath.ErrUnsafeDataDir) {
+			configuredDataDir, configured, configErr = runtimepath.RecoverConfiguredDataDir(appPlacedDir)
+			if configured {
+				a.logInfo("Recovered persisted data directory pointer")
 			}
-			configured = true
-			a.logInfo("Recovered persisted data directory pointer")
 		}
-		if configured {
+		if errors.Is(configErr, runtimepath.ErrUnsafeDataDir) {
+			defer a.writeOperationalLog("WARN", "Ignoring .karte-data-dir: "+configErr.Error())
+		} else if configErr != nil {
+			a.logError("persisted data directory unavailable")
+			return
+		} else if configured {
 			a.root = filepath.Dir(configuredDataDir)
 			a.dataDir = configuredDataDir
 			a.logInfo(fmt.Sprintf("Using persisted data directory: %s", a.dataDir))
@@ -285,28 +300,39 @@ func (a *App) startup(ctx context.Context) {
 	// Initialize the runtime data directory unless it was explicitly overridden
 	// or resolved to the development workspace above.
 	if a.dataDir == "" {
+		userDir := os.Getenv("LOCALAPPDATA")
+		if goruntime.GOOS == "darwin" {
+			var err error
+			userDir, err = os.UserConfigDir()
+			if err != nil {
+				a.writeOperationalLog("ERROR", "Application Support is unavailable")
+				return
+			}
+		}
 		defaultRoot, defaultDataDir, pathErr := runtimepath.DefaultDataDir(
 			goruntime.GOOS,
 			appPlacedDir,
-			os.Getenv("LOCALAPPDATA"),
+			userDir,
 		)
 		if pathErr != nil {
-			a.logError("default data directory unavailable")
+			a.writeOperationalLog("ERROR", "Default data directory unavailable: "+pathErr.Error())
 			return
 		}
 		a.root = defaultRoot
 		a.dataDir = defaultDataDir
 
-		if goruntime.GOOS == "windows" {
-			legacyDataDir := filepath.Join(appPlacedDir, "karte_data")
-			migrated, migrationErr := runtimepath.MigrateLegacyDataDir(legacyDataDir, a.dataDir)
-			if migrationErr != nil {
-				a.logError("legacy data directory migration failed")
-				return
-			}
-			if migrated {
-				a.logInfo(fmt.Sprintf("Copied legacy data directory from %s to %s; source was preserved", legacyDataDir, a.dataDir))
-			}
+		var migrated bool
+		var migrationErr error
+		switch goruntime.GOOS {
+		case "windows":
+			migrated, migrationErr = runtimepath.MigrateLegacyDataDir(filepath.Join(appPlacedDir, "karte_data"), a.dataDir)
+		case "darwin":
+			migrated, migrationErr = runtimepath.MigrateMacDataDir(appPlacedDir, a.dataDir)
+		}
+		if migrationErr != nil {
+			a.logError("legacy data directory migration failed")
+		} else if migrated {
+			defer a.writeOperationalLog("INFO", "Copied the old data directory and kept the original")
 		}
 	}
 	if err := a.initializeDataDirectory(); err != nil {
