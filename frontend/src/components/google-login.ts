@@ -1,16 +1,34 @@
-import type { GoogleAccountStatus, WailsAppAPI } from '../types/wails-api';
+import type { GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 
 export const openGoogleSetup = 'google-setup-open';
 export const googleAccountChanged = 'google-account-changed';
 
-export function bindGoogleLogin(panel: HTMLDetailsElement, api: WailsAppAPI, signal: AbortSignal): void {
+export function googleSyncText(value: GoogleSyncStatus): string {
+    return `同期 ${value.enabled ? 'オン' : 'オフ'}${value.name ? `（${value.name}）` : ''}`;
+}
+
+export function bindGoogleLogin(
+    panel: HTMLDetailsElement, api: WailsAppAPI, signal: AbortSignal, runtime: WailsRuntimeAPI,
+): void {
     const summary = panel.querySelector('summary')!;
     const guide = panel.querySelector<HTMLElement>('[data-google-guide]')!;
     const later = panel.querySelector<HTMLButtonElement>('[data-google-later]')!;
     const status = panel.querySelector<HTMLElement>('[data-google-status]')!;
     const signIn = panel.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
     const signOut = panel.querySelector<HTMLButtonElement>('[data-google-sign-out]')!;
-    const syncHelp = panel.querySelector<HTMLElement>('[data-google-sync-help]')!;
+    const privacy = panel.querySelector<HTMLElement>('[data-google-privacy]')!;
+    const sync = panel.querySelector<HTMLElement>('[data-google-sync]')!;
+    const syncStatus = sync.querySelector<HTMLElement>('[data-sync-status]')!;
+    const notice = sync.querySelector<HTMLElement>('[data-sync-notice]')!;
+    const syncError = sync.querySelector<HTMLElement>('[data-sync-error]')!;
+    const now = sync.querySelector<HTMLButtonElement>('[data-sync-now]')!;
+    const stopSync = sync.querySelector<HTMLButtonElement>('[data-sync-stop]')!;
+    const resume = sync.querySelector<HTMLButtonElement>('[data-sync-resume]')!;
+    const choice = sync.querySelector<HTMLElement>('[data-sync-choice]')!;
+    const targets = sync.querySelector<HTMLUListElement>('[data-sync-targets]')!;
+    const details = sync.querySelector<HTMLDetailsElement>('[data-sync-details]')!;
+    const manual = sync.querySelector<HTMLFormElement>('[data-sync-manual]')!;
+    const name = manual.elements.namedItem('syncName') as HTMLInputElement;
     const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
     const id = form.elements.namedItem('clientId') as HTMLInputElement;
     const secret = form.elements.namedItem('clientSecret') as HTMLInputElement;
@@ -18,12 +36,63 @@ export function bindGoogleLogin(panel: HTMLDetailsElement, api: WailsAppAPI, sig
     const edit = panel.querySelector<HTMLButtonElement>('[data-google-edit]')!;
     const clear = panel.querySelector<HTMLButtonElement>('[data-google-clear]')!;
     let editing = false;
+    let account: GoogleAccountStatus;
+    let syncValue: GoogleSyncStatus;
+    let refreshPending = false;
+    let shownAutoEnable = false;
 
-    const render = (value: GoogleAccountStatus) => {
+    const renderSync = (value: GoogleSyncStatus) => {
+        syncValue = value;
+        const auto = account.autoSync;
+        const enabled = value.enabled && auto?.state === 'enabled'
+            ? `同期をオンにしたよ（${auto.name}）` : '';
+        const choosing = !value.name && auto?.state === 'choose';
+        summary.textContent = choosing ? 'Google同期（選択待ち）' : value.enabled ? 'Google同期（オン）' : 'Google同期';
+        notice.textContent = enabled || (auto?.state === 'error' ? `自動で同期をオンにできませんでした．${auto.error}` : '');
+        if (enabled && !shownAutoEnable && !signal.aborted) {
+            shownAutoEnable = true;
+            panel.open = true;
+        }
+        syncStatus.textContent = [
+            googleSyncText(value),
+            `最終同期 ${value.last_sync ? new Date(value.last_sync).toLocaleString('ja-JP') : 'まだありません'}`,
+            `競合 ${value.conflicts}件`,
+        ].join(' ／ ');
+        now.hidden = stopSync.hidden = !value.enabled;
+        resume.hidden = value.enabled || !value.name;
+        details.hidden = Boolean(value.name);
+        choice.hidden = !choosing;
+        if (choosing && !targets.children.length) {
+            for (const target of auto.targets) {
+                const row = document.createElement('li');
+                const updated = target.modified_time ? new Date(target.modified_time).toLocaleString('ja-JP') : '不明';
+                if (target.name) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn';
+                    button.textContent = target.name;
+                    button.addEventListener('click', () => setSync(target.name, true), { signal });
+                    row.append(button, ` 最終更新 ${updated}`);
+                } else {
+                    row.textContent = `名前がわからない同期先 ／ 最終更新 ${updated}．名前がわかる場合は「詳細」から入力してください．`;
+                }
+                targets.append(row);
+            }
+        }
+        if (!choosing) targets.replaceChildren();
+    };
+
+    const render = async (value: GoogleAccountStatus) => {
+        if (account?.autoSync !== value.autoSync) targets.replaceChildren();
+        account = value;
         const canEdit = !value.connected && value.clientStorage;
-        summary.textContent = value.connected ? 'Google同期（ログイン済み）' : 'Google同期';
+        if (!value.connected) {
+            summary.textContent = 'Google同期';
+            shownAutoEnable = false;
+        }
         guide.hidden = !value.showGuide;
-        signOut.hidden = syncHelp.hidden = !value.connected;
+        signOut.hidden = sync.hidden = !value.connected;
+        privacy.hidden = value.connected;
         signIn.hidden = value.connected || !value.configured || !value.clientStorage;
         if (!canEdit) editing = false;
         form.hidden = !canEdit || (value.configured && !editing);
@@ -34,19 +103,63 @@ export function bindGoogleLogin(panel: HTMLDetailsElement, api: WailsAppAPI, sig
             : !value.clientStorage
                 ? 'このOSではGoogleログインの情報を安全に保存できません．'
                 : value.configured ? '未ログイン' : '');
+        if (value.connected) renderSync(await api.GoogleDecisionSyncStatus());
     };
-    const run = async (operation: () => Promise<GoogleAccountStatus | void>) => {
+    const run = async (operation: () => Promise<GoogleAccountStatus | void>, feedback = status) => {
         if (signIn.disabled) return;
         later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = true;
+        sync.inert = true;
         try {
             const value = await operation();
-            if (value) render(value);
+            if (value) await render(value);
         } catch (error) {
-            status.textContent = String(error);
+            feedback.textContent = String(error);
         } finally {
             later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = false;
+            sync.inert = false;
+            if (refreshPending && !signal.aborted) {
+                refreshPending = false;
+                refresh();
+            }
         }
     };
+
+    const refresh = () => {
+        if (signIn.disabled) refreshPending = true;
+        else void run(() => api.GoogleAccountStatus());
+    };
+    const syncNow = async () => {
+        renderSync(await api.SyncGoogleDecisions());
+        document.dispatchEvent(new Event(googleAccountChanged));
+    };
+    const setSync = (target: string, enabled: boolean) => void run(async () => {
+        syncError.textContent = '';
+        const value = await api.SetGoogleDecisionSync(target, enabled);
+        delete account.autoSync;
+        renderSync(value);
+        document.dispatchEvent(new Event(googleAccountChanged));
+        if (enabled) await syncNow();
+    }, syncError);
+    now.addEventListener('click', () => void run(async () => {
+        syncError.textContent = '';
+        await syncNow();
+    }, syncError), { signal });
+    stopSync.addEventListener('click', () => setSync(syncValue.name ?? '', false), { signal });
+    resume.addEventListener('click', () => setSync(syncValue.name ?? '', true), { signal });
+    manual.addEventListener('submit', (event) => {
+        event.preventDefault();
+        setSync(name.value, true);
+    }, { signal });
+    const stopSetup = runtime.EventsOn('google-sync-setup', refresh);
+    const stopUpdates = runtime.EventsOn('google-decision-sync', () => {
+        if (!signIn.disabled && account?.connected) {
+            void run(async () => renderSync(await api.GoogleDecisionSyncStatus()), syncError);
+        }
+    });
+    signal.addEventListener('abort', () => {
+        stopSetup();
+        stopUpdates();
+    }, { once: true });
 
     panel.hidden = false;
     void run(async () => {
@@ -59,15 +172,13 @@ export function bindGoogleLogin(panel: HTMLDetailsElement, api: WailsAppAPI, sig
         editing = true;
         panel.open = true;
         summary.focus();
-        void run(() => api.GoogleAccountStatus());
-    }, { signal });
-    document.addEventListener(googleAccountChanged, () => {
-        void run(() => api.GoogleAccountStatus());
+        refresh();
     }, { signal });
     panel.addEventListener('toggle', () => {
         if (!panel.open) {
             editing = false;
             form.reset();
+            details.open = false;
         }
     }, { signal });
     edit.addEventListener('click', () => {
@@ -98,6 +209,9 @@ export function bindGoogleLogin(panel: HTMLDetailsElement, api: WailsAppAPI, sig
     signOut.addEventListener('click', () => void run(async () => {
         await api.SignOutGoogle();
         const value = await api.GoogleAccountStatus();
+        syncError.textContent = '';
+        targets.replaceChildren();
+        manual.reset();
         document.dispatchEvent(new Event(googleAccountChanged));
         return value;
     }), { signal });

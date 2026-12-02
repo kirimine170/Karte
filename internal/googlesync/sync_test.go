@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,5 +167,130 @@ func TestDecisionDriveOfflineAndConflicts(t *testing.T) {
 		if err != nil || json.Unmarshal(raw, &copy) != nil || copy.Snapshot.Records[id].Content != pair[2] {
 			t.Fatal("other concurrent version was not retained")
 		}
+	}
+}
+
+func TestAutoEnableSync(t *testing.T) {
+	records, err := (decisionlog.Settings{}).ExtractSummary("2026-11-12_fixture.txt",
+		[]byte("【Karte】【決定】同期の検証。"), "https://example.invalid/source", time.Now())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("extract decision: %v", err)
+	}
+	record := records[0]
+	for _, tc := range []struct {
+		label            string
+		names            []string
+		legacy           bool
+		local, remote    bool
+		configured, stop bool
+		state, name      string
+	}{
+		{label: "default name", local: true, state: "enabled", name: "main"},
+		{label: "existing name", names: []string{"fixture"}, remote: true, state: "enabled", name: "fixture"},
+		{label: "multiple targets", names: []string{"fixture", "other"}, state: "choose"},
+		{label: "legacy target", names: []string{"fixture"}, legacy: true, state: "choose"},
+		{label: "both have records", names: []string{"fixture"}, local: true, remote: true, state: "choose"},
+		{label: "remote target without records", names: []string{"fixture"}, local: true, state: "enabled", name: "fixture"},
+		{label: "already enabled", configured: true, state: "configured", name: "saved"},
+		{label: "stopped", configured: true, stop: true, state: "configured", name: "saved"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			root := t.TempDir()
+			session := NewSession(Config{ClientID: "test-client"})
+			session.store = &testCredentials{}
+			value := credential{AccessToken: "test-access", RefreshToken: "test-refresh",
+				ClientID: "test-client", Subject: "test-subject", ExpiresAt: time.Now().Add(time.Hour)}
+			if err := session.save(value); err != nil {
+				t.Fatal(err)
+			}
+			if tc.configured {
+				if _, err := session.SetWorkspaceSync(root, tc.name, true); err != nil {
+					t.Fatal(err)
+				}
+				if tc.stop {
+					if _, err := session.SetWorkspaceSync(root, tc.name, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.local {
+				if err := canonical.WithWriter(root, func(w *canonical.Writer) error {
+					if err := decisionlog.InitializeSettings(w); err != nil {
+						return err
+					}
+					_, err := decisionlog.Accept(w, record)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			item := revision{Snapshot: decisionlog.Snapshot{Records: map[string]decisionlog.Record{}}}
+			if tc.remote {
+				item.Snapshot.Records[record.ID] = record
+			}
+			body, err := json.Marshal(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.configured {
+					t.Error("configured workspaces must not query Drive")
+				}
+				if r.URL.Query().Get("alt") == "media" {
+					_, _ = w.Write(body)
+					return
+				}
+				var files []driveFile
+				for _, name := range tc.names {
+					fileName := drivePrefix + canonical.Hash([]byte(name)) + "-" + canonical.Hash(body)
+					if !strings.Contains(r.URL.Query().Get("q"), "'"+drivePrefix+"'") &&
+						!strings.Contains(r.URL.Query().Get("q"), fileName[:len(fileName)-64]) {
+						continue
+					}
+					file := driveFile{ID: name, Name: fileName}
+					if !tc.legacy {
+						file.Properties = map[string]string{"sync_name": name}
+					}
+					files = append(files, file)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
+			}))
+			defer server.Close()
+			endpoint, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.client.Transport = driveTestTransport(func(r *http.Request) (*http.Response, error) {
+				r.URL.Scheme, r.URL.Host = endpoint.Scheme, endpoint.Host
+				return server.Client().Transport.RoundTrip(r)
+			})
+
+			result, err := session.AutoEnableSync(context.Background(), root)
+			if err != nil || result.State != tc.state {
+				t.Fatalf("unexpected auto setup result: %+v, %v", result, err)
+			}
+			if tc.state == "choose" && len(result.Targets) != len(tc.names) {
+				t.Fatalf("unexpected choices: %v", result.Targets)
+			}
+			if tc.state == "enabled" && result.Name != tc.name {
+				t.Fatalf("unexpected enabled name: %q", result.Name)
+			}
+			status, err := WorkspaceSyncStatus(root)
+			if err != nil || status.Name != tc.name || status.Enabled != (tc.name != "" && !tc.stop) {
+				t.Fatalf("unexpected saved status: %+v, %v", status, err)
+			}
+			if status.Name != "" {
+				err = canonical.WithWriter(root, func(w *canonical.Writer) error {
+					link, err := readLink(w)
+					if link.Account != accountHash(value) {
+						t.Error("link was not tied to the signed-in account")
+					}
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

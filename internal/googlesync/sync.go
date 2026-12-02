@@ -30,6 +30,79 @@ type SyncStatus struct {
 	Conflicts int    `json:"conflicts"`
 }
 
+type AutoSyncResult struct {
+	State   string       `json:"state"`
+	Name    string       `json:"name,omitempty"`
+	Targets []SyncTarget `json:"targets,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+func (s *Session) AutoEnableSync(ctx context.Context, root string) (AutoSyncResult, error) {
+	status, err := WorkspaceSyncStatus(root)
+	if err != nil {
+		return AutoSyncResult{}, err
+	}
+	if status.Name != "" {
+		return AutoSyncResult{State: "configured"}, nil
+	}
+	value, err := s.authorization(ctx)
+	if err != nil {
+		return AutoSyncResult{}, err
+	}
+	store := s.drive(value, "")
+	targets, err := store.listTargets(ctx)
+	if err != nil {
+		return AutoSyncResult{}, err
+	}
+	choice := AutoSyncResult{State: "choose", Targets: targets}
+	name := "main"
+	remoteRecords := false
+	switch {
+	case len(targets) > 1 || (len(targets) == 1 && targets[0].Name == ""):
+		return choice, nil
+	case len(targets) == 1:
+		name = targets[0].Name
+		store = s.drive(value, name)
+		remoteRecords, err = store.hasRecords(ctx)
+		if err != nil {
+			return AutoSyncResult{}, err
+		}
+	}
+
+	result := AutoSyncResult{State: "configured"}
+	err = canonical.WithWriter(root, func(w *canonical.Writer) error {
+		link, err := readLink(w)
+		if err != nil || link.Name != "" {
+			return err
+		}
+		if remoteRecords {
+			local, err := decisionlog.ReadSnapshot(w)
+			if err != nil {
+				return err
+			}
+			if len(local.Records) > 0 {
+				result = choice
+				return nil
+			}
+		}
+		link.Enabled, link.Name, link.Account = true, name, accountHash(value)
+		if err := saveLink(w, link); err != nil {
+			return err
+		}
+		result = AutoSyncResult{State: "enabled", Name: name}
+		return nil
+	})
+	return result, err
+}
+
+func (s *Session) drive(value credential, name string) driveStore {
+	return driveStore{
+		client: s.client, token: value.AccessToken, name: name,
+		prefix:   drivePrefix + canonical.Hash([]byte(name)) + "-",
+		filesURL: driveFilesURL, uploadURL: driveUploadURL,
+	}
+}
+
 type workspaceLink struct {
 	SyncStatus
 	Account     string `json:"account"`
@@ -107,11 +180,7 @@ func (s *Session) SyncWorkspace(ctx context.Context, root string) (SyncStatus, e
 	if accountHash(value) != link.Account {
 		return link.SyncStatus, fmt.Errorf("このワークスペースを設定したGoogleアカウントでログインしてください")
 	}
-	store := driveStore{
-		client: s.client, token: value.AccessToken, prefix: "karte-decisions-v1-" + canonical.Hash([]byte(link.Name)) + "-",
-		filesURL: driveFilesURL, uploadURL: driveUploadURL,
-	}
-	return syncWithStore(ctx, root, link, store)
+	return syncWithStore(ctx, root, link, s.drive(value, link.Name))
 }
 
 func accountHash(value credential) string {

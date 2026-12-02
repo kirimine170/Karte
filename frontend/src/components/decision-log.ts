@@ -1,5 +1,5 @@
-import { googleAccountChanged, openGoogleSetup } from './google-login';
-import type { DecisionRecord, GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
+import { googleAccountChanged, googleSyncText, openGoogleSetup } from './google-login';
+import type { DecisionRecord, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 
 const statusLabels: Record<DecisionRecord['status'], string> = {
     open: '未決', decided: '決定', withdrawn: '撤回', superseded: '置換',
@@ -70,107 +70,39 @@ export class DecisionLog {
     }
 
     private bindGoogleAccount(signal: AbortSignal): void {
-        const panel = this.root.querySelector<HTMLDetailsElement>('#decisionGoogleAccount');
+        const panel = this.root.querySelector<HTMLElement>('#decisionGoogleAccount');
         if (!panel) return;
-        const status = panel.querySelector<HTMLElement>('[data-google-status]')!;
-        const signIn = panel.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
-        const signOut = panel.querySelector<HTMLButtonElement>('[data-google-sign-out]')!;
-        const edit = panel.querySelector<HTMLButtonElement>('[data-google-edit]')!;
-        const syncPanel = panel.querySelector<HTMLFormElement>('#decisionGoogleSync')!;
-        const refreshSync = this.bindGoogleSync(syncPanel, signal);
-        let needsSetup = false;
-        const render = (value: GoogleAccountStatus) => {
-            needsSetup = !value.configured || !value.clientStorage;
-            signIn.textContent = needsSetup ? 'Googleログインの設定を開く' : 'Googleでログイン';
-            status.textContent = value.accountError || (value.connected ? value.email || 'ログイン済み' : '未ログイン');
-            signIn.hidden = value.connected;
-            edit.hidden = value.connected || !value.clientStorage || !value.configured;
-            signOut.hidden = !value.connected;
-            syncPanel.hidden = !value.connected;
-            if (value.connected) void refreshSync();
-        };
-        const run = async (operation: () => Promise<GoogleAccountStatus>) => {
-            signIn.disabled = signOut.disabled = true;
-            try {
-                render(await operation());
-            } catch (error) {
-                status.textContent = String(error);
-            } finally {
-                signIn.disabled = signOut.disabled = false;
-            }
-        };
-        const refresh = () => {
-            if (panel.open && !signIn.disabled) void run(() => this.api.GoogleAccountStatus());
-        };
-        panel.addEventListener('toggle', refresh, { signal });
-        document.addEventListener(googleAccountChanged, refresh, { signal });
-        const openSetup = () => document.dispatchEvent(new Event(openGoogleSetup));
-        edit.addEventListener('click', openSetup, { signal });
-        signIn.addEventListener('click', () => {
-            if (needsSetup) {
-                openSetup();
-                return;
-            }
-            void run(async () => {
-                const value = await this.api.SignInGoogle();
-                document.dispatchEvent(new Event(googleAccountChanged));
-                return value;
-            });
-        }, { signal });
-        signOut.addEventListener('click', () => void run(async () => {
-            await this.api.SignOutGoogle();
-            const value = await this.api.GoogleAccountStatus();
-            document.dispatchEvent(new Event(googleAccountChanged));
-            return value;
-        }), { signal });
-    }
-
-    private bindGoogleSync(form: HTMLFormElement, signal: AbortSignal): () => Promise<void> {
-        const name = form.querySelector<HTMLInputElement>('input')!;
-        const enable = form.querySelector<HTMLButtonElement>('[data-sync-enable]')!;
-        const disable = form.querySelector<HTMLButtonElement>('[data-sync-disable]')!;
-        const now = form.querySelector<HTMLButtonElement>('[data-sync-now]')!;
-        const status = form.querySelector<HTMLElement>('[data-sync-status]')!;
-        const render = (value: GoogleSyncStatus) => {
-            if (value.name) name.value = value.name;
-            name.readOnly = Boolean(value.name);
-            enable.hidden = value.enabled;
-            disable.hidden = now.hidden = !value.enabled;
-            status.textContent = value.conflicts > 0
-                ? `競合した版を ${value.conflicts} 件保存しました．`
-                : value.last_sync ? `最終同期 ${new Date(value.last_sync).toLocaleString('ja-JP')}` : '';
-        };
-        const run = async (operation: () => Promise<GoogleSyncStatus>) => {
-            enable.disabled = disable.disabled = now.disabled = true;
-            try {
-                render(await operation());
-            } catch (error) {
-                status.textContent = String(error);
-            } finally {
-                enable.disabled = disable.disabled = now.disabled = false;
-            }
-        };
-        const sync = () => run(async () => {
-            const value = await this.api.SyncGoogleDecisions();
-            await this.refresh();
-            return value;
-        });
-        form.addEventListener('submit', (event) => {
+        const status = panel.querySelector<HTMLElement>('[data-sync-status]')!;
+        panel.querySelector('a')!.addEventListener('click', (event) => {
             event.preventDefault();
-            void run(() => this.api.SetGoogleDecisionSync(name.value, true)).then(() => {
-                if (!now.hidden) void sync();
-            });
+            document.dispatchEvent(new Event(openGoogleSetup));
         }, { signal });
-        now.addEventListener('click', () => void sync(), { signal });
-        disable.addEventListener('click', () => void run(() => this.api.SetGoogleDecisionSync(name.value, false)), { signal });
-        const stop = this.runtime.EventsOn('google-decision-sync', (value) => {
-            if (!form.hidden && !now.disabled && value && typeof value === 'object') {
-                render(value as GoogleSyncStatus);
-                void this.refresh();
+        let request = 0;
+        const refresh = async () => {
+            if (!this.root.open) return;
+            const current = ++request;
+            let message;
+            try {
+                const account = await this.api.GoogleAccountStatus();
+                message = account.connected ? googleSyncText(await this.api.GoogleDecisionSyncStatus()) : 'Googleに未ログイン';
+            } catch {
+                message = '同期の状態を読み込めませんでした．';
             }
-        });
-        signal.addEventListener('abort', stop, { once: true });
-        return () => run(() => this.api.GoogleDecisionSyncStatus());
+            if (!signal.aborted && current === request) status.textContent = message;
+        };
+        const onSync = () => {
+            void refresh();
+            void this.refresh();
+        };
+        this.root.addEventListener('toggle', () => void refresh(), { signal });
+        document.addEventListener(googleAccountChanged, onSync, { signal });
+        const stopSync = this.runtime.EventsOn('google-decision-sync', onSync);
+        const stopSetup = this.runtime.EventsOn('google-sync-setup', () => void refresh());
+        signal.addEventListener('abort', () => {
+            stopSync();
+            stopSetup();
+        }, { once: true });
+        void refresh();
     }
 
     async refresh(): Promise<void> {

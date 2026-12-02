@@ -21,7 +21,21 @@ export interface GoogleAccountStatus {
     clientSaved?: boolean;
     showGuide: boolean;
     accountError?: string;
+    autoSync?: GoogleAutoSync;
 }
+
+export interface GoogleSyncTarget {
+    hash: string;
+    name: string;
+    versions: number;
+    modified_time?: string;
+}
+
+export type GoogleAutoSync =
+    | { state: 'enabled'; name: string }
+    | { state: 'configured' }
+    | { state: 'choose'; targets: GoogleSyncTarget[] }
+    | { state: 'error'; error: string };
 
 export interface GoogleSyncStatus {
     enabled: boolean;

@@ -401,6 +401,16 @@
     margin: 0;
   }
 
+  .google-login-panel [data-google-sync] {
+    margin-top: 10px;
+  }
+
+  .google-login-panel [data-sync-targets] {
+    max-height: 12rem;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+
   .google-login-panel [data-google-guide] {
     margin-bottom: 10px;
   }

@@ -1,17 +1,32 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import html from '../../../index.html?raw';
 import { bindGoogleLogin } from '../google-login';
-import type { WailsAppAPI } from '../../types/wails-api';
+import type { GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI } from '../../types/wails-api';
 
 const pending = { connected: false, configured: false, clientStorage: true, showGuide: true };
 let events: AbortController;
 let panel: HTMLDetailsElement;
+let listeners: Map<string, (...args: unknown[]) => void>;
+const runtime = {
+    EventsOn: (event: string, callback: (...args: unknown[]) => void) => {
+        listeners.set(event, callback);
+        return () => { listeners.delete(event); };
+    },
+    BrowserOpenURL: vi.fn(),
+};
+const off = { enabled: false, conflicts: 0 };
+const connected = { ...pending, connected: true, configured: true, showGuide: false };
+
+function button(selector: string): HTMLButtonElement {
+    return panel.querySelector<HTMLButtonElement>(selector)!;
+}
 
 beforeEach(() => {
     const template = new DOMParser().parseFromString(html, 'text/html');
     panel = template.querySelector<HTMLDetailsElement>('#googleLogin')!;
     document.body.append(panel);
     events = new AbortController();
+    listeners = new Map();
 });
 
 afterEach(() => {
@@ -25,7 +40,7 @@ it('opens the guide once and remembers Later through the app API', async () => {
         GoogleAccountStatus: vi.fn(async () => ({ ...pending, showGuide: !dismissed })),
         DismissGoogleLoginGuide: vi.fn(async () => { dismissed = true; }),
     };
-    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
     await vi.waitFor(() => expect(panel.open).toBe(true));
     panel.querySelector<HTMLButtonElement>('[data-google-later]')!.click();
     await vi.waitFor(() => expect(panel.open).toBe(false));
@@ -33,7 +48,7 @@ it('opens the guide once and remembers Later through the app API', async () => {
 
     events.abort();
     events = new AbortController();
-    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
     await vi.waitFor(() => expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2));
     expect(panel.open).toBe(false);
     panel.querySelector('summary')!.click();
@@ -46,9 +61,10 @@ it('saves the pasted client settings and enables sign-in immediately', async () 
     const api = {
         GoogleAccountStatus: vi.fn().mockResolvedValue({ ...pending, showGuide: false }),
         SaveGoogleClientConfig: vi.fn().mockResolvedValue(configured),
-        SignInGoogle: vi.fn().mockResolvedValue({ ...configured, connected: true, email: 'fixture@example.invalid' }),
+        SignInGoogle: vi.fn().mockResolvedValue({ ...connected, email: 'fixture@example.invalid', autoSync: { state: 'enabled', name: 'main' } }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'main' }),
     };
-    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
     panel.querySelector('summary')!.click();
     const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
     await vi.waitFor(() => expect(form.hidden).toBe(false));
@@ -63,40 +79,30 @@ it('saves the pasted client settings and enables sign-in immediately', async () 
     expect(id.value).toBe('');
     expect(secret.value).toBe('');
     signIn.click();
-    await vi.waitFor(() => expect(panel.querySelector('summary')!.textContent).toContain('ログイン済み'));
+    await vi.waitFor(() => expect(panel.querySelector('[data-sync-notice]')!.textContent).toBe('同期をオンにしたよ（main）'));
+    expect(panel.querySelector('[data-sync-status]')!.textContent).toContain('同期 オン（main）');
+    expect(button('[data-sync-now]').hidden).toBe(false);
 });
 
-it('opens the same settings from candidate review and refreshes its login action after saving', async () => {
-    const configured = { ...pending, configured: true, showGuide: false };
-    let value = { ...pending, showGuide: false };
+it('shows the current sync state in candidate review and links to the same settings', async () => {
     const api = {
-        GoogleAccountStatus: vi.fn(async () => value),
-        SaveGoogleClientConfig: vi.fn(async () => { value = configured; return value; }),
-        SignInGoogle: vi.fn(async () => { value = { ...configured, connected: true }; return value; }),
-        GoogleDecisionSyncStatus: vi.fn(async () => ({ enabled: false, conflicts: 0 })),
+        GoogleAccountStatus: vi.fn().mockResolvedValue(connected),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'main' }),
+        ListDecisionLog: vi.fn().mockResolvedValue([]),
     };
     const template = new DOMParser().parseFromString(html, 'text/html');
     const decisions = template.querySelector<HTMLDetailsElement>('#decisionLog')!;
     document.body.append(decisions);
     try {
         const { DecisionLog } = await import('../decision-log');
-        bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
-        const runtime = { EventsOn: () => vi.fn(), BrowserOpenURL: vi.fn() };
+        bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+        decisions.open = true;
         new DecisionLog(decisions, api as unknown as WailsAppAPI, runtime, vi.fn(), events.signal);
-        decisions.querySelector<HTMLDetailsElement>('#decisionGoogleAccount')!.open = true;
-        const action = decisions.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
-        await vi.waitFor(() => expect(action.textContent).toBe('Googleログインの設定を開く'));
-        action.click();
+        const section = decisions.querySelector('#decisionGoogleAccount')!;
+        await vi.waitFor(() => expect(section.querySelector('[data-sync-status]')!.textContent).toBe('同期 オン（main）'));
+        expect(section.querySelector('input')).toBeNull();
+        section.querySelector('a')!.click();
         expect(panel.open).toBe(true);
-        expect(api.SignInGoogle).not.toHaveBeenCalled();
-        const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
-        (form.elements.namedItem('clientId') as HTMLInputElement).value = 'fixture-id';
-        (form.elements.namedItem('clientSecret') as HTMLInputElement).value = 'fixture-secret';
-        await vi.waitFor(() => expect(form.querySelector('button')!.disabled).toBe(false));
-        form.dispatchEvent(new Event('submit', { cancelable: true }));
-        await vi.waitFor(() => expect(action.textContent).toBe('Googleでログイン'));
-        action.click();
-        await vi.waitFor(() => expect(panel.querySelector('summary')!.textContent).toContain('ログイン済み'));
     } finally {
         decisions.remove();
     }
@@ -109,7 +115,7 @@ it('lets a user correct saved client settings after a failed sign-in', async () 
         SaveGoogleClientConfig: vi.fn().mockResolvedValue(configured),
         SignInGoogle: vi.fn().mockRejectedValue(new Error('Googleのオフラインアクセスを許可できませんでした')),
     };
-    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
     panel.querySelector('summary')!.click();
     const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
     const edit = panel.querySelector<HTMLButtonElement>('[data-google-edit]')!;
@@ -136,7 +142,7 @@ it('lets a user clear saved client settings', async () => {
         GoogleAccountStatus: vi.fn().mockResolvedValue(configured),
         ClearGoogleClientConfig: vi.fn().mockResolvedValue(cleared),
     };
-    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal);
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
     panel.querySelector('summary')!.click();
     const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
     const clear = panel.querySelector<HTMLButtonElement>('[data-google-clear]')!;
@@ -146,4 +152,61 @@ it('lets a user clear saved client settings', async () => {
     await vi.waitFor(() => expect(api.ClearGoogleClientConfig).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(form.hidden).toBe(false));
     expect(clear.hidden).toBe(true);
+});
+
+it('refreshes after startup discovery and connects to the selected named target', async () => {
+    const modified_time = '2026-12-01T09:00:00Z';
+    const choice: GoogleAccountStatus = { ...connected, autoSync: { state: 'choose', targets: [
+        { name: 'fixture', hash: 'first', versions: 2, modified_time },
+        { name: '', hash: 'old', versions: 1, modified_time },
+    ] } };
+    let finishInitial!: (status: GoogleAccountStatus) => void;
+    const api = {
+        GoogleAccountStatus: vi.fn().mockImplementationOnce(() => new Promise<GoogleAccountStatus>((resolve) => {
+            finishInitial = resolve;
+        })).mockResolvedValue(choice),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
+        SetGoogleDecisionSync: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'fixture' }),
+        SyncGoogleDecisions: vi.fn().mockResolvedValue({ enabled: true, name: 'fixture', last_sync: modified_time, conflicts: 1 }),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    listeners.get('google-sync-setup')!();
+    finishInitial(connected);
+    // The first status request was already in flight when startup discovery finished.
+    await vi.waitFor(() => expect(button('[data-sync-targets] button')?.textContent).toBe('fixture'));
+    const choices = panel.querySelector<HTMLElement>('[data-sync-choice]')!;
+    expect(choices.textContent).toContain('最終更新');
+    expect(choices.textContent).toContain('名前がわからない同期先');
+    expect(panel.querySelector<HTMLDetailsElement>('[data-sync-details]')!.open).toBe(false);
+    expect(panel.querySelector('[data-sync-manual] input')).not.toBeNull();
+    button('[data-sync-targets] button').click();
+    await vi.waitFor(() => expect(panel.querySelector('[data-sync-status]')!.textContent).toContain('競合 1件'));
+    expect(api.SetGoogleDecisionSync).toHaveBeenCalledWith('fixture', true);
+    expect(api.SyncGoogleDecisions).toHaveBeenCalledOnce();
+    expect(choices.hidden).toBe(true);
+});
+
+it('stops, resumes and syncs a linked workspace using its saved name', async () => {
+    let sync: GoogleSyncStatus = { ...off, name: 'main', enabled: true };
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue(connected),
+        GoogleDecisionSyncStatus: vi.fn(async () => sync),
+        SetGoogleDecisionSync: vi.fn(async (_name: string, enabled: boolean) => {
+            sync = { ...sync, enabled };
+            return sync;
+        }),
+        SyncGoogleDecisions: vi.fn(async () => ({ ...sync, last_sync: '2026-12-01T10:00:00Z' })),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(button('[data-sync-stop]').hidden).toBe(false));
+    button('[data-sync-stop]').click();
+    await vi.waitFor(() => expect(button('[data-sync-resume]').hidden).toBe(false));
+    expect(api.SetGoogleDecisionSync).toHaveBeenCalledWith('main', false);
+    expect(button('[data-sync-now]').hidden).toBe(true);
+    button('[data-sync-resume]').click();
+    await vi.waitFor(() => expect(api.SyncGoogleDecisions).toHaveBeenCalledOnce());
+    expect(api.SetGoogleDecisionSync).toHaveBeenCalledWith('main', true);
+    await vi.waitFor(() => expect(panel.querySelector<HTMLElement>('[data-google-sync]')!.inert).toBe(false));
+    button('[data-sync-now]').click();
+    await vi.waitFor(() => expect(api.SyncGoogleDecisions).toHaveBeenCalledTimes(2));
 });
