@@ -11,6 +11,7 @@ import { ModalHost } from './components/modal-host';
 import { OverlayHost } from './components/overlay-host';
 import { ImageGallery } from './components/image-gallery';
 import { CsvGallery } from './components/csv-gallery';
+import { bindGoogleLogin } from './components/google-login';
 import { EphyReview } from './components/ephy-review';
 import { PostLab } from './components/post-lab';
 import { getWailsAppAPI, getWailsRuntimeAPI } from './api/wails-api';
@@ -56,6 +57,8 @@ export class App {
             ephyReview: null,
             postLab: null,
         };
+
+    private readonly googleLoginEvents = new AbortController();
 
     async init(): Promise<void> {
         console.log('Initializing Karte application...');
@@ -107,6 +110,8 @@ export class App {
         // コンポーネントの初期化
         this.components.topbar = new Topbar(this.api);
         this.components.topbar.init();
+        const googleLogin = document.querySelector<HTMLDetailsElement>('#googleLogin');
+        if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal);
 
         this.components.sidebar = new Sidebar(this.api);
         this.components.sidebar.init();
@@ -549,6 +554,7 @@ export class App {
     }
 
     destroy(): void {
+        this.googleLoginEvents.abort();
         // 最終的なログを保存
         if (this.api) {
             eventLogger.saveToBackend().catch(err => {

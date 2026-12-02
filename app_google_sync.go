@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"time"
 
 	"karte/internal/googlesync"
@@ -10,13 +12,51 @@ import (
 )
 
 func (a *App) GoogleAccountStatus() (googlesync.Status, error) {
-	return a.googleSession.Status()
+	status, err := a.googleSession.Status()
+	if err == nil && status.ClientStorage && !status.Connected && !status.ClientSaved && a.dataDir != "" {
+		_, markerErr := os.Stat(a.googleGuidePath())
+		status.ShowGuide = os.IsNotExist(markerErr)
+	}
+	return status, err
 }
 
 func (a *App) SignInGoogle() (googlesync.Status, error) {
-	return a.googleSession.SignIn(a.ctx, func(url string) {
+	status, err := a.googleSession.SignIn(a.ctx, func(url string) {
 		runtime.BrowserOpenURL(a.ctx, url)
 	})
+	if err == nil && a.dataDir != "" {
+		_ = a.DismissGoogleLoginGuide()
+	}
+	return status, err
+}
+
+func (a *App) SaveGoogleClientConfig(id, secret string) (googlesync.Status, error) {
+	if err := a.googleSession.SaveClientConfig(googlesync.Config{ClientID: id, ClientSecret: secret}); err != nil {
+		return googlesync.Status{}, err
+	}
+	return a.GoogleAccountStatus()
+}
+
+func (a *App) ClearGoogleClientConfig() (googlesync.Status, error) {
+	if err := a.googleSession.ClearClientConfig(); err != nil {
+		return googlesync.Status{}, err
+	}
+	return a.GoogleAccountStatus()
+}
+
+func (a *App) googleGuidePath() string {
+	return filepath.Join(a.dataDir, ".mdsys", "google-guide-seen")
+}
+
+func (a *App) DismissGoogleLoginGuide() error {
+	if a.dataDir == "" {
+		return os.ErrNotExist
+	}
+	path := a.googleGuidePath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, nil, 0o600)
 }
 
 func (a *App) SignOutGoogle() error {

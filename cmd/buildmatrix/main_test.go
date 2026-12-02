@@ -107,3 +107,13 @@ func TestSignAndVerifyMCPBinaryRequiresExecutable(t *testing.T) {
 		t.Fatal("missing MCP executable was accepted")
 	}
 }
+
+func TestGoogleLinkFlags(t *testing.T) {
+	if got := googleLinkFlags(" ", ""); got != "" {
+		t.Fatalf("empty values produced flags: %q", got)
+	}
+	want := "-X karte/internal/googlesync.defaultClientID=base64:aWQgInRlc3Qi -X karte/internal/googlesync.defaultClientSecret=base64:c3ludGhldGlj"
+	if got := googleLinkFlags(`id "test"`, "synthetic"); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

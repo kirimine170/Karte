@@ -1,3 +1,4 @@
+import { openGoogleSetup } from './google-login';
 import { BaseComponent } from './component-base';
 import { DecisionLog } from './decision-log';
 import { getWailsRuntimeAPI } from '../api/wails-api';
@@ -36,6 +37,7 @@ export class EphyReview extends BaseComponent {
     init(): void {
         this.openButton = document.getElementById('ephyReviewBtn') as HTMLButtonElement | null;
         this.modal = document.getElementById('ephyReviewModal');
+        document.addEventListener(openGoogleSetup, () => this.close(), { signal: this.decisionEvents.signal });
         this.proposalSelect = document.getElementById('ephyProposalSelect') as HTMLSelectElement | null;
         this.metadata = document.getElementById('ephyProposalMetadata');
         this.errors = document.getElementById('ephyProposalErrors');

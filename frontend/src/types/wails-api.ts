@@ -16,6 +16,11 @@ export interface DecisionRecord {
 export interface GoogleAccountStatus {
     connected: boolean;
     email?: string;
+    configured: boolean;
+    clientStorage: boolean;
+    clientSaved?: boolean;
+    showGuide: boolean;
+    accountError?: string;
 }
 
 export interface GoogleSyncStatus {
@@ -304,6 +309,9 @@ export interface WailsAppAPI {
     ListDecisionLog(): Promise<DecisionRecord[]>;
     ExportDecisionLog(recipient: string): Promise<boolean>;
     GoogleAccountStatus(): Promise<GoogleAccountStatus>;
+    SaveGoogleClientConfig(id: string, secret: string): Promise<GoogleAccountStatus>;
+    ClearGoogleClientConfig(): Promise<GoogleAccountStatus>;
+    DismissGoogleLoginGuide(): Promise<void>;
     SignInGoogle(): Promise<GoogleAccountStatus>;
     SignOutGoogle(): Promise<void>;
     GoogleDecisionSyncStatus(): Promise<GoogleSyncStatus>;

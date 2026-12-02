@@ -369,6 +369,52 @@
     gap: 12px;
   }
 
+  .bar:has(.google-login[open]) {
+    position: relative;
+    z-index: 101;
+  }
+
+  .google-login {
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .google-login-panel {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(20rem, 75vw);
+    padding: 12px;
+    border: 1px solid var(--border-subtle-color);
+    border-radius: 8px;
+    background: var(--backgroundcolor);
+    box-shadow: 0 6px 20px #0003;
+    color: var(--color-text-body);
+  }
+
+  .google-login-panel p {
+    margin: 0 0 8px;
+  }
+
+  .google-login-panel p:empty {
+    margin: 0;
+  }
+
+  .google-login-panel [data-google-guide] {
+    margin-bottom: 10px;
+  }
+
+  .google-login-panel form,
+  .google-login-panel label {
+    display: grid;
+    gap: 6px;
+  }
+
+  .google-login-panel [hidden] {
+    display: none;
+  }
+
   .logo {
     font-size: 20px;
     font-weight: 700;

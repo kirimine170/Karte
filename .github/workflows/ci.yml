@@ -217,7 +217,27 @@ jobs:
             exit 1
           fi
 
+      - name: Check Google client settings
+        env:
+          KARTE_GOOGLE_CLIENT_ID: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.KARTE_GOOGLE_CLIENT_ID || '' }}
+          KARTE_GOOGLE_CLIENT_SECRET: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.KARTE_GOOGLE_CLIENT_SECRET || '' }}
+        run: |
+          if [ -n "$KARTE_GOOGLE_CLIENT_ID" ] && [ -n "$KARTE_GOOGLE_CLIENT_SECRET" ]; then
+            echo "Google client settings are present"
+          else
+            echo "Google client settings are missing"
+            case "${{ github.ref }}" in
+              refs/heads/main) exit 1 ;;
+            esac
+            if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+              exit 1
+            fi
+          fi
+
       - name: Build application
+        env:
+          KARTE_GOOGLE_CLIENT_ID: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.KARTE_GOOGLE_CLIENT_ID || '' }}
+          KARTE_GOOGLE_CLIENT_SECRET: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && secrets.KARTE_GOOGLE_CLIENT_SECRET || '' }}
         run: go run ./cmd/buildmatrix --targets ${{ matrix.target }} --clean
 
       - name: Verify MCP executable in artifact

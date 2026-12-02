@@ -1,3 +1,4 @@
+import { googleAccountChanged, openGoogleSetup } from './google-login';
 import type { DecisionRecord, GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 
 const statusLabels: Record<DecisionRecord['status'], string> = {
@@ -74,11 +75,16 @@ export class DecisionLog {
         const status = panel.querySelector<HTMLElement>('[data-google-status]')!;
         const signIn = panel.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
         const signOut = panel.querySelector<HTMLButtonElement>('[data-google-sign-out]')!;
+        const edit = panel.querySelector<HTMLButtonElement>('[data-google-edit]')!;
         const syncPanel = panel.querySelector<HTMLFormElement>('#decisionGoogleSync')!;
         const refreshSync = this.bindGoogleSync(syncPanel, signal);
+        let needsSetup = false;
         const render = (value: GoogleAccountStatus) => {
-            status.textContent = value.connected ? value.email || 'ログイン済み' : '未ログイン';
+            needsSetup = !value.configured || !value.clientStorage;
+            signIn.textContent = needsSetup ? 'Googleログインの設定を開く' : 'Googleでログイン';
+            status.textContent = value.accountError || (value.connected ? value.email || 'ログイン済み' : '未ログイン');
             signIn.hidden = value.connected;
+            edit.hidden = value.connected || !value.clientStorage || !value.configured;
             signOut.hidden = !value.connected;
             syncPanel.hidden = !value.connected;
             if (value.connected) void refreshSync();
@@ -93,13 +99,29 @@ export class DecisionLog {
                 signIn.disabled = signOut.disabled = false;
             }
         };
-        panel.addEventListener('toggle', () => {
+        const refresh = () => {
             if (panel.open && !signIn.disabled) void run(() => this.api.GoogleAccountStatus());
+        };
+        panel.addEventListener('toggle', refresh, { signal });
+        document.addEventListener(googleAccountChanged, refresh, { signal });
+        const openSetup = () => document.dispatchEvent(new Event(openGoogleSetup));
+        edit.addEventListener('click', openSetup, { signal });
+        signIn.addEventListener('click', () => {
+            if (needsSetup) {
+                openSetup();
+                return;
+            }
+            void run(async () => {
+                const value = await this.api.SignInGoogle();
+                document.dispatchEvent(new Event(googleAccountChanged));
+                return value;
+            });
         }, { signal });
-        signIn.addEventListener('click', () => void run(() => this.api.SignInGoogle()), { signal });
         signOut.addEventListener('click', () => void run(async () => {
             await this.api.SignOutGoogle();
-            return { connected: false };
+            const value = await this.api.GoogleAccountStatus();
+            document.dispatchEvent(new Event(googleAccountChanged));
+            return value;
         }), { signal });
     }
 

@@ -35,8 +35,13 @@ type Config struct {
 }
 
 type Status struct {
-	Connected bool   `json:"connected"`
-	Email     string `json:"email,omitempty"`
+	Connected     bool   `json:"connected"`
+	Email         string `json:"email,omitempty"`
+	Configured    bool   `json:"configured"`
+	ClientSaved   bool   `json:"clientSaved"`
+	ClientStorage bool   `json:"clientStorage"`
+	ShowGuide     bool   `json:"showGuide"`
+	AccountError  string `json:"accountError,omitempty"`
 }
 
 type credential struct {
@@ -56,7 +61,11 @@ type credentialStore interface {
 
 type Session struct {
 	mu                    sync.Mutex
+	signInMu              sync.Mutex
 	config                Config
+	clientSaved           bool
+	clientStore           credentialStore
+	clientStorage         bool
 	store                 credentialStore
 	client                *http.Client
 	authorizationEndpoint string
@@ -77,7 +86,7 @@ func NewSession(config Config) *Session {
 
 func (s *Session) read() (credential, error) {
 	raw, err := s.store.load()
-	if errors.Is(err, errMissingCredential) {
+	if errors.Is(err, errMissingCredential) || errors.Is(err, errOSCredentialUnavailable) {
 		return credential{}, ErrSignedOut
 	}
 	if err != nil {
@@ -105,14 +114,21 @@ func (s *Session) save(value credential) error {
 func (s *Session) Status() (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	status := s.status()
 	value, err := s.read()
 	if errors.Is(err, ErrSignedOut) {
-		return Status{}, nil
+		return status, nil
 	}
 	if err != nil {
-		return Status{}, err
+		status.AccountError = err.Error()
+		return status, nil
 	}
-	return Status{Connected: true, Email: value.Email}, nil
+	status.Connected, status.Email = true, value.Email
+	return status, nil
+}
+
+func (s *Session) status() Status {
+	return Status{Configured: s.config.ready(), ClientSaved: s.clientSaved, ClientStorage: s.clientStorage}
 }
 
 func (s *Session) SignOut() error {
@@ -125,10 +141,14 @@ func (s *Session) SignOut() error {
 }
 
 func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status, error) {
+	if !s.signInMu.TryLock() {
+		return Status{}, errors.New("Googleログインを開始しています．ブラウザーを確認してください．")
+	}
+	defer s.signInMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.config.ClientID == "" || s.config.ClientSecret == "" {
-		return Status{}, fmt.Errorf("KarteのGoogle OAuthクライアントが設定されていません")
+	if !s.config.ready() {
+		return s.status(), ErrClientSetup
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -206,7 +226,9 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 	if err := s.save(value); err != nil {
 		return Status{}, err
 	}
-	return Status{Connected: true, Email: value.Email}, nil
+	status := s.status()
+	status.Connected, status.Email = true, value.Email
+	return status, nil
 }
 
 func (s *Session) authorization(ctx context.Context) (credential, error) {
