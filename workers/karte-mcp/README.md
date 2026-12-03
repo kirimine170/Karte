@@ -65,3 +65,5 @@ UPDATE_WORKER_GOLDEN=1 go test -run '^TestWorkerParity$' ./internal/contextcore/
 | `DRIVE_ID` | 共有ドライブの ID |
 | `DRIVE_ROOT_FOLDER_ID` | 共有ドライブにある `M1-test` フォルダの ID。このフォルダが `content/` に当たります |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Drive 用サービスアカウントの JSON を入れる Worker secret |
+| `DRIVE_AUTH` | 未設定または `service_account` で今までどおりサービスアカウントを使う．`user_oauth` のときだけ，しずくの OAuth 更新トークンで同じ共有フォルダを触る |
+| `GOOGLE_DRIVE_REFRESH_TOKEN` | `DRIVE_AUTH=user_oauth` のときだけ使う Worker secret．本番ではまだ置かない |

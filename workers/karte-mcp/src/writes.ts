@@ -1,6 +1,6 @@
 import { stringify } from "yaml";
 import { Budget, DriveError, folderMime, maxDownloadBytes, type DriveAccess, type DriveFile } from "./drive/access";
-import { ServiceAccountDrive } from "./drive/service-account";
+import { connectDrive } from "./drive/connect";
 import { resolve, type Grant } from "./policy";
 import { decode, encode, lower, normalize, sha256, strings, trim, type Env } from "./shared";
 import { documentWrites, excludedDocument, frontmatter } from "./sync/document";
@@ -137,7 +137,7 @@ export async function save(
 
   const { DB: db, DRIVE_ROOT_FOLDER_ID: root } = env;
   const budget = new Budget(AbortSignal.timeout(60_000));
-  const drive = new ServiceAccountDrive(env, budget);
+  const drive = connectDrive(env, budget);
   const lease = crypto.randomUUID();
   const time = Date.now();
   // Share the writer lease with sync so neither can commit a stale index entry.
