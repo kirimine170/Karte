@@ -56,6 +56,13 @@ function generateConfig() {
     }
     generated.routes = [{ pattern: domain, custom_domain: true }];
   }
+  const driveAuth = process.env.KARTE_DRIVE_AUTH;
+  if (driveAuth) {
+    if (driveAuth !== "service_account" && driveAuth !== "user_oauth") {
+      throw new Error("Invalid KARTE_DRIVE_AUTH");
+    }
+    generated.vars.DRIVE_AUTH = driveAuth;
+  }
   generated.vars.WEB_HOST = domain ?? "";
   generated.vars.WEB_ALLOWED_EMAILS = allowedList("KARTE_WEB_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_DOMAINS = allowedList("KARTE_WEB_ALLOWED_DOMAINS", validHostname);
