@@ -143,7 +143,8 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 	if err != nil {
 		return err
 	}
-	parent := path.Dir(name)
+	native := filepath.FromSlash(name)
+	parent := filepath.Dir(native)
 	if err := w.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -151,13 +152,15 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 	if _, e := rand.Read(nonce); e != nil {
 		return e
 	}
-	temp := path.Join(parent, ".karte-write-"+hex.EncodeToString(nonce))
+	// Temporary names follow the OS separator so OpenFile can see the directory
+	// created by MkdirAll on Windows. The final name stays slash-separated.
+	temp := filepath.Join(parent, ".karte-write-"+hex.EncodeToString(nonce))
 	f, err := w.root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
 		return err
 	}
 	defer w.root.Remove(temp)
-	if err = preparePermissions(w.root, temp, name, perm); err != nil {
+	if err = preparePermissions(w.root, temp, native, perm); err != nil {
 		f.Close()
 		return err
 	}
@@ -185,7 +188,15 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 		return ErrConflict
 	}
 	if err = w.root.Rename(temp, name); err != nil {
-		return err
+		// Windows cannot always replace an existing file in one Rename.
+		if _, statErr := w.root.Lstat(name); statErr == nil {
+			if rmErr := w.root.Remove(name); rmErr == nil {
+				err = w.root.Rename(temp, name)
+			}
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return syncDirectory(w.root, parent)
 }
