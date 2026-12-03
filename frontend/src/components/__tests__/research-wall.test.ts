@@ -168,3 +168,12 @@ it('does not apply an older hydration after a newer board snapshot loads', async
     expect(boards().length).toBe(afterNewer);
     expect(boards().at(-1)?.value?.title).toBe('新しい更新');
 });
+
+it('shows a newly opened board even if the previous board is dirty', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    message('dirty', true);
+    vi.mocked(api.LoadResearchResource).mockClear();
+    const newer = {...structuredClone(original), path:'content/newer.board.md', title:'別のボード'};
+    useBoardStore.getState().setBoard(newer);
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+});

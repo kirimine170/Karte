@@ -40,6 +40,7 @@ export class ResearchWall {
             this.documents.set(state.board.path, state.board);
             if (state.board.path !== this.sessionPath) {
                 this.sessionPath = state.board.path;
+                this.dirty = false;
                 if (this.ready) void this.sendBoard(state.board);
             } else if (this.ready && !this.dirty) {
                 void this.sendBoard(state.board);
