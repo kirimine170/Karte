@@ -2,7 +2,9 @@ import { applyD1Migrations, type D1Migration, reset, SELF } from "cloudflare:tes
 import { env as bindings } from "cloudflare:workers";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile } from "../src/drive/access";
+import { connectDrive } from "../src/drive/connect";
 import { assertion, ServiceAccountDrive } from "../src/drive/service-account";
+import { UserOAuthDrive } from "../src/drive/user-oauth";
 import worker from "../src/index";
 import { mcp } from "../src/mcp";
 import { decode, encode, sha256, type Env } from "../src/shared";
@@ -401,6 +403,57 @@ test("uses a cached token and validates shared Drive requests and media ranges",
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("connectDrive keeps the service account unless user_oauth is set", () => {
+  expect(connectDrive(env, new Budget())).toBeInstanceOf(ServiceAccountDrive);
+  expect(connectDrive({ ...env, DRIVE_AUTH: "service_account" }, new Budget())).toBeInstanceOf(ServiceAccountDrive);
+  expect(connectDrive({
+    ...env, DRIVE_AUTH: "user_oauth",
+    GOOGLE_OAUTH_CLIENT_ID: "client", GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+    GOOGLE_DRIVE_REFRESH_TOKEN: "user-refresh",
+  }, new Budget())).toBeInstanceOf(UserOAuthDrive);
+  expect(() => connectDrive({ ...env, DRIVE_AUTH: "other" }, new Budget()))
+    .toThrow(/DRIVE_AUTH must be service_account or user_oauth/);
+});
+
+test("user_oauth refreshes a user token and does not use the service account cache", async () => {
+  await env.DB.prepare("INSERT INTO drive_token VALUES (1, ?, ?)").bind("stale-service-account", Date.now() / 1000 + 3600).run();
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    const request = new Request(url, init);
+    const parsed = new URL(request.url);
+    if (parsed.origin === "https://oauth2.googleapis.com") {
+      const params = new URLSearchParams(await request.text());
+      expect(params.get("grant_type")).toBe("refresh_token");
+      expect(params.get("refresh_token")).toBe("user-refresh");
+      expect(params.get("client_id")).toBe("client");
+      expect(params.get("client_secret")).toBe("secret");
+      return Response.json({ access_token: "user-access", expires_in: 3600 });
+    }
+    expect(request.headers.get("Authorization")).toBe("Bearer user-access");
+    expect(parsed.searchParams.get("driveId")).toBe("synthetic-drive");
+    return Response.json({ files: [] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const drive = connectDrive({
+      ...env, DRIVE_ID: "synthetic-drive", DRIVE_AUTH: "user_oauth",
+      GOOGLE_OAUTH_CLIENT_ID: "client", GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+      GOOGLE_DRIVE_REFRESH_TOKEN: "user-refresh",
+    }, new Budget());
+    expect(await drive.children("folder")).toEqual({ files: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("user_oauth rejects a missing refresh token", async () => {
+  const drive = connectDrive({
+    ...env, DRIVE_AUTH: "user_oauth",
+    GOOGLE_OAUTH_CLIENT_ID: "client", GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+  }, new Budget());
+  await expect(drive.children("folder")).rejects.toThrow(/GOOGLE_DRIVE_REFRESH_TOKEN/);
 });
 
 test("returns field errors and audits rejected tool calls", async () => {

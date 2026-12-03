@@ -6,6 +6,8 @@ export interface Env {
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_OAUTH_CLIENT_ID?: string;
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  GOOGLE_DRIVE_REFRESH_TOKEN?: string;
+  DRIVE_AUTH?: string;
   WEB_SESSION_SECRET?: string;
   WEB_HOST?: string;
   WEB_ALLOWED_EMAILS?: string;
