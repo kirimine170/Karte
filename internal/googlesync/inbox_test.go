@@ -34,6 +34,7 @@ func TestSyncWorkspaceInbox(t *testing.T) {
 	hidden := false
 	failPrefix := ""
 	requests := 0
+	downloads := 0
 	var listed []string
 	client := &http.Client{Transport: inboxTestTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
@@ -102,11 +103,19 @@ func TestSyncWorkspaceInbox(t *testing.T) {
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"files": matches})
+		case r.Method == http.MethodDelete:
+			id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
+			if files[id] == nil {
+				t.Fatalf("unexpected delete: %s", r.URL)
+			}
+			delete(files, id)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
 			if files[id] == nil || r.URL.Query().Get("alt") != "media" {
 				t.Fatalf("unexpected download: %s", r.URL)
 			}
+			downloads++
 			_, _ = w.Write(files[id])
 		}
 		return w.Result(), nil
@@ -212,10 +221,9 @@ func TestSyncWorkspaceInbox(t *testing.T) {
 	}
 	sync(b)
 	hidden = false
-	before := len(files)
 	sync(a)
-	if len(files) != before+1 {
-		t.Fatal("expected a snapshot combining both uploads")
+	if len(files) != 1 {
+		t.Fatalf("expected superseded snapshots to be removed, got %d", len(files))
 	}
 	check(a, id, false, false, "restored")
 	sync(b)
@@ -223,8 +231,27 @@ func TestSyncWorkspaceInbox(t *testing.T) {
 	receive(b, "only-on-a")
 	sync(b)
 	check(b, other, true, false, "read")
-	if len(files) != before+1 {
+	if len(files) != 1 {
 		t.Fatal("sync uploaded an already available snapshot")
+	}
+
+	copied := device()
+	dest := filepath.Join(copied.Root, filepath.Dir(path))
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(a.Root, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied.Root, path), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeDownloads := downloads
+	sync(copied)
+	check(copied, other, true, false, "read")
+	if downloads != beforeDownloads+1 {
+		t.Fatalf("compacted sync downloaded %d snapshots", downloads-beforeDownloads)
 	}
 
 	listed = nil
@@ -235,7 +262,7 @@ func TestSyncWorkspaceInbox(t *testing.T) {
 	failPrefix = prefix
 	sync(a)
 
-	before = requests
+	before := requests
 	for _, s := range []*Session{newSession(""), newSession("other-account")} {
 		if _, err := s.SyncWorkspace(ctx, a.Root); err == nil {
 			t.Fatal("unexpected successful sync without the linked account")

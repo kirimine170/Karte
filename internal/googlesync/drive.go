@@ -238,6 +238,11 @@ func (d driveStore) createFile(ctx context.Context, id string, properties map[st
 	return err
 }
 
+func (d driveStore) deleteFile(ctx context.Context, id string) error {
+	_, err := d.request(ctx, http.MethodDelete, d.filesURL+"/"+url.PathEscape(id), "", nil)
+	return err
+}
+
 func (d driveStore) request(ctx context.Context, method, endpoint, contentType string, body io.Reader) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {

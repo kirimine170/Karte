@@ -15,6 +15,7 @@ const inboxStatePrefix = "karte-inbox-state-v1-"
 func syncInboxState(ctx context.Context, root string, drive driveStore) error {
 	remote := make(inbox.SyncStates)
 	seen := make(map[string]bool)
+	var listed []driveFile
 	err := drive.listFiles(ctx, drive.prefix, func(file driveFile) error {
 		id, ok := strings.CutPrefix(file.Name, drive.prefix)
 		if !ok {
@@ -23,8 +24,16 @@ func syncInboxState(ctx context.Context, root string, drive driveStore) error {
 		if !revisionIDPattern.MatchString(id) || file.ID == "" {
 			return fmt.Errorf("受信箱の同期ファイル名が不正です")
 		}
+		listed = append(listed, file)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, file := range listed {
+		id := strings.TrimPrefix(file.Name, drive.prefix)
 		if seen[id] {
-			return nil
+			continue
 		}
 		raw, err := drive.readFile(ctx, file.ID)
 		if err != nil {
@@ -36,10 +45,6 @@ func syncInboxState(ctx context.Context, root string, drive driveStore) error {
 		}
 		remote.Merge(snapshot)
 		seen[id] = true
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	merged, err := (inbox.Store{Root: root}).MergeSyncState(remote)
 	if err != nil || len(merged) == 0 {
@@ -53,8 +58,18 @@ func syncInboxState(ctx context.Context, root string, drive driveStore) error {
 		return fmt.Errorf("受信箱の状態が同期ファイルの上限を超えています")
 	}
 	id := canonical.Hash(raw)
-	if seen[id] {
-		return nil
+	if !seen[id] {
+		if err := drive.createFile(ctx, id, nil, raw); err != nil {
+			return err
+		}
 	}
-	return drive.createFile(ctx, id, nil, raw)
+	for _, file := range listed {
+		if strings.TrimPrefix(file.Name, drive.prefix) == id {
+			continue
+		}
+		if err := drive.deleteFile(ctx, file.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

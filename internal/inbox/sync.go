@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"os"
 	"time"
 
 	"karte/internal/canonical"
@@ -67,6 +68,9 @@ func (s Store) MergeSyncState(remote SyncStates) (SyncStates, error) {
 		if err != nil {
 			return err
 		}
+		if err := registerExisting(w, all); err != nil {
+			return err
+		}
 		for id, events := range all {
 			local := operationState(events)
 			merged.mergeItem(id, local)
@@ -111,4 +115,52 @@ func syncEvent(at time.Time, value bool, on, off string) Event {
 		kind = on
 	}
 	return Event{Type: kind, At: at, Actor: "google-sync"}
+}
+
+func registerExisting(w *canonical.Writer, all map[string][]Event) error {
+	months, err := w.Entries(Directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, month := range months {
+		if !month.IsDir() {
+			continue
+		}
+		items, err := w.Entries(Directory + "/" + month.Name())
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			id := item.Name()
+			if !item.IsDir() || !validID(id) || len(all[id]) > 0 {
+				continue
+			}
+			path := Directory + "/" + month.Name() + "/" + id + "/message.md"
+			raw, err := w.Read(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			decoded, err := decodeItem(id, path, raw)
+			if err != nil {
+				continue
+			}
+			digest := canonical.Hash(raw)
+			at := decoded.ReceivedAt.UTC()
+			if at.IsZero() {
+				at = time.Now().UTC()
+			}
+			event := Event{Type: "received", At: at, Actor: decoded.From.ID, After: digest, Path: path}
+			if err := appendEvents(w, id, nil, event); err != nil {
+				return err
+			}
+			all[id] = []Event{event}
+		}
+	}
+	return nil
 }
