@@ -60,6 +60,16 @@ function markdown(body: string): HTMLElement {
     return output;
 }
 
+function visibleBody(body: string): string {
+    const match = body.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
+    if (!match) return body;
+    const lines = match[1].split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'));
+    if (!lines.length || lines.some((line) => !/^[A-Za-z_][\w-]*[ \t]*:/.test(line) && !/^[ \t]/.test(line))) {
+        return body;
+    }
+    return body.slice(match[0].length);
+}
+
 function messageRow(item: InboxItem): Row {
     return {
         id: item.id, sender: item.from.id, subject: item.subject,
@@ -341,7 +351,7 @@ export class Inbox {
     }
 
     private renderDetail(row: Row, timeLabel: string, body: string, extra: string[], actions: HTMLElement): void {
-        const content = body.replace(/^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '');
+        const content = visibleBody(body);
         this.detail.replaceChildren(
             element('h2', row.subject),
             element('p', `差出人  ${row.sender || '不明'}`),

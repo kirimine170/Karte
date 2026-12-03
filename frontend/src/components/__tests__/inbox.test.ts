@@ -121,6 +121,16 @@ it('lists inbox summaries, counts unread messages and shows the sender and histo
     expect(api.MarkInboxRead).toHaveBeenLastCalledWith(letter.id, false);
 });
 
+it('keeps a body that starts with a markdown divider, not a document header', async () => {
+    current.body = '---\n\n大切な本文\n\n---\n\n続きの文';
+    toolbar.click();
+    item()!.click();
+    await vi.waitFor(() => expect(action('未読に戻す')).toBeDefined());
+    const text = panel.querySelector('[data-inbox-detail]')!.textContent ?? '';
+    expect(text).toContain('大切な本文');
+    expect(text).toContain('続きの文');
+});
+
 it.each(['inbox', 'trash'])('opens a message from %s in the editor', async (source) => {
     current.state.trashed = source === 'trash';
     openDocument.mockImplementation(() => {
