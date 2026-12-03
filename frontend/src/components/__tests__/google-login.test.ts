@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import html from '../../../index.html?raw';
 import { bindGoogleLogin } from '../google-login';
-import type { GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI } from '../../types/wails-api';
+import type { GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI, GoogleFolderTarget } from '../../types/wails-api';
 
 const pending = { connected: false, configured: false, clientStorage: true, showGuide: true };
 let events: AbortController;
@@ -62,6 +62,7 @@ it('saves the pasted client settings and enables sign-in immediately', async () 
         GoogleAccountStatus: vi.fn().mockResolvedValue({ ...pending, showGuide: false }),
         SaveGoogleClientConfig: vi.fn().mockResolvedValue(configured),
         SignInGoogle: vi.fn().mockResolvedValue({ ...connected, email: 'fixture@example.invalid', autoSync: { state: 'enabled', name: 'main' } }),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'main' }),
     };
     bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
@@ -87,6 +88,7 @@ it('saves the pasted client settings and enables sign-in immediately', async () 
 it('shows the current sync state in candidate review and links to the same settings', async () => {
     const api = {
         GoogleAccountStatus: vi.fn().mockResolvedValue(connected),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'main' }),
         ListDecisionLog: vi.fn().mockResolvedValue([]),
     };
@@ -167,6 +169,7 @@ it('refreshes after startup discovery and connects to the selected named target'
         GoogleAccountStatus: vi.fn().mockImplementationOnce(() => new Promise<GoogleAccountStatus>((resolve) => {
             finishInitial = resolve;
         })).mockResolvedValue(choice),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
         SetGoogleDecisionSync: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'fixture' }),
         SyncGoogleDecisions: vi.fn().mockResolvedValue({ enabled: true, name: 'fixture', last_sync: modified_time, conflicts: 1 }),
@@ -192,6 +195,7 @@ it('stops, resumes and syncs a linked workspace using its saved name', async () 
     let sync: GoogleSyncStatus = { ...off, name: 'main', enabled: true };
     const api = {
         GoogleAccountStatus: vi.fn().mockResolvedValue(connected),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn(async () => sync),
         SetGoogleDecisionSync: vi.fn(async (_name: string, enabled: boolean) => {
             sync = { ...sync, enabled };
@@ -224,6 +228,7 @@ it('offers retry after denial and lets the user confirm a second item separately
             .mockResolvedValueOnce(denied)
             .mockResolvedValueOnce({ ...denied, keychainDenied: false, clientConfigPending: true })
             .mockResolvedValueOnce(connected),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
     };
     bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
@@ -260,6 +265,7 @@ it('refreshes account status after a background keychain denial', async () => {
                 ...pending, configured: true, keychainDenied: true,
                 accountError: 'キーチェーンへのアクセスが許可されませんでした．',
             }),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ enabled: true, name: 'main', conflicts: 0 }),
     };
     bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
@@ -279,6 +285,7 @@ it('refreshes account status when the panel is opened', async () => {
                 ...pending, configured: true, keychainDenied: true,
                 accountError: 'キーチェーンへのアクセスが許可されませんでした．',
             }),
+        GoogleFolderTargets: vi.fn().mockResolvedValue([]),
         GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
     };
     bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
@@ -289,3 +296,48 @@ it('refreshes account status when the panel is opened', async () => {
     expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
 });
 
+
+it('adds a shared folder and lets the user sync, pause, resume, and remove it', async () => {
+    let folders: GoogleFolderTarget[] = [];
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue(connected),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
+        GoogleFolderTargets: vi.fn(async () => folders),
+        AddGoogleFolder: vi.fn(async () => {
+            folders = [{ name: 'team', folder_id: 'folder', enabled: true, conflicts: 0 }];
+        }),
+        SyncGoogleFolder: vi.fn(async () => {
+            folders = [{ ...folders[0], conflicts: 2, last_sync: '2026-12-01T09:00:00Z' }];
+        }),
+        SetGoogleFolderEnabled: vi.fn(async (_name: string, enabled: boolean) => {
+            folders = [{ ...folders[0], enabled }];
+        }),
+        RemoveGoogleFolder: vi.fn(async () => { folders = []; }),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    const form = panel.querySelector<HTMLFormElement>('[data-folder-add]')!;
+    const list = panel.querySelector('[data-folder-targets]')!;
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').disabled).toBe(false));
+    expect(list.textContent).toBe('');
+    (form.elements.namedItem('folderName') as HTMLInputElement).value = 'team';
+    (form.elements.namedItem('folderID') as HTMLInputElement).value = 'https://drive.google.com/drive/folders/folder';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(list.textContent).toContain('同期 オン'));
+    expect(api.AddGoogleFolder).toHaveBeenCalledWith('team', 'https://drive.google.com/drive/folders/folder');
+    button('[aria-label="teamの今すぐ同期"]').click();
+    await vi.waitFor(() => expect(list.textContent).toContain('競合 2件'));
+    expect(api.SyncGoogleFolder).toHaveBeenCalledWith('team');
+
+    button('[aria-label="teamの同期を止める"]').click();
+    await vi.waitFor(() => expect(list.textContent).toContain('同期 オフ'));
+    expect(api.SetGoogleFolderEnabled).toHaveBeenCalledWith('team', false);
+    button('[aria-label="teamの同期を再開"]').click();
+    await vi.waitFor(() => expect(list.textContent).toContain('同期 オン'));
+    expect(api.SetGoogleFolderEnabled).toHaveBeenCalledWith('team', true);
+    listeners.get('google-folder-sync')?.('Google Driveに接続できません');
+    await vi.waitFor(() => expect(panel.querySelector('[data-folder-error]')!.textContent).toContain('接続できません'));
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').disabled).toBe(false));
+    button('[aria-label="teamの一覧から外す"]').click();
+    await vi.waitFor(() => expect(list.textContent).toBe(''));
+    expect(api.RemoveGoogleFolder).toHaveBeenCalledWith('team');
+});

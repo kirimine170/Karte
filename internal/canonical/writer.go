@@ -231,3 +231,17 @@ func (w *Writer) Permissions(name string) (fs.FileMode, error) {
 	}
 	return info.Mode().Perm(), nil
 }
+
+// WithSubtree keeps file operations rooted in a checked directory while the
+// caller holds the workspace writer lock.
+func (w *Writer) WithSubtree(name string, fn func(*Writer) error) error {
+	if err := w.check(name); err != nil {
+		return err
+	}
+	root, err := w.root.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fn(&Writer{root: root})
+}

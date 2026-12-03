@@ -49,6 +49,7 @@ type Status struct {
 }
 
 type credential struct {
+	Scope        string    `json:"scope,omitempty"`
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token"`
 	ExpiresAt    time.Time `json:"expires_at"`
@@ -214,13 +215,23 @@ func (s *Session) SignOut() error {
 }
 
 func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status, error) {
+	return s.signIn(ctx, openBrowser, false)
+}
+
+func (s *Session) GrantFolderAccess(ctx context.Context, openBrowser func(string)) error {
+	_, err := s.signIn(ctx, openBrowser, true)
+	return err
+}
+
+func (s *Session) signIn(ctx context.Context, openBrowser func(string), incremental bool) (Status, error) {
 	if !s.signInMu.TryLock() {
 		return Status{}, errors.New("Googleログインを開始しています．ブラウザーを確認してください．")
 	}
 	defer s.signInMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.read(); errors.Is(err, ErrKeychainDenied) {
+	previous, err := s.read()
+	if errors.Is(err, ErrKeychainDenied) || (incremental && err != nil) {
 		return s.accountStatus(), err
 	}
 	if err := s.loadClientConfig(); err != nil {
@@ -272,6 +283,10 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
 		"access_type":    {"offline"}, "prompt": {"consent select_account"},
 	}
+	if incremental {
+		params.Set("include_granted_scopes", "true")
+		params.Set("scope", params.Get("scope")+" "+folderScope)
+	}
 	openBrowser(s.authorizationEndpoint + "?" + params.Encode())
 
 	var code string
@@ -286,7 +301,7 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 		"grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {redirect}, "code_verifier": {verifier},
 	})
-	if err != nil || value.RefreshToken == "" {
+	if err != nil {
 		return Status{}, fmt.Errorf("Googleのオフラインアクセスを許可できませんでした")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.profileEndpoint, nil)
@@ -300,6 +315,20 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 	}
 	if err := s.getJSON(request, &profile); err != nil || profile.Subject == "" {
 		return Status{}, fmt.Errorf("Googleアカウントを確認できません")
+	}
+	if incremental {
+		if profile.Subject != previous.Subject || value.ClientID != previous.ClientID {
+			return Status{}, errors.New("ログイン済みのGoogleアカウントを選んでください")
+		}
+		if !hasScope(value.Scope, folderScope) {
+			return Status{}, ErrFolderScope
+		}
+		if value.RefreshToken == "" {
+			value.RefreshToken = previous.RefreshToken
+		}
+	}
+	if value.RefreshToken == "" {
+		return Status{}, fmt.Errorf("Googleのオフラインアクセスを許可できませんでした")
 	}
 	value.Subject, value.Email = profile.Subject, profile.Email
 	if err := s.save(value); err != nil {
@@ -324,6 +353,9 @@ func (s *Session) authorization(ctx context.Context) (credential, error) {
 		return credential{}, err
 	}
 	fresh.Subject, fresh.Email = value.Subject, value.Email
+	if fresh.Scope == "" {
+		fresh.Scope = value.Scope
+	}
 	if fresh.RefreshToken == "" {
 		fresh.RefreshToken = value.RefreshToken
 	}
@@ -350,11 +382,11 @@ func (s *Session) exchange(ctx context.Context, params url.Values) (credential, 
 	if err := s.getJSON(request, &response); err != nil || response.AccessToken == "" || response.ExpiresIn <= 0 {
 		return credential{}, fmt.Errorf("Google認証を更新できません")
 	}
-	if response.Scope != "" && !strings.Contains(" "+response.Scope+" ", " "+driveScope+" ") {
+	if response.Scope != "" && !hasScope(response.Scope, driveScope) {
 		return credential{}, fmt.Errorf("Google Driveの同期権限が許可されていません")
 	}
 	return credential{
-		AccessToken: response.AccessToken, RefreshToken: response.RefreshToken,
+		AccessToken: response.AccessToken, RefreshToken: response.RefreshToken, Scope: response.Scope,
 		ClientID: s.config.ClientID, ExpiresAt: time.Now().Add(time.Duration(response.ExpiresIn) * time.Second),
 	}, nil
 }

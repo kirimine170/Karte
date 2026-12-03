@@ -145,7 +145,6 @@ func (a *App) autoEnableGoogleSync(ctx context.Context) *googlesync.AutoSyncResu
 	return &result
 }
 
-
 func (a *App) emitKeychainDenied(ctx context.Context) {
 	if status, _ := a.googleSession.Status(); status.KeychainDenied && ctx.Err() == nil {
 		runtime.EventsEmit(ctx, "google-account-status")
@@ -174,6 +173,9 @@ func (a *App) runGoogleDecisionSync(ctx context.Context) {
 				runtime.EventsEmit(ctx, "google-account-status")
 			} else if err == nil && status.Enabled && ctx.Err() == nil {
 				runtime.EventsEmit(ctx, "google-decision-sync", status)
+			}
+			if ctx.Err() == nil {
+				a.runGoogleFolders(ctx)
 			}
 		}
 		select {

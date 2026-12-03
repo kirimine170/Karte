@@ -248,3 +248,94 @@ func TestKeychainDenial(t *testing.T) {
 		t.Fatalf("retry after success: %+v, %d loads", status, vault.loads)
 	}
 }
+
+func TestIncrementalFolderAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope, subject string
+		wantAccess           bool
+	}{
+		{"granted", driveScope + " " + folderScope, "original", true},
+		{"personal only", driveScope, "original", false},
+		{"scope omitted", "", "original", false},
+		{"wrong account", driveScope + " " + folderScope, "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := NewSession(Config{ClientID: "client", ClientSecret: "secret"})
+			session.store = &testCredentials{}
+			old := credential{
+				ClientID: "client", Subject: "original", AccessToken: "personal", RefreshToken: "initial",
+				Scope: driveScope, ExpiresAt: time.Now().Add(time.Hour),
+			}
+			if err := session.save(old); err != nil {
+				t.Fatal(err)
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+				}
+				if r.Form.Get("grant_type") == "refresh_token" {
+					if r.Form.Get("refresh_token") != "combined" {
+						t.Error("did not refresh the combined grant")
+					}
+					fmt.Fprint(w, `{"access_token":"refreshed","expires_in":3600}`)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"scope": tc.scope, "expires_in": 3600, "access_token": "new", "refresh_token": "combined",
+				})
+			})
+			mux.HandleFunc("GET /profile", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]string{"sub": tc.subject})
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			session.tokenEndpoint, session.profileEndpoint = server.URL+"/token", server.URL+"/profile"
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, _, err := session.FolderAccess(ctx); !errors.Is(err, ErrFolderScope) {
+				t.Fatalf("personal scope enabled folder access: %v", err)
+			}
+			err := session.GrantFolderAccess(ctx, func(auth string) {
+				u, err := url.Parse(auth)
+				if err != nil {
+					t.Fatal(err)
+				}
+				query := u.Query()
+				if query.Get("include_granted_scopes") != "true" ||
+					!hasScope(query.Get("scope"), folderScope) || !hasScope(query.Get("scope"), driveScope) {
+					t.Fatalf("wrong incremental authorization parameters: %v", query)
+				}
+				callback := query.Get("redirect_uri") + "?" + url.Values{"code": {"test"}, "state": {query.Get("state")}}.Encode()
+				res, err := http.Get(callback)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+			})
+			if (err == nil) != tc.wantAccess {
+				t.Fatalf("incremental authorization: %v", err)
+			}
+			value, err := session.read()
+			if err != nil || value.Subject != old.Subject || !hasScope(value.Scope, driveScope) {
+				t.Fatalf("personal login was lost: %v", err)
+			}
+			if tc.wantAccess {
+				value.ExpiresAt = time.Now()
+				if err := session.save(value); err != nil {
+					t.Fatal(err)
+				}
+			} else if value.AccessToken != old.AccessToken {
+				t.Fatal("failed consent replaced the personal token")
+			}
+			drive, account, err := session.FolderAccess(ctx)
+			if tc.wantAccess {
+				if err != nil || drive == nil || account != accountHash(old) {
+					t.Fatalf("combined grant did not survive refresh: %v", err)
+				}
+			} else if !errors.Is(err, ErrFolderScope) || drive != nil {
+				t.Fatalf("folder access enabled without consent: %v", err)
+			}
+		})
+	}
+}

@@ -1,4 +1,4 @@
-import type { GoogleAccountStatus, GoogleSyncStatus, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
+import type { GoogleAccountStatus, GoogleFolderTarget, GoogleSyncStatus, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 
 export const openGoogleSetup = 'google-setup-open';
 export const googleAccountChanged = 'google-account-changed';
@@ -30,6 +30,10 @@ export function bindGoogleLogin(
     const details = sync.querySelector<HTMLDetailsElement>('[data-sync-details]')!;
     const manual = sync.querySelector<HTMLFormElement>('[data-sync-manual]')!;
     const name = manual.elements.namedItem('syncName') as HTMLInputElement;
+    const folderForm = sync.querySelector<HTMLFormElement>('[data-folder-add]')!;
+    const folderTargets = sync.querySelector<HTMLUListElement>('[data-folder-targets]')!;
+    const folderStatus = sync.querySelector<HTMLElement>('[data-folder-status]')!;
+    const folderError = sync.querySelector<HTMLElement>('[data-folder-error]')!;
     const form = panel.querySelector<HTMLFormElement>('[data-google-config]')!;
     const id = form.elements.namedItem('clientId') as HTMLInputElement;
     const secret = form.elements.namedItem('clientSecret') as HTMLInputElement;
@@ -42,6 +46,52 @@ export function bindGoogleLogin(
     let refreshPending = false;
     let shownAutoEnable = false;
     let skipOpenRefresh = false;
+    let renderedFolders = '';
+    let folderRefreshPending = false;
+
+    const renderFolders = (values: GoogleFolderTarget[]) => {
+        const next = JSON.stringify(values);
+        if (next === renderedFolders) return;
+        renderedFolders = next;
+        folderTargets.replaceChildren();
+        for (const target of values) {
+            const row = document.createElement('li');
+            const state = target.enabled ? '同期 オン' : '同期 オフ';
+            const last = target.last_sync ? new Date(target.last_sync).toLocaleString('ja-JP') : 'まだありません';
+            const label = document.createElement('p');
+            label.textContent = `${target.name} ／ ${state} ／ 最終同期 ${last} ／ 競合 ${target.conflicts}件`;
+            row.append(label);
+            if (target.error && target.enabled) {
+                const error = document.createElement('p');
+                error.textContent = target.error;
+                row.append(error);
+            }
+            const action = (text: string, operation: () => Promise<void>) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn';
+                button.textContent = text;
+                button.setAttribute('aria-label', `${target.name}の${text}`);
+                button.addEventListener('click', () => runFolder(operation));
+                row.append(button);
+            };
+            if (target.enabled) {
+                action('今すぐ同期', () => api.SyncGoogleFolder(target.name));
+            }
+            action(target.enabled ? '同期を止める' : '同期を再開',
+                () => api.SetGoogleFolderEnabled(target.name, !target.enabled));
+            action('一覧から外す', () => api.RemoveGoogleFolder(target.name));
+            folderTargets.append(row);
+        }
+    };
+
+    const refreshFolders = async () => {
+        try {
+            renderFolders(await api.GoogleFolderTargets());
+        } catch (error) {
+            folderError.textContent = String(error);
+        }
+    };
 
     const renderSync = (value: GoogleSyncStatus) => {
         syncValue = value;
@@ -112,7 +162,16 @@ export function bindGoogleLogin(
             : !value.clientStorage
                 ? 'このOSではGoogleログインの情報を安全に保存できません．'
                 : value.configured ? '未ログイン' : '');
-        if (value.connected) renderSync(await api.GoogleDecisionSyncStatus());
+        if (value.connected) {
+            await Promise.all([
+                api.GoogleDecisionSyncStatus().then(renderSync),
+                refreshFolders(),
+            ]);
+        } else {
+            renderFolders([]);
+            folderForm.reset();
+            folderError.textContent = '';
+        }
     };
     const run = async (operation: () => Promise<GoogleAccountStatus | void>, feedback = status) => {
         if (signIn.disabled) return;
@@ -129,9 +188,32 @@ export function bindGoogleLogin(
             if (refreshPending && !signal.aborted) {
                 refreshPending = false;
                 refresh();
+            } else if (folderRefreshPending && account?.connected && !signal.aborted) {
+                folderRefreshPending = false;
+                void run(refreshFolders, folderError);
             }
         }
     };
+
+    const runFolder = (operation: () => Promise<void>) => void run(async () => {
+        folderError.textContent = '';
+        try {
+            await operation();
+        } finally {
+            folderStatus.textContent = '';
+            await refreshFolders();
+        }
+    }, folderError);
+
+    folderForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const data = new FormData(folderForm);
+        runFolder(async () => {
+            folderStatus.textContent = 'アクセスの確認が出たら、ブラウザーで許可してください。';
+            await api.AddGoogleFolder(String(data.get('folderName')), String(data.get('folderID')));
+            folderForm.reset();
+        });
+    }, { signal });
 
     const refresh = () => {
         if (signIn.disabled) refreshPending = true;
@@ -166,10 +248,17 @@ export function bindGoogleLogin(
             void run(async () => renderSync(await api.GoogleDecisionSyncStatus()), syncError);
         }
     });
+    const stopFolders = runtime.EventsOn('google-folder-sync', (error: unknown) => {
+        if (!account?.connected) return;
+        if (typeof error === 'string') folderError.textContent = error;
+        if (signIn.disabled) folderRefreshPending = true;
+        else void run(refreshFolders, folderError);
+    });
     signal.addEventListener('abort', () => {
         stopSetup();
         stopAccount();
         stopUpdates();
+        stopFolders();
     }, { once: true });
 
     panel.hidden = false;
