@@ -62,7 +62,7 @@ function markdown(body: string): HTMLElement {
 
 function visibleBody(body: string): string {
     const match = body.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
-    if (!match) return body;
+    if (!match || match[1] === undefined) return body;
     const lines = match[1].split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'));
     if (!lines.length || lines.some((line) => !/^[A-Za-z_][\w-]*[ \t]*:/.test(line) && !/^[ \t]/.test(line))) {
         return body;
