@@ -150,12 +150,7 @@ func registerExisting(w *canonical.Writer, all map[string][]Event) error {
 			if err != nil {
 				continue
 			}
-			digest := canonical.Hash(raw)
-			at := decoded.ReceivedAt.UTC()
-			if at.IsZero() {
-				at = time.Now().UTC()
-			}
-			event := Event{Type: "received", At: at, Actor: decoded.From.ID, After: digest, Path: path}
+			event := receivedEvent(decoded, canonical.Hash(raw))
 			if err := appendEvents(w, id, nil, event); err != nil {
 				return err
 			}

@@ -175,7 +175,11 @@ export class App {
         this.components.ephyReview = new EphyReview(this.api);
         this.components.ephyReview.init();
         const review = this.components.ephyReview;
-        this.components.inbox = new Inbox(this.api, (id) => void review.open(id));
+        this.components.inbox = new Inbox(
+            this.api,
+            (id) => void review.open(id),
+            (path) => void this.components.sidebar?.openFile(path),
+        );
         this.components.inbox.init();
 
         this.components.postLab = new PostLab(this.api);

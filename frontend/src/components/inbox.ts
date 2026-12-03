@@ -14,7 +14,7 @@ interface Row {
 const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'short', timeStyle: 'short' });
 const eventLabels: Record<InboxEvent['type'], string> = {
     received: '受信', read: '既読にした', unread: '未読に戻した', trashed: 'ゴミ箱に移した',
-    restored: 'ゴミ箱から戻した', filed: 'ファイルした', returned: '受信箱に戻した',
+    restored: 'ゴミ箱から戻した', filed: 'ファイルした', returned: '受信箱に戻した', edited: '編集した',
 };
 const sensitivityLabels: Record<string, string> = {
     public: '公開', internal: '内部向け', confidential: '機密', restricted: '閲覧制限あり',
@@ -120,7 +120,11 @@ export class Inbox {
     private readonly error = this.panel.querySelector<HTMLElement>('[data-inbox-error]')!;
     private readonly folders = this.panel.querySelectorAll<HTMLButtonElement>('[data-folder]');
 
-    constructor(private readonly api: WailsAppAPI, private readonly openReview: (id?: string) => void) {}
+    constructor(
+        private readonly api: WailsAppAPI,
+        private readonly openReview: (id?: string) => void,
+        private readonly openDocument: (path: string) => void,
+    ) {}
 
     init(): void {
         const { signal } = this.events;
@@ -308,6 +312,23 @@ export class Inbox {
         }
     }
 
+    private editMessage(item: InboxItem, selection: number): void {
+        if (this.change || !this.isSelected(selection)) return;
+        const open = () => {
+            if (!this.isSelected(selection)) return;
+            this.panel.close();
+            this.openDocument(item.path);
+        };
+        if (this.folder === 'inbox' && !item.state.read && !item.state.trashed) {
+            void this.changeItem(selection, async () => {
+                await this.api.MarkInboxRead(item.id, true);
+                open();
+            });
+        } else {
+            open();
+        }
+    }
+
     private showMessage(item: InboxItem): void {
         const { id, state, metadata } = item;
         const selection = this.selection;
@@ -316,6 +337,7 @@ export class Inbox {
             : button('ゴミ箱に移す', () => void this.changeItem(selection, () => this.api.TrashInboxItem(id)));
         const actions = element('div');
         actions.className = 'inbox-actions';
+        actions.append(button('Karteで編集', () => this.editMessage(item, selection)));
         if (!state.trashed) {
             actions.append(button(state.read ? '未読に戻す' : '既読にする',
                 () => void this.changeItem(selection, () => this.api.MarkInboxRead(id, !state.read), id)));

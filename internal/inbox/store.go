@@ -30,6 +30,15 @@ func IsPath(path string) bool {
 	return path == Directory || strings.HasPrefix(path, Directory+"/")
 }
 
+func IsMessagePath(path string) bool {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	if !IsPath(path) || len(parts) != 5 || !validID(parts[3]) || parts[4] != "message.md" {
+		return false
+	}
+	_, err := time.Parse("2006-01", parts[2])
+	return err == nil
+}
+
 func IsStoragePath(path string) bool {
 	path = strings.ToLower(filepath.ToSlash(path))
 	return IsPath(path) || path == storage || strings.HasPrefix(path, storage+"/")
@@ -252,7 +261,13 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 		if err != nil {
 			return "", "", "", err
 		}
-		if digest == nil || *digest != events[0].After {
+		lastHash := events[0].After
+		for _, event := range events[1:] {
+			if event.Type == "edited" {
+				lastHash = event.After
+			}
+		}
+		if digest == nil || *digest != lastHash {
 			return "", "", "", canonical.ErrConflict
 		}
 		if err := syncState(w); err != nil {
@@ -349,10 +364,22 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	return id, path, digest, syncState(w)
 }
 
+func splitMessage(content string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(content, "---\n")
+	if !ok {
+		return "", content, false
+	}
+	header, body, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
+		return "", content, false
+	}
+	return header, body, true
+}
+
 func decodeItem(id, path string, raw []byte) (Item, error) {
 	item := Item{ID: id, Path: path}
-	header, body, ok := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
-	if !ok || !bytes.HasPrefix(raw, []byte("---\n")) {
+	header, body, ok := splitMessage(string(raw))
+	if !ok {
 		return item, fmt.Errorf("invalid inbox message")
 	}
 	var fields struct {

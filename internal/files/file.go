@@ -78,6 +78,11 @@ func (s Service) LoadFile(path string) (string, error) {
 		if err != nil {
 			return err
 		}
+		if inbox.IsMessagePath(relative) {
+			data, err := w.Read(relative)
+			contentStr = string(data)
+			return err
+		}
 		service, err := ephyrecordsv2.New(s.DataDir, s.EphyConfigRoot)
 		if err != nil {
 			return err
@@ -135,7 +140,17 @@ func (s Service) SaveFile(path, content string, assets []string, beforeReplace f
 		return err
 	}
 	if inbox.IsPath(path) || inbox.IsPath(relative) {
-		return fmt.Errorf("受信箱の文書は編集できません")
+		if !inbox.IsMessagePath(path) || filepath.ToSlash(relative) != path {
+			return fmt.Errorf("受信箱の文書は編集できません")
+		}
+		err := canonical.WithWriter(s.DataDir, func(w *canonical.Writer) error {
+			w.BeforeReplace = beforeReplace
+			return inbox.SaveMessage(w, relative, content)
+		})
+		if err == nil && s.FileChanged != nil {
+			s.FileChanged(path)
+		}
+		return err
 	}
 	var oldHash, newHash string
 	managed := false

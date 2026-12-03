@@ -5,7 +5,7 @@ import type { EphyInbox, EphyProposal, InboxItem, WailsAppAPI } from '../../type
 
 const timestamp = '2026-01-01T09:30:00Z';
 const letter: InboxItem = {
-    id: 'synthetic', path: 'content/inbox/synthetic.md',
+    id: 'synthetic', path: 'content/inbox/2026-01/synthetic/message.md',
     from: { id: 'テスト差出人', type: 'agent' },
     subject: 'テストのお知らせ', received_at: timestamp,
     state: { read: false, trashed: false, status: 'inbox', read_at: timestamp, trashed_at: timestamp, status_at: timestamp },
@@ -20,6 +20,7 @@ let toolbar: HTMLButtonElement;
 let current: InboxItem;
 let proposals: EphyProposal[];
 const openReview = vi.fn();
+const openDocument = vi.fn();
 
 function folder(name: string): void {
     panel.querySelector<HTMLButtonElement>(`[data-folder="${name}"]`)!.click();
@@ -78,8 +79,9 @@ beforeEach(() => {
     current = structuredClone(letter);
     proposals = [];
     openReview.mockClear();
+    openDocument.mockReset();
     api = mockApi();
-    inbox = new Inbox(api as unknown as WailsAppAPI, openReview);
+    inbox = new Inbox(api as unknown as WailsAppAPI, openReview, openDocument);
     inbox.init();
 });
 
@@ -114,6 +116,26 @@ it('lists inbox summaries, counts unread messages and shows the sender and histo
     action('未読に戻す')!.click();
     await vi.waitFor(() => expect(toolbar.getAttribute('aria-label')).toContain('未読 1件'));
     expect(api.MarkInboxRead).toHaveBeenLastCalledWith(letter.id, false);
+});
+
+it.each(['inbox', 'trash'])('opens a message from %s in the editor', async (source) => {
+    current.state.trashed = source === 'trash';
+    openDocument.mockImplementation(() => {
+        expect(panel.open).toBe(false);
+        expect(current.state.read).toBe(source === 'inbox');
+    });
+    toolbar.click();
+    folder(source);
+    await vi.waitFor(() => expect(item()).not.toBeNull());
+    item()!.click();
+    await vi.waitFor(() => expect(action('Karteで編集')?.disabled).toBe(false));
+    action('Karteで編集')!.click();
+    expect(openDocument).toHaveBeenCalledExactlyOnceWith(letter.path);
+    if (source === 'inbox') {
+        expect(api.MarkInboxRead).toHaveBeenCalledExactlyOnceWith(letter.id, true);
+    } else {
+        expect(api.MarkInboxRead).not.toHaveBeenCalled();
+    }
 });
 
 it('opens the chosen pending proposal in the existing review and moves mail to and from trash', async () => {

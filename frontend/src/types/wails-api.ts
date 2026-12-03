@@ -273,7 +273,7 @@ export interface InboxState {
 }
 
 export interface InboxEvent {
-    type: 'received' | 'read' | 'unread' | 'trashed' | 'restored' | 'filed' | 'returned';
+    type: 'received' | 'read' | 'unread' | 'trashed' | 'restored' | 'filed' | 'returned' | 'edited';
     at: string;
     actor: string;
     before_sha256: string;
