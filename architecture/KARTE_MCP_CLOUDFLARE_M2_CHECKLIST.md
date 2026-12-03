@@ -91,3 +91,30 @@ Grok Bot アプリの設定でコネクタ（MCP）を1つ足します．どの 
 ```sh
 npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, member_id, self_declared, status, path FROM write_audit_events ORDER BY recorded_at DESC LIMIT 20;"
 ```
+
+## 8. サービスアカウントから，しずくのログインに切り替える
+
+`Karte Drive Dev`（プロジェクト `karte-drive-dev`，対象は組織内）を使います．
+クライアントの種類が「デスクトップアプリ」か確かめます．ブラウザから Mac に戻るために必要です．
+対象が「外部」で公開ステータスが「テスト中」のアプリでは，Drive の更新トークンは7日で切れます．
+配布用の `Karte Desktop`（`karte-desktop-release`）は，公開ステータスが「本番環境」になるまで使わないでください．[Google の説明](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+1. 手元の Mac で `cd workers/karte-mcp` を実行します．初回は `npm ci` で Wrangler を入れます．`npx wrangler login` で本番 Worker のある Cloudflare アカウントにログインします．
+2. `node scripts/drive-oauth-setup.mjs --root <M1-test のフォルダ ID>` を実行します．クライアント ID と秘密を端末で入力し，ブラウザで許可します．
+3. 表示されたメールが自分の `@hacksick.com` のアドレスで，フォルダを編集できると確かめたら，`y` を入力します．
+4. GitHub の環境 `karte-mcp-production` に変数 `KARTE_DRIVE_AUTH=user_oauth` を足します．Actions で **Run workflow** を押します．対象のコードが main に入るときは，自動で実行されます．
+5. 次のコマンドで同期を確かめます．`failures` が 0，`last_error` が空で，`last_scan_at` が更新されるか見ます．
+
+   ```sh
+   npx wrangler d1 execute DB --remote --command "SELECT failures, last_error, last_scan_at FROM sync_state;"
+   ```
+
+6. 元に戻すときは，GitHub の変数 `KARTE_DRIVE_AUTH` を消し，**Run workflow** を押します．サービスアカウントに戻ります．Drive 用に登録した secret は残してかまいません．
+
+書き込んだファイルは，しずくの名前で作られます．すぐに戻せるよう，サービスアカウントの鍵はしばらく残し，運用が落ち着いたら消します．
+しずくのログインが失効すると同期が止まり，`last_error` に理由が出ます．
+
+- [ ] Karte Shared で `karte_search` と `karte_read` ができるか確かめます．
+- [ ] `karte_write_note` で `member_id` に `KT-0004` を指定し，確認用の日報を書きます．
+- [ ] 別の bot でその日報を検索して読みます．
+- [ ] 手順5のコマンドで `sync_state` をもう一度見ます．
