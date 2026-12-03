@@ -337,7 +337,11 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	if reply := textField(front, "in_reply_to"); reply != "" {
 		meta["in_reply_to"] = reply
 	}
-	raw := []byte(fm.FormatDocument(meta, proposal.ProposedBody))
+	formatted, err := fm.FormatDocument(meta, proposal.ProposedBody)
+	if err != nil {
+		return "", "", "", err
+	}
+	raw := []byte(formatted)
 	if old, err := w.Read(path); err == nil {
 		item, err := decodeItem(id, path, old)
 		if err != nil || item.From != sender || item.Metadata["doc_id"] != "incoming-"+id || item.Body != proposal.ProposedBody {

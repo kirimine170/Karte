@@ -223,7 +223,11 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		}
 		header := maps.Clone(fields)
 		header["doc_id"], header["title"], header["tags"] = result.DocID, title, tags
-		data := []byte(fm.FormatDocument(header, input.Content))
+		formatted, err := fm.FormatDocument(header, input.Content)
+		if err != nil {
+			return invalid
+		}
+		data := []byte(formatted)
 		parsed, _ := fm.ParseFrontMatter(string(data))
 		if parsed == nil || parsed.DocID != result.DocID || parsed.Title != title {
 			return invalid

@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func mustFormatFields(t *testing.T, fields map[string]any) string {
+	t.Helper()
+	header, err := FormatFields(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header
+}
+
+func mustFormatDocument(t *testing.T, fields map[string]any, body string) string {
+	t.Helper()
+	doc, err := FormatDocument(fields, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
 func TestParseFrontMatterPrintout(t *testing.T) {
 	content := "---\nprintout: a4\ntitle: test\n---\nhello"
 	fm, body := ParseFrontMatter(content)
@@ -87,7 +105,7 @@ func TestFormatFrontMatterSortsRemainingKeys(t *testing.T) {
 }
 
 func TestFormatFrontMatterIsStableAcrossSaves(t *testing.T) {
-	first := FormatFields(map[string]any{
+	first := mustFormatFields(t, map[string]any{
 		"kind": "note", "project": "agents", "zeta": "last", "alpha": "first",
 		"title": "安定した保存", "tags": []string{"one", "two", "one"},
 		"doc_id": "note-KT-0004:stable", "theme": "default", "marp": true,
@@ -102,7 +120,7 @@ func TestFormatFrontMatterIsStableAcrossSaves(t *testing.T) {
 	if first != second {
 		t.Fatalf("second save changed frontmatter:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
-	if FormatDocument(map[string]any{
+	if mustFormatDocument(t, map[string]any{
 		"kind": "note", "project": "agents", "zeta": "last", "alpha": "first",
 		"title": "安定した保存", "tags": "one, two",
 		"doc_id": "note-KT-0004:stable", "theme": "default", "marp": true,
@@ -117,7 +135,7 @@ func TestFormatFrontMatterIsStableAcrossSaves(t *testing.T) {
 }
 
 func TestFormatFieldsMatchesKnownDocumentShape(t *testing.T) {
-	got := FormatDocument(map[string]any{
+	got := mustFormatDocument(t, map[string]any{
 		"actor": "agent:dev", "author": "開発室", "author_id": "KT-0004",
 		"created_at": "2026-12-03T06:00:00Z", "doc_id": "note-KT-0004:example",
 		"kind": "note", "project": "agents",
@@ -152,7 +170,7 @@ func TestFormatFieldsMatchesKnownDocumentShape(t *testing.T) {
 
 func TestFormatFrontMatterEscapesQuotesNewlinesAndBackslashes(t *testing.T) {
 	title := "[list] foo:\"bar\"\n---\n次の行"
-	doc := FormatDocument(map[string]any{
+	doc := mustFormatDocument(t, map[string]any{
 		"title": title, "doc_id": "doc:quote",
 		"author": `author:"quote" # 'alias' \n`,
 		"tags":   []string{`foo:"bar"`, `[list] \n`},
@@ -173,7 +191,7 @@ func TestFormatFrontMatterEscapesQuotesNewlinesAndBackslashes(t *testing.T) {
 	if body != "body\n" {
 		t.Fatalf("body = %q", body)
 	}
-	if second := FormatFrontMatter(parsed); second != FormatFields(map[string]any{
+	if second := FormatFrontMatter(parsed); second != mustFormatFields(t, map[string]any{
 		"title": title, "doc_id": "doc:quote", "printout": parsed.Printout,
 		"author": parsed.Raw["author"], "tags": parsed.Tags,
 	}) {
@@ -191,4 +209,22 @@ func equalTags(got, want []string) bool {
 		}
 	}
 	return true
+}
+
+func TestFormatFieldsRejectsInvalidTagsWithoutDroppingDocID(t *testing.T) {
+	fields := map[string]any{
+		"title": "keep me", "doc_id": "incoming-keep", "tags": 123,
+		"from": map[string]any{"id": "agent:dev"},
+	}
+	got, err := FormatFields(fields)
+	if err == nil {
+		t.Fatalf("invalid tags should fail, got:\n%s", got)
+	}
+	if got != "" {
+		t.Fatalf("invalid frontmatter should not be written: %q", got)
+	}
+	fields["tags"] = []any{123}
+	if _, err := FormatDocument(fields, "body\n"); err == nil {
+		t.Fatal("non-string tag list should fail")
+	}
 }

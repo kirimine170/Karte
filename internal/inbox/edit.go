@@ -48,7 +48,11 @@ func SaveMessage(w *canonical.Writer, path, content string) error {
 		}
 		fields[key] = value
 	}
-	content = fm.FormatDocument(fields, body)
+	formatted, err := fm.FormatDocument(fields, body)
+	if err != nil {
+		return err
+	}
+	content = formatted
 	before, after := canonical.Hash(old), canonical.Hash([]byte(content))
 	if before == after {
 		return nil

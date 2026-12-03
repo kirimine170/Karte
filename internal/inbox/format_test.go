@@ -10,6 +10,15 @@ import (
 	fm "karte/internal/frontmatter"
 )
 
+func mustFormat(t *testing.T, fields map[string]any, body string) string {
+	t.Helper()
+	doc, err := fm.FormatDocument(fields, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
 func TestReceiveAndSaveUseSharedFormatter(t *testing.T) {
 	root := t.TempDir()
 	proposal := ephyoutbox.Proposal{
@@ -40,12 +49,12 @@ func TestReceiveAndSaveUseSharedFormatter(t *testing.T) {
 	for key, value := range parsed.Raw {
 		fields[key] = value
 	}
-	formatted := fm.FormatDocument(fields, body)
+	formatted := mustFormat(t, fields, body)
 	if string(raw) != formatted {
 		t.Fatalf("Receive did not use the shared formatter:\n%s\nwant\n%s", raw, formatted)
 	}
 
-	edited := fm.FormatDocument(fields, "直した本文\n")
+	edited := mustFormat(t, fields, "直した本文\n")
 	if err := canonical.WithWriter(root, func(w *canonical.Writer) error {
 		return SaveMessage(w, path, edited)
 	}); err != nil {
@@ -67,7 +76,7 @@ func TestReceiveAndSaveUseSharedFormatter(t *testing.T) {
 	for key, value := range again.Raw {
 		againFields[key] = value
 	}
-	if second := fm.FormatDocument(againFields, body); second != string(saved) {
+	if second := mustFormat(t, againFields, body); second != string(saved) {
 		t.Fatalf("second format changed the document:\n%s\nwant\n%s", second, saved)
 	}
 }

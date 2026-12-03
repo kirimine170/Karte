@@ -446,7 +446,7 @@ func (a *App) writeEphyReceipt(store *ephyoutbox.Store, receipt ephyoutbox.Recei
 }
 
 func renderEphyProposalContent(frontmatter map[string]any, body string) (string, error) {
-	return fm.FormatDocument(frontmatter, body), nil
+	return fm.FormatDocument(frontmatter, body)
 }
 
 func parseEphyCanonicalContent(content string) (map[string]any, string, error) {

@@ -38,26 +38,11 @@ func (fm *FrontMatter) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		delete(raw, "title")
 	}
 	if tagsValue, exists := raw["tags"]; exists {
-		switch tags := tagsValue.(type) {
-		case nil:
-			fm.Tags = ""
-		case string:
-			fm.Tags = tags
-		case []string:
-			fm.Tags = strings.Join(tags, ",")
-		case []any:
-			values := make([]string, 0, len(tags))
-			for _, value := range tags {
-				text, ok := value.(string)
-				if !ok {
-					return fmt.Errorf("frontmatter tags must contain strings")
-				}
-				values = append(values, text)
-			}
-			fm.Tags = strings.Join(values, ",")
-		default:
-			return fmt.Errorf("frontmatter tags must be a string or string list")
+		tags, err := tagsFromValue(tagsValue)
+		if err != nil {
+			return err
 		}
+		fm.Tags = tags
 		delete(raw, "tags")
 	}
 	if theme, ok := raw["theme"].(string); ok {
@@ -173,6 +158,90 @@ func NormalizeTags(tagsString string) []string {
 	return normalized
 }
 
+func tagsFromValue(value any) (string, error) {
+	switch tags := value.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return tags, nil
+	case []string:
+		return strings.Join(tags, ","), nil
+	case []any:
+		values := make([]string, 0, len(tags))
+		for _, item := range tags {
+			text, ok := item.(string)
+			if !ok {
+				return "", fmt.Errorf("frontmatter tags must contain strings")
+			}
+			values = append(values, text)
+		}
+		return strings.Join(values, ","), nil
+	default:
+		return "", fmt.Errorf("frontmatter tags must be a string or string list")
+	}
+}
+
+func stringField(value any, name string) (string, error) {
+	if value == nil {
+		return "", nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("frontmatter %s must be a string", name)
+	}
+	return text, nil
+}
+
+func frontMatterFromFields(fields map[string]any) (FrontMatter, error) {
+	fm := FrontMatter{Raw: map[string]any{}}
+	for key, value := range fields {
+		switch key {
+		case "title":
+			text, err := stringField(value, "title")
+			if err != nil {
+				return FrontMatter{}, err
+			}
+			fm.Title = text
+		case "tags":
+			tags, err := tagsFromValue(value)
+			if err != nil {
+				return FrontMatter{}, err
+			}
+			fm.Tags = tags
+		case "theme":
+			text, err := stringField(value, "theme")
+			if err != nil {
+				return FrontMatter{}, err
+			}
+			fm.Theme = text
+		case "marp":
+			if value == nil {
+				continue
+			}
+			flag, ok := value.(bool)
+			if !ok {
+				return FrontMatter{}, fmt.Errorf("frontmatter marp must be a boolean")
+			}
+			fm.Marp = flag
+		case "doc_id":
+			text, err := stringField(value, "doc_id")
+			if err != nil {
+				return FrontMatter{}, err
+			}
+			fm.DocID = text
+		case "printout":
+			text, err := stringField(value, "printout")
+			if err != nil {
+				return FrontMatter{}, err
+			}
+			fm.Printout = text
+		default:
+			fm.Raw[key] = value
+		}
+	}
+	return fm, nil
+}
+
 // FormatFrontMatter formats a FrontMatter struct back to YAML string
 // with quotes around title, tags, and theme values
 func FormatFrontMatter(fm *FrontMatter) string {
@@ -250,30 +319,21 @@ func NormalizePrintout(value string) string {
 }
 
 // FormatFields formats a free-form frontmatter map with the same rules as FormatFrontMatter.
-func FormatFields(fields map[string]any) string {
-	fm := FrontMatter{Raw: map[string]any{}}
-	if len(fields) == 0 {
-		return FormatFrontMatter(&fm)
-	}
-	data, err := yaml.Marshal(fields)
+func FormatFields(fields map[string]any) (string, error) {
+	fm, err := frontMatterFromFields(fields)
 	if err != nil {
-		for key, value := range fields {
-			fm.Raw[key] = value
-		}
-		return FormatFrontMatter(&fm)
+		return "", err
 	}
-	if err := yaml.Unmarshal(data, &fm); err != nil {
-		for key, value := range fields {
-			fm.Raw[key] = value
-		}
-		return FormatFrontMatter(&fm)
-	}
-	return FormatFrontMatter(&fm)
+	return FormatFrontMatter(&fm), nil
 }
 
 // FormatDocument writes formatted frontmatter followed by the document body.
-func FormatDocument(fields map[string]any, body string) string {
-	return FormatFields(fields) + body
+func FormatDocument(fields map[string]any, body string) (string, error) {
+	header, err := FormatFields(fields)
+	if err != nil {
+		return "", err
+	}
+	return header + body, nil
 }
 
 // escapeYAMLString escapes special characters in YAML string
