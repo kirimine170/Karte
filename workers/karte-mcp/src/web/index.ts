@@ -38,7 +38,7 @@ function redirect(location: string, cookies: string[] = []) {
   return response(null, 302, headers);
 }
 
-const themes = { light: "Light", dark: "Dark", hc: "High Contrast" };
+const themes = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
 const themeCookie = "karte_theme";
 type Theme = keyof typeof themes;
 
@@ -57,7 +57,7 @@ ${["id", "q"].map(key => {
   const value = location.searchParams.get(key);
   return value === null ? "" : hidden(key, value);
 }).join("")}
-<label for="theme">テーマ</label><select id="theme" name="theme">
+<label for="theme">配色</label><select id="theme" name="theme">
 ${Object.entries(themes).map(([value, label]) =>
   `<option value="${value}"${value === theme ? " selected" : ""}>${label}</option>`).join("")}
 </select><button class="secondary">適用</button></form>
@@ -75,9 +75,27 @@ function message(title: string, body: string, theme: Theme, status: number, head
   return page(title, `<main class="message">${body}</main>`, theme, status, undefined, headers);
 }
 
+const sensitivityLabels = new Map([
+  ["internal", "内部向け"], ["public", "公開"], ["confidential", "機密"], ["restricted", "閲覧制限あり"],
+]);
+const kindLabels = new Map([["note", "メモ"], ["report", "日報"], ["message", "メッセージ"]]);
+const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeZone: "Asia/Tokyo" });
+const dateTimeFormat = new Intl.DateTimeFormat("ja-JP", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tokyo",
+});
+
 function metadata(doc: { project: string; kind: string; sensitivity: string; updated_at: string }) {
-  const fields = [["プロジェクト", doc.project], ["種類", doc.kind], ["公開範囲", doc.sensitivity], ["更新日", doc.updated_at]];
-  return `<dl class="meta">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}</dl>`;
+  const fields = [
+    ["プロジェクト", doc.project],
+    ["種類", kindLabels.get(doc.kind) ?? doc.kind],
+    ["公開範囲", sensitivityLabels.get(doc.sensitivity) ?? doc.sensitivity],
+  ];
+  const date = Date.parse(doc.updated_at);
+  const formatter = /^\d{4}-\d{2}-\d{2}$/.test(doc.updated_at) ? dateFormat : dateTimeFormat;
+  const updated = Number.isNaN(date) ? "日時不明"
+    : `<time datetime="${escape(doc.updated_at)}">${formatter.format(date)}</time>`;
+  return `<dl class="meta">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}
+<div><dt>更新日（日本時間）</dt><dd>${updated}</dd></div></dl>`;
 }
 
 function documentHref(id: string) {

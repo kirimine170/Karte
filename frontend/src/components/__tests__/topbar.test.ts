@@ -25,6 +25,7 @@ describe('Topbar', () => {
         
         // ストアをリセット
         useUIStore.setState({
+            homeVisible: false,
             sidebarVisible: true,
             imageGalleryVisible: true,
             csvGalleryVisible: true,

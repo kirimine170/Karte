@@ -6,6 +6,7 @@ export type ActiveTab = 'editor' | 'graph' | 'board' | 'postlab' | 'accounting' 
 
 export interface UIState {
     // レイアウト
+    homeVisible: boolean;
     sidebarVisible: boolean;
     imageGalleryVisible: boolean;
     csvGalleryVisible: boolean;

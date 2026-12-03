@@ -2,7 +2,7 @@ import { convertMarkdownToHtml } from '../logic';
 import { copySafeContent } from '../utils/untrusted-html';
 import type { EphyProposal, InboxEvent, InboxItem, WailsAppAPI } from '../types/wails-api';
 
-type Folder = 'inbox' | 'review' | 'trash' | 'sent' | 'threads';
+type Folder = 'inbox' | 'review' | 'trash';
 
 interface Row {
     id: string;
@@ -44,8 +44,11 @@ function text(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-function labels(value: unknown): string {
-    return Array.isArray(value) ? value.map(text).filter(Boolean).join('、') : '';
+function labels(value: unknown, translations: Record<string, string> = {}): string {
+    const values = Array.isArray(value) ? value : [value];
+    return values.map(text).filter(Boolean).map((label) =>
+        Object.prototype.hasOwnProperty.call(translations, label) ? translations[label] : label,
+    ).join('、');
 }
 
 function markdown(body: string): HTMLElement {
@@ -55,6 +58,16 @@ function markdown(body: string): HTMLElement {
     output.className = 'inbox-body';
     copySafeContent(template.content, output);
     return output;
+}
+
+function visibleBody(body: string): string {
+    const match = body.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/);
+    if (!match || match[1] === undefined) return body;
+    const lines = match[1].split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'));
+    if (!lines.length || lines.some((line) => !/^[A-Za-z_][\w-]*[ \t]*:/.test(line) && !/^[ \t]/.test(line))) {
+        return body;
+    }
+    return body.slice(match[0].length);
 }
 
 function messageRow(item: InboxItem): Row {
@@ -165,7 +178,7 @@ export class Inbox {
             this.proposals = review.value?.proposals?.map(({ proposal }) => proposal) ?? [];
             this.reviewHasErrors = Boolean(review.value?.errors?.length);
         }
-        this.showError(results.some((result) => result.status === 'rejected') ? '一覧の一部を読み込めませんでした。' : '');
+        this.showError(results.some((result) => result.status === 'rejected') ? '一覧の一部を読み込めませんでした．' : '');
         this.renderList();
     }
 
@@ -177,7 +190,7 @@ export class Inbox {
     private clearSelection(): void {
         this.selection++;
         this.selected = '';
-        this.detail.replaceChildren(element('p', '一覧から読みたい項目を選んでください。'));
+        this.detail.replaceChildren(element('p', '一覧から読みたい項目を選んでください．'));
     }
 
     private renderList(): void {
@@ -205,7 +218,7 @@ export class Inbox {
                 if (row.unread) node.classList.add('unread');
                 return node;
             });
-            const placeholder = this.folder === 'sent' || this.folder === 'threads' ? 'この機能はこれからです。' : '項目はありません。';
+            const placeholder = '項目はありません．';
             this.list.replaceChildren(...(entries.length || reviewNotice ? entries : [element('p', placeholder)]));
             if (reviewNotice) {
                 const notice = element('p');
@@ -237,7 +250,7 @@ export class Inbox {
         }
 
         const fromInbox = this.folder === 'inbox';
-        this.detail.replaceChildren(element('p', '本文を読み込んでいます。'));
+        this.detail.replaceChildren(element('p', '本文を読み込んでいます．'));
         try {
             await this.change;
             if (!this.isSelected(selection)) return;
@@ -248,7 +261,7 @@ export class Inbox {
                 await this.changeItem(selection, () => this.api.MarkInboxRead(id, true), id);
             }
         } catch {
-            if (this.isSelected(selection)) this.detail.replaceChildren(element('p', '本文を読み込めませんでした。'));
+            if (this.isSelected(selection)) this.detail.replaceChildren(element('p', '本文を読み込めませんでした．'));
         }
     }
 
@@ -285,7 +298,7 @@ export class Inbox {
                 if (this.isSelected(selection)) this.showMessage(item);
             }
         } catch {
-            if (this.isSelected(selection)) this.detail.append(element('p', '変更を反映できませんでした。'));
+            if (this.isSelected(selection)) this.detail.append(element('p', '変更を反映できませんでした．'));
         }
     }
 
@@ -320,10 +333,12 @@ export class Inbox {
                 () => void this.changeItem(selection, () => this.api.MarkInboxRead(id, !state.read), id)));
         }
         actions.append(move);
-        const visibility = labels(metadata?.visibility) || labels(metadata?.visibility_tags);
+        const visibility = labels(metadata?.visibility, sensitivityLabels) || labels(metadata?.visibility_tags, sensitivityLabels);
         const tags = labels(metadata?.labels);
         const extra = [];
         if (visibility) extra.push(`公開範囲  ${visibility}`);
+        const sensitivity = labels(metadata?.sensitivity, sensitivityLabels);
+        if (sensitivity && sensitivity !== visibility) extra.push(`機密度  ${sensitivity}`);
         if (tags) extra.push(`ラベル  ${tags}`);
         this.renderDetail(messageRow(item), '受信日時', item.body, extra, actions);
 
@@ -336,13 +351,14 @@ export class Inbox {
     }
 
     private renderDetail(row: Row, timeLabel: string, body: string, extra: string[], actions: HTMLElement): void {
+        const content = visibleBody(body);
         this.detail.replaceChildren(
             element('h2', row.subject),
             element('p', `差出人  ${row.sender || '不明'}`),
             element('p', `${timeLabel}  ${dateText(row.at)}`),
             ...extra.map((line) => element('p', line)),
             actions,
-            body.trim() ? markdown(body) : element('p', '本文はありません。'),
+            content.trim() ? markdown(content) : element('p', '本文はありません．'),
         );
         this.detail.scrollTop = 0;
     }

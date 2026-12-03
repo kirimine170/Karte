@@ -1,7 +1,7 @@
 import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
-import { filterFilesByQuery, buildFileDisplayLabel, type FileItem } from '../logic';
+import { filterFilesByQuery, type FileItem } from '../logic';
 import type { BoardDocument, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { updateDocumentPreview } from '../utils/preview-renderer';
@@ -167,8 +167,28 @@ export class Sidebar extends BaseComponent {
         // ファイルリストをクリア
         this.tree.innerHTML = '';
 
+        if (!files.length) {
+            const guide = this.createElement('p', 'file-list-empty');
+            guide.textContent = '文書はまだありません．新規作成するか，受信箱から開けます．';
+            this.tree.append(guide);
+        }
+
         // ファイルアイテムをレンダリング
+        const folders = new Map<string, HTMLElement>();
         filteredFiles.forEach((file) => {
+            const path = file.path.replace(/^content\//, '');
+            const parts = path.split('/');
+            const folderPath = parts.slice(0, -1).join('/');
+            let group = folders.get(folderPath);
+            if (!group) {
+                group = this.createElement('div', 'tree-folder');
+                group.dataset.folderPath = folderPath;
+                const heading = this.createElement('div', 'tree-heading');
+                heading.textContent = folderPath ? `${folderPath} /` : '文書';
+                group.append(heading);
+                this.tree?.append(group);
+                folders.set(folderPath, group);
+            }
             const item = this.createElement('div', 'item');
             item.dataset.path = file.path;
 
@@ -181,11 +201,14 @@ export class Sidebar extends BaseComponent {
             const unsavedDot = this.createElement('span', 'unsaved-dot');
             item.appendChild(unsavedDot);
 
-            // ファイル名
-            const label = buildFileDisplayLabel(file);
-            item.textContent = label;
-
-            this.tree.appendChild(item);
+            const label = this.createElement('span', 'tree-label');
+            const title = this.createElement('span', 'tree-title');
+            title.textContent = file.title || parts[parts.length - 1] || path;
+            const caption = this.createElement('small', 'tree-path');
+            caption.textContent = path;
+            label.append(title, caption);
+            item.append(label);
+            group.append(item);
         });
     }
 
@@ -210,11 +233,15 @@ export class Sidebar extends BaseComponent {
             if (path.toLowerCase().endsWith('.board.md')) {
                 const board = await this.api.LoadBoard(path);
                 this.applyBoardDocument(board);
+                useUIStore.getState().setHomeVisible(false);
                 eventLogger.log('Sidebar', 'board-load-success', { path });
                 return true;
             }
             // ファイルを読み込む
             const content = await this.api.LoadFile(path);
+            const ui = useUIStore.getState();
+            ui.setActiveTab('editor');
+            ui.setHomeVisible(false);
             docStore.setCurrentPath(path);
             if (path.toLowerCase().endsWith('.pdf')) {
                 docStore.setMarkdownContent('');
