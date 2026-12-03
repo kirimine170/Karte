@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -115,5 +118,74 @@ func TestGoogleLinkFlags(t *testing.T) {
 	want := "-X karte/internal/googlesync.defaultClientID=base64:aWQgInRlc3Qi -X karte/internal/googlesync.defaultClientSecret=base64:c3ludGhldGlj"
 	if got := googleLinkFlags(`id "test"`, "synthetic"); got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestPackageTemplateManifest(t *testing.T) {
+	project := t.TempDir()
+	source := filepath.Join(project, "templates", "karte_data_template")
+	base := "data/asr/config.json"
+	model := "data/asr/model.bin"
+	manifest := ".mdsys/template-manifest.json"
+	write := func(root, name, content string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(source, base, "base config")
+	write(source, manifest, "stale manifest")
+	write(filepath.Join(project, "karte_data"), base, "bundled config")
+	write(filepath.Join(project, "karte_data"), model, "synthetic model")
+
+	for _, tc := range []struct {
+		name    string
+		pack    func(string, string) error
+		parent  string
+		content map[string]string
+	}{
+		{"artifact", packageTemplateIntoArtifact, ".", map[string]string{base: "base config"}},
+		{"bundle", packageTemplateIntoAppBundle, "Karte.app/Contents/Resources",
+			map[string]string{base: "bundled config", model: "synthetic model"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			artifact := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(artifact, tc.parent), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.pack(project, artifact); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(artifact, tc.parent, "karte_data_template", manifest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var packaged struct {
+				Version string
+				Files   map[string]string
+			}
+			if err := json.Unmarshal(data, &packaged); err != nil {
+				t.Fatal(err)
+			}
+			if len(packaged.Files) != len(tc.content) {
+				t.Fatalf("unexpected manifest files: %v", packaged.Files)
+			}
+			for name, content := range tc.content {
+				if got, want := packaged.Files[name], fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != want {
+					t.Errorf("%s hash = %q, want %q", name, got, want)
+				}
+			}
+			list, err := json.Marshal(packaged.Files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf("%x", sha256.Sum256(list)); packaged.Version != want {
+				t.Errorf("version = %q, want %q", packaged.Version, want)
+			}
+		})
 	}
 }

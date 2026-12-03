@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"karte/internal/templateoverlay"
 )
 
 const (
@@ -566,7 +568,7 @@ func packageTemplateIntoArtifact(projectRoot, artifactDir string) error {
 	if err := copyDir(templateSource, templateTarget); err != nil {
 		return fmt.Errorf("copy template from %s to %s: %w", templateSource, templateTarget, err)
 	}
-	return nil
+	return templateoverlay.WriteManifest(templateTarget)
 }
 
 func moveArtifacts(destDir string) error {
@@ -684,6 +686,10 @@ func packageTemplateIntoAppBundle(projectRoot, artifactDir string) error {
 	}
 	if err := copyDir(templateDir, destTemplate); err != nil {
 		return fmt.Errorf("copy template into app bundle %s: %w", destTemplate, err)
+	}
+
+	if err := templateoverlay.WriteManifest(destTemplate); err != nil {
+		return err
 	}
 
 	// 一時的な templateDir を削除（Karte.app と同じ階層に残さない）
