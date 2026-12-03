@@ -1,4 +1,5 @@
 import { convertMarkdownToHtml } from '../logic';
+import { copySafeContent } from '../utils/untrusted-html';
 import type { EphyProposal, InboxEvent, InboxItem, WailsAppAPI } from '../types/wails-api';
 
 type Folder = 'inbox' | 'review' | 'trash' | 'sent' | 'threads';
@@ -47,36 +48,12 @@ function labels(value: unknown): string {
     return Array.isArray(value) ? value.map(text).filter(Boolean).join('、') : '';
 }
 
-// Copy only formatting and text from the inert template. Received content cannot load resources or run scripts.
-const formatting = new Set([
-    'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'b', 'strong', 'i', 'em', 'del',
-    'pre', 'code', 'blockquote', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-]);
-
 function markdown(body: string): HTMLElement {
     const template = element('template');
     template.innerHTML = convertMarkdownToHtml(body);
     const output = element('div');
     output.className = 'inbox-body';
-
-    function copy(source: ParentNode, target: HTMLElement): void {
-        for (const child of source.childNodes) {
-            if (child.nodeType === Node.TEXT_NODE) {
-                target.append(child.textContent ?? '');
-            } else if (child instanceof HTMLElement) {
-                if (formatting.has(child.localName)) {
-                    const node = document.createElement(child.localName);
-                    copy(child, node);
-                    target.append(node);
-                } else if (child.localName === 'a') {
-                    copy(child, target);
-                } else if (child instanceof HTMLImageElement) {
-                    target.append(child.alt);
-                }
-            }
-        }
-    }
-    copy(template.content, output);
+    copySafeContent(template.content, output);
     return output;
 }
 
