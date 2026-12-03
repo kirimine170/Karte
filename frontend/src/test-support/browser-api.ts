@@ -186,6 +186,26 @@ export function createBrowserApi() {
             throw new Error('Google同期はデスクトップアプリで利用できます');
         },
 
+        async GoogleFolderTargets() {
+            throw new Error('共有フォルダの同期はデスクトップアプリで利用できます');
+        },
+
+        async AddGoogleFolder() {
+            throw new Error('共有フォルダの同期はデスクトップアプリで利用できます');
+        },
+
+        async SetGoogleFolderEnabled() {
+            throw new Error('共有フォルダの同期はデスクトップアプリで利用できます');
+        },
+
+        async RemoveGoogleFolder() {
+            throw new Error('共有フォルダの同期はデスクトップアプリで利用できます');
+        },
+
+        async SyncGoogleFolder() {
+            throw new Error('共有フォルダの同期はデスクトップアプリで利用できます');
+        },
+
         async SyncGoogleDecisions() {
             throw new Error('Google同期はデスクトップアプリで利用できます');
         },

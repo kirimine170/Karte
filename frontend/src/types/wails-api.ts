@@ -26,6 +26,15 @@ export interface GoogleAccountStatus {
     autoSync?: GoogleAutoSync;
 }
 
+export interface GoogleFolderTarget {
+    name: string;
+    folder_id: string;
+    enabled: boolean;
+    conflicts: number;
+    last_sync?: string;
+    error?: string;
+}
+
 export interface GoogleSyncTarget {
     hash: string;
     name: string;
@@ -368,6 +377,11 @@ export interface WailsAppAPI {
     GoogleDecisionSyncStatus(): Promise<GoogleSyncStatus>;
     SetGoogleDecisionSync(name: string, enabled: boolean): Promise<GoogleSyncStatus>;
     SyncGoogleDecisions(): Promise<GoogleSyncStatus>;
+    GoogleFolderTargets(): Promise<GoogleFolderTarget[]>;
+    AddGoogleFolder(name: string, input: string): Promise<void>;
+    SetGoogleFolderEnabled(name: string, enabled: boolean): Promise<void>;
+    RemoveGoogleFolder(name: string): Promise<void>;
+    SyncGoogleFolder(name: string): Promise<void>;
     ImportDecisionSummary(sourceURL: string): Promise<DecisionImportResult | null>;
     WithdrawDecision(decisionID: string): Promise<void>;
     ListInbox(): Promise<InboxItem[]>;

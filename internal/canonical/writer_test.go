@@ -153,3 +153,49 @@ func TestPortableSlashPaths(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestWriteCASNestedSlashPath(t *testing.T) {
+	root := t.TempDir()
+	const name = "agents/KT-0004/notes/a.md"
+	if err := WithWriter(root, func(w *Writer) error {
+		return w.Write(name, []byte("first\n"), 0644)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WithWriter(root, func(w *Writer) error {
+		return w.WithSubtree("agents/KT-0004", func(w *Writer) error {
+			current, err := w.CurrentHash("notes/a.md")
+			if err != nil || current == nil {
+				return fmt.Errorf("current hash: %v", err)
+			}
+			return w.WriteCAS("notes/a.md", current, []byte("second\n"), 0644)
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	if err != nil || string(got) != "second\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestWriteCASNestedPrivateReplacement(t *testing.T) {
+	root := t.TempDir()
+	const name = "agents/KT-0004/notes/secret.json"
+	if err := WithWriter(root, func(w *Writer) error {
+		return w.WriteCAS(name, nil, []byte("first\n"), 0600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WithWriter(root, func(w *Writer) error {
+		return w.WithSubtree("agents/KT-0004", func(w *Writer) error {
+			return w.Write("notes/secret.json", []byte("second\n"), 0600)
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	if err != nil || string(got) != "second\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}

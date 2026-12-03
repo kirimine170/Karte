@@ -144,7 +144,7 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 		return err
 	}
 	defer w.root.Remove(temp)
-	if err = preparePermissions(w.root, temp, name, perm); err != nil {
+	if err = preparePermissions(w.root, f, name, perm); err != nil {
 		f.Close()
 		return err
 	}
@@ -172,7 +172,15 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 		return ErrConflict
 	}
 	if err = w.root.Rename(temp, name); err != nil {
-		return err
+		// Windows may not replace an existing nested file in one Rename.
+		if _, statErr := w.root.Lstat(name); statErr == nil {
+			if rmErr := w.root.Remove(name); rmErr == nil {
+				err = w.root.Rename(temp, name)
+			}
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return syncDirectory(w.root, parent)
 }
@@ -230,4 +238,18 @@ func (w *Writer) Permissions(name string) (fs.FileMode, error) {
 		return 0, err
 	}
 	return info.Mode().Perm(), nil
+}
+
+// WithSubtree keeps file operations rooted in a checked directory while the
+// caller holds the workspace writer lock.
+func (w *Writer) WithSubtree(name string, fn func(*Writer) error) error {
+	if err := w.check(name); err != nil {
+		return err
+	}
+	root, err := w.root.OpenRoot(filepath.FromSlash(name))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fn(&Writer{root: root})
 }
