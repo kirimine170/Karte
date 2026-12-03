@@ -7,6 +7,7 @@ async function waitForPreviewText(page, text: string) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
+  await page.locator('#homeRecent [data-path="content/README.md"]').click();
   await expect(page.locator('#editor')).toBeVisible();
   await expect(page.locator('#editor')).toHaveValue(/mock file content/);
 });

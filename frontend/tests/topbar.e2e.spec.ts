@@ -17,6 +17,7 @@ for (const width of [1280, 900]) {
       expect(Math.abs(center - bounds[0].center)).toBeLessThan(1);
       expect(right).toBeLessThanOrEqual(width);
     }
+    await page.locator('.rail [data-rail="files"]').click();
     await expect(page.locator('#editor')).toBeVisible();
     await expect(page.locator('#preview')).toBeVisible();
     await expect(page.locator('#galleryArea')).toBeHidden();
@@ -32,6 +33,7 @@ for (const width of [1280, 900]) {
 
 test('applies the chosen theme to the Markdown preview', async ({ page }) => {
   await page.goto('/');
+  await page.locator('#homeRecent [data-path="content/README.md"]').click();
   const body = page.frameLocator('#preview').locator('body');
   const theme = page.getByLabel('配色');
   await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)');
