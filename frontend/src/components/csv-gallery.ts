@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import { BaseComponent } from './component-base';
 import type { WailsAppAPI, CsvInfo } from '../types/wails-api';
 import { useModalStore, useUIStore } from '../stores/index';
@@ -99,8 +100,9 @@ export class CsvGallery extends BaseComponent {
         this.csvGalleryGrid.innerHTML = '';
 
         const createItem = this.createElement('div', 'csv-item csv-create-item');
-        const icon = this.createElement('div', 'csv-create-icon', '+');
-        createItem.appendChild(icon);
+        const createIcon = this.createElement('div', 'csv-create-icon');
+        createIcon.innerHTML = icon('plus', 16);
+        createItem.appendChild(createIcon);
         createItem.title = '新規CSV作成';
         this.csvGalleryGrid.appendChild(createItem);
 
@@ -116,7 +118,7 @@ export class CsvGallery extends BaseComponent {
         csvs.forEach((csv) => {
             const item = this.createElement('div', 'csv-item');
             item.innerHTML = `
-                <div class="csv-icon">📊</div>
+                <div class="csv-icon">${icon('file-spreadsheet', 16)}</div>
                 <div class="csv-name">${csv.name}</div>
             `;
             item.setAttribute('data-csv-path', csv.path);

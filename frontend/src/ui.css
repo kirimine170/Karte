@@ -434,12 +434,6 @@
     gap: 8px;
   }
 
-  .logo::before {
-    content: '📄';
-    font-size: 24px;
-    color: var(--color-purple-200);
-  }
-
   .logo {
     font-weight: 700;
     letter-spacing: 0.4px
@@ -488,7 +482,7 @@
     gap: 8px;
     padding: 12px 16px 0;
     flex-shrink: 0;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .file-list-toolbar .btn {
@@ -503,7 +497,7 @@
   .file-list-status {
     margin: 0;
     padding: 8px 16px 0;
-    font-size: 12px;
+    font-size: 14px;
     overflow-wrap: anywhere;
   }
 
@@ -518,18 +512,6 @@
     border-bottom: 1px solid var(--border-subtle-color);
     flex-shrink: 0;
     position: relative;
-  }
-
-  .search::before {
-    content: '🔍';
-    position: absolute;
-    left: 28px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 16px;
-    height: 16px;
-    pointer-events: none;
-    opacity: 0.5;
   }
 
   .search input {
@@ -554,6 +536,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    scroll-padding-block: 8px;
     padding: 8px;
   }
 
@@ -753,7 +736,7 @@
     background: var(--accent);
     border: none;
     border-radius: 6px;
-    color: white;
+    color: var(--panel);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -765,6 +748,10 @@
     white-space: nowrap;
     position: relative;
     z-index: 100;
+  }
+
+  :root[data-theme="dark"] .recording-btn:not(.recording) {
+    color: var(--bg);
   }
 
   .recording-btn:hover {
@@ -2587,7 +2574,7 @@
   color: var(--accent);
   background: var(--panel);
   border-radius: var(--radius);
-  font: 0.85em var(--font-mono);
+  font: 14px/1.3 var(--font-mono);
 }
 
 #inboxPanel {
@@ -2727,64 +2714,81 @@
 }
 
 .rail {
-  flex: 0 0 50px;
+  box-sizing: border-box;
+  flex: 0 0 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 9px 0;
-  border-right: 2px solid var(--line-strong);
+  gap: 4px;
+  padding: 8px 4px;
+  scroll-padding-block: 8px;
+  scrollbar-width: none;
+  box-shadow: inset -1px 0 var(--line-strong);
   background: var(--panel);
   overflow-y: auto;
 }
 
 .rail button {
+  box-sizing: border-box;
   position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 36px;
-  width: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 56px;
+  width: 64px;
+  height: 56px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-radius: 8px;
+  font: 14px/1.3 var(--font-ui);
   background: var(--panel);
   color: var(--ink);
   cursor: pointer;
 }
 
-.rail button:hover,
-button.home-card:hover {
-  border-color: var(--line-strong);
+.rail button:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.rail button:active {
+  background: var(--bg);
 }
 
 .rail button[aria-current="page"] {
-  border-color: var(--line-strong);
-  border-left: 4px solid var(--accent);
-  padding-right: 3px;
-  box-shadow: 0 0 0 3px var(--accent-glow);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.rail button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 8px auto 8px -4px;
+  width: 3px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+}
+
+.rail-icon {
+  position: relative;
 }
 
 .rail svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.65;
-  stroke-linejoin: round;
-  stroke-linecap: round;
+  display: block;
 }
 
-.rail [data-unread]::after {
+.rail [data-unread] .rail-icon::after {
   content: "";
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 7px;
-  height: 7px;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 6px;
   border: 1px solid var(--panel);
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 5px var(--accent-glow);
 }
 
 #homeView {
@@ -2817,7 +2821,7 @@ button.home-card:hover {
 .tree-heading,
 .tree-path,
 #homeUnread {
-  font: 12px/1.45 var(--font-mono);
+  font: 14px/1.45 var(--font-mono);
   color: var(--muted);
 }
 
@@ -2849,7 +2853,9 @@ button.home-card:hover {
 }
 
 button.home-card {
-  font: inherit;
+  position: relative;
+  font: 14px/1.4 var(--font-ui);
+  border-color: var(--line-strong);
   cursor: pointer;
 }
 
@@ -2885,9 +2891,10 @@ button.home-card {
 }
 
 .home-recent button {
+  position: relative;
   display: grid;
   width: 100%;
-  padding: 8px 4px;
+  padding: 8px;
   background: transparent;
   border: 0;
   color: var(--ink);
@@ -2896,12 +2903,29 @@ button.home-card {
   cursor: pointer;
 }
 
+button.home-card:hover {
+  background: var(--bg);
+}
+
+button.home-card:active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--accent);
+  border-inline-start-width: 3px;
+  pointer-events: none;
+}
+
+.home-recent button[aria-current] {
+  box-shadow: inset 3px 0 var(--accent), inset 0 0 0 1px var(--accent);
+  font-weight: 700;
+}
+
 .home-recent button:hover {
   background: var(--bg);
   text-decoration: underline;
 }
 
-.home-recent small,
 .tree-label {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2946,23 +2970,6 @@ button.home-card {
   box-shadow: 0 0 0 4px var(--accent-glow);
 }
 
-#tree .tree-heading {
-  padding: 10px 8px 4px;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-#tree .tree-label {
-  display: grid;
-}
-
-#tree .item.active {
-  background: var(--bg);
-  border-color: var(--line);
-  border-left-color: var(--accent);
-  box-shadow: inset 2px 0 var(--accent);
-}
-
 @media (max-width: 960px) {
   .home-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2985,4 +2992,206 @@ button.home-card {
   .home-meta {
     text-align: start;
   }
+}
+
+/* Desktop icons and file list */
+.line-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+:is(.bar, .startup-notice, .more-panel) .btn:not([hidden]),
+.ac-button:has(.line-icon),
+#fileListRefreshBtn,
+.home-card strong:has(.line-icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bar {
+  gap: 8px;
+  padding: 8px 16px;
+}
+
+.bar-right,
+.theme-control {
+  gap: 8px;
+}
+
+.bar-right > .btn,
+.bar-right > details > summary,
+.theme-control select {
+  box-sizing: border-box;
+  min-height: 32px;
+}
+
+.app-container summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.app-container summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-container summary::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: middle;
+  background: currentColor;
+  mask: var(--disclosure-icon) center / contain no-repeat;
+}
+
+.app-container details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.startup-notice:not([hidden]) {
+  padding: 8px 16px;
+  gap: 8px;
+}
+
+.file-list-toolbar,
+.search {
+  padding: 8px;
+}
+
+.search > [data-icon] {
+  position: absolute;
+  inset: 50% auto auto 16px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search input {
+  padding: 4px 8px 4px 28px;
+  min-height: 32px;
+}
+
+#tree .tree-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  font: 600 14px/1.4 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+#tree .item {
+  position: relative;
+  font: 14px/1.3 var(--font-ui);
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+}
+
+#tree .item:hover {
+  background: var(--bg);
+}
+
+#tree .tree-label {
+  display: grid;
+  min-width: 0;
+  font: inherit;
+}
+
+#tree .tree-title,
+#tree .tree-path,
+.home-recent button > :is(span, small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#tree .tree-path {
+  line-height: 1.3;
+}
+
+#tree .item.active {
+  background: var(--bg);
+  box-shadow: inset 3px 0 var(--accent), inset 0 0 0 1px var(--accent);
+  font-weight: 700;
+}
+
+#tree :is(.item, .tree-heading[tabindex]):focus-visible::after,
+.home-recent button:focus-visible::after {
+  content: attr(title);
+  position: absolute;
+  z-index: 1;
+  inset: 100% 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 14px/1.4 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.rail button[aria-current="page"]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-glow);
+}
+
+.home-status:empty {
+  display: none;
+}
+
+.graph-icon-row .line-icon {
+  margin-inline: 4px;
+}
+
+.content-area.pdf-mode.gallery-hidden {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+
+.content-area.pdf-mode:not(.gallery-hidden) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 400px;
+}
+
+.content-area.pdf-mode:not(.workspace-mode):not(.postlab-mode):not(.accounting-mode) .editor-pane-wrapper {
+  display: flex;
+}
+
+#editor.board-source-readonly {
+  background: var(--bg);
+}
+
+
+.editor-pane-wrapper .tabs {
+  padding-inline: 8px;
+}
+
+.editor-pane-wrapper .tab {
+  font: 14px/1.4 var(--font-ui);
+  padding-inline: 8px;
+}
+
+:is(.bar, .startup-notice, .side) :is(button, summary, select, input:not([type="checkbox"])),
+.bar .custom-css-status {
+  font: 14px/1.4 var(--font-ui);
+}
+
+:is(.bar, .startup-notice, .side, #homeView) button {
+  min-block-size: 24px;
+  min-inline-size: 24px;
+}
+
+:is(.bar, .startup-notice, .side) :is(input:not([type="checkbox"]), select),
+.bar .btn {
+  border-color: var(--line-strong);
+}
+
+.search input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

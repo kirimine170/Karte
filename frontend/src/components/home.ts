@@ -1,4 +1,5 @@
 import { useDocStore, useUIStore } from '../stores/index';
+import { fileCaptions, fileTitle } from '../utils/file-label';
 import { observeTabAvailability } from '../utils/tab-availability';
 
 const recentKey = 'karte.recentDocs';
@@ -15,15 +16,25 @@ function readRecent(): string[] {
     }
 }
 
+function hasHistory(): boolean {
+    try {
+        return localStorage.getItem(recentKey) !== null;
+    } catch {
+        return false;
+    }
+}
+
 export class Home {
     private readonly main = document.getElementById('mainContainer')!;
     private readonly view = document.getElementById('homeView')!;
     private readonly events = new AbortController();
     private readonly cleanup: (() => void)[] = [];
     private recent = readRecent();
+    private useSuggestions = !hasHistory();
+    private opening = false;
 
     constructor(
-        private readonly openDocument: (path: string) => Promise<boolean>,
+        private readonly openDocument: (path: string, onMissing: () => void) => Promise<boolean>,
         private readonly setRailUnread: (count: number) => void,
     ) {}
 
@@ -40,6 +51,11 @@ export class Home {
             if (state.homeVisible !== previous.homeVisible) syncView();
         }));
         syncView();
+
+        const status = this.view.querySelector('[data-home-status]');
+        this.cleanup.push(useUIStore.subscribe((state, previous) => {
+            if (status && state.statusMessage !== previous.statusMessage) status.textContent = state.statusMessage;
+        }));
 
         this.cleanup.push(useDocStore.subscribe((state, previous) => {
             if (state.currentPath && state.currentPath !== previous.currentPath) {
@@ -76,7 +92,7 @@ export class Home {
                     document.getElementById('q')?.focus({ preventScroll: true });
                     break;
                 default:
-                    if (button.dataset.path) void this.openDocument(button.dataset.path);
+                    if (button.dataset.path) void this.openRecent(button.dataset.path);
             }
         }, { signal: this.events.signal });
     }
@@ -90,8 +106,32 @@ export class Home {
         this.view.querySelector('[data-home-zone]')!.textContent = `ZONE / ${format.resolvedOptions().timeZone}`;
     }
 
+    private async openRecent(path: string): Promise<void> {
+        if (this.opening) return;
+        this.opening = true;
+        try {
+            const opened = await this.openDocument(path, () => {
+                this.useSuggestions = false;
+                this.recent = this.recent.filter((item) => item !== path);
+                this.saveRecent();
+                this.renderFiles();
+            });
+            if (opened) {
+                this.remember(path);
+                this.renderFiles();
+            }
+        } finally {
+            this.opening = false;
+        }
+    }
+
     private remember(path: string): void {
+        this.useSuggestions = false;
         this.recent = [path, ...this.recent.filter((item) => item !== path)].slice(0, recentLimit);
+        this.saveRecent();
+    }
+
+    private saveRecent(): void {
         try {
             localStorage.setItem(recentKey, JSON.stringify(this.recent));
         } catch {
@@ -100,22 +140,29 @@ export class Home {
     }
 
     private renderFiles(): void {
-        const { files } = useDocStore.getState();
+        const { files, currentPath } = useDocStore.getState();
         const byPath = new Map(files.map((file) => [file.path, file]));
-        const recent = this.recent.flatMap((path) => byPath.get(path) ?? []);
-        const displayed = recent.length ? recent : files.slice(0, recentLimit);
+        const displayed = this.useSuggestions ? files.slice(0, recentLimit)
+            : this.recent.map((path) => byPath.get(path) ?? { path, title: '' });
+        const captions = fileCaptions(displayed);
         const list = this.view.querySelector('#homeRecent')!;
         list.replaceChildren(...displayed.map((file) => {
             const item = document.createElement('li');
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.path = file.path;
-            const path = file.path.replace(/^content\//, '');
+            button.title = file.path;
+            button.setAttribute('aria-description', file.path);
+            if (file.path === currentPath) button.setAttribute('aria-current', 'true');
             const title = document.createElement('span');
-            title.textContent = file.title || path.split('/').pop() || path;
-            const caption = document.createElement('small');
-            caption.textContent = path;
-            button.append(title, caption);
+            title.textContent = fileTitle(file);
+            button.append(title);
+            const captionText = captions.get(file.path);
+            if (captionText) {
+                const caption = document.createElement('small');
+                caption.textContent = captionText;
+                button.append(caption);
+            }
             item.append(button);
             return item;
         }));

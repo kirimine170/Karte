@@ -1,7 +1,12 @@
 import type { Theme } from '../types/ui-state';
 
 const THEME_VAR_NAMES = [
+    '--bg',
     '--panel',
+    '--ink',
+    '--muted',
+    '--line-strong',
+    '--accent',
     '--font-ui',
     '--main-background',
     '--text-color',
@@ -30,18 +35,79 @@ export function getThemeVariablesCSS(): string {
 
 export function getBasePreviewCSS(): string {
     return `
-      :root{background: var(--panel);}
-      :root[data-theme="dark"]{color-scheme: dark;}
-      body{margin:16px; background: var(--main-background); color: var(--text-color); font-family: var(--font-ui);}
-      @media print {
-        :root, body{background: white; color: black;}
+      :root:not([data-theme]), :root[data-theme] {
+        color-scheme: light;
+        background: var(--panel);
+        --pico-font-size: 16px;
+        --pico-line-height: 1.7;
+        --pico-color: var(--ink);
+        --pico-h1-color: var(--ink);
+        --pico-h2-color: var(--ink);
+        --pico-h3-color: var(--ink);
+        --pico-h4-color: var(--ink);
+        --pico-h5-color: var(--ink);
+        --pico-h6-color: var(--ink);
+        --pico-muted-color: var(--muted);
+        --pico-muted-border-color: var(--line-strong);
+        --pico-background-color: var(--panel);
+        --pico-code-background-color: var(--bg);
+        --pico-code-color: var(--ink);
+        --pico-code-kbd-background-color: var(--ink);
+        --pico-code-kbd-color: var(--panel);
+        --pico-blockquote-border-color: var(--line-strong);
+        --pico-blockquote-footer-color: var(--muted);
+        --pico-table-border-color: var(--line-strong);
+        --pico-table-row-stripped-background-color: var(--bg);
+        --pico-primary: var(--accent);
+        --pico-primary-hover: var(--accent);
+        --pico-primary-underline: var(--accent);
+        --pico-primary-hover-underline: var(--accent);
+        --pico-mark-background-color: var(--bg);
+        --pico-mark-color: var(--ink);
+        --pico-del-color: var(--ink);
+        --pico-ins-color: var(--ink);
       }
-      a{color: var(--loading-color);}
-      pre,code{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}
-      pre{background: var(--backgroundcolor-unhover); padding:12px; border-radius:4px; overflow:auto}
-      h1,h2,h3{margin-top:1.2em;}
-      table{border-collapse:collapse}
-      th,td{border:1px solid var(--border-color); padding:6px 10px}
+      :root[data-theme="dark"] { color-scheme: dark; }
+      body {
+        margin: 16px;
+        background: var(--panel);
+        color: var(--ink);
+        font: 16px/1.7 var(--font-ui);
+      }
+      article { background: var(--panel); color: var(--ink); }
+      article :where(h1, h2, h3, h4, h5, h6) { color: var(--ink); }
+      h1, h2, h3 { margin-top: 1.2em; }
+      a, a:is(:hover, :focus, :active) {
+        color: var(--accent);
+        text-decoration: underline;
+        text-decoration-color: currentColor;
+      }
+      pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      pre { padding: 12px; border-radius: 4px; overflow: auto; }
+      pre, code, mark { background: var(--bg); color: var(--ink); }
+      mark { border-bottom: 1px solid var(--line-strong); }
+      kbd { background: var(--ink); color: var(--panel); }
+      blockquote { border-inline-start: 3px solid var(--line-strong); color: var(--ink); }
+      blockquote footer, figure figcaption { color: var(--muted); }
+      del, ins { color: var(--ink); }
+      del { text-decoration: line-through; }
+      ins { text-decoration: underline; }
+      table { border-collapse: collapse; }
+      th, td { border: 1px solid var(--line-strong); padding: 6px 10px; color: var(--ink); }
+      th { background: var(--bg); font-weight: 700; }
+      td { background: var(--panel); }
+      hr { border: 0; border-top: 1px solid var(--line-strong); }
+      @media print {
+        :root:not([data-theme]), :root[data-theme] {
+          --panel: white;
+          --bg: white;
+          --ink: black;
+          --muted: black;
+          --line-strong: black;
+          --accent: black;
+          color-scheme: light;
+        }
+      }
     `;
 }
 

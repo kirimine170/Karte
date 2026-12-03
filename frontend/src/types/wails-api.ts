@@ -66,6 +66,8 @@ export interface FileItem {
     title?: string;
     modTime?: string;
     searchText?: string;
+    readOnly?: boolean;
+    from?: string;
     [key: string]: unknown;
 }
 

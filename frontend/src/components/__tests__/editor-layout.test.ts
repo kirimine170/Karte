@@ -69,7 +69,7 @@ describe('EditorLayout', () => {
                                 <textarea id="editor"></textarea>
                             </div>
                             <div id="editorFooter">
-                                <button id="recordingBtnFooter">🎤 録音</button>
+                                <button id="recordingBtnFooter">録音</button>
                                 <div id="recordingIndicatorFooter" style="display: none;"></div>
                             </div>
                         </div>

@@ -1,3 +1,4 @@
+import { icon } from './components/icons';
 // @ts-nocheck
 // D3.jsベースのグラフ描画モジュール
 
@@ -567,10 +568,10 @@ class GraphD3Module {
             const source = data.source?.id || data.source?.ID || data.source || data.Source || '';
             const target = data.target?.id || data.target?.ID || data.target || data.Target || '';
             content = `
-                <div style="font-weight: bold; margin-bottom: 4px;">Link: ${source.split('/').pop() || 'Unknown'} → ${target.split('/').pop() || 'Unknown'}</div>
+                <div style="font-weight: bold; margin-bottom: 4px;" class="graph-icon-row">Link: ${source.split('/').pop() || 'Unknown'} ${icon('arrow-right', 16)} ${target.split('/').pop() || 'Unknown'}</div>
                 <div><strong>Type:</strong> ${kind || 'N/A'}</div>
                 <div><strong>Weight:</strong> ${data.weight || data.Weight || 1}</div>
-                ${(data.targetUpdated || data.TargetUpdated) ? '<div style="color: #f39c12;"><strong>⚠️ Target Updated</strong></div>' : ''}
+                ${(data.targetUpdated || data.TargetUpdated) ? `<div class="graph-icon-row">${icon('triangle-alert', 16)}<strong>Target Updated</strong></div>` : ''}
                 ${data.sourceHash || data.SourceHash ? `<div><strong>Source Hash:</strong> ${(data.sourceHash || data.SourceHash).substring(0, 8)}...</div>` : ''}
                 ${data.targetHash || data.TargetHash ? `<div><strong>Target Hash:</strong> ${(data.targetHash || data.TargetHash).substring(0, 8)}...</div>` : ''}
             `;

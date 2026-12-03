@@ -12,7 +12,9 @@ export function researchWallPreview(api: any): any {
         for (const [path, value] of Object.entries({...state.documents,...state.boards,...state.media}) as [string,any][]) {
             if (!path.startsWith('content/')) continue;
             const index = all.findIndex((f: any) => f.path === path);
-            const item = {path,title:typeof value === 'string'?path.split('/').pop():value.title,modTime:new Date().toISOString()};
+            const item = typeof value === 'string'
+                ? { path, title: path.split('/').pop(), searchText: value, modTime: new Date().toISOString() }
+                : { path, title: value.title, readOnly: value.readOnly };
             if (index >= 0) all[index] = item; else all.push(item);
         }
         return all;

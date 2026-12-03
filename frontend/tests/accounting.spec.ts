@@ -124,7 +124,7 @@ test('close unchanged，discard cancel/confirm，Escape and focus without window
 });
 
 test('saved draft closes unchanged，delete cancel/confirm persists，posted readonly closes',async({page})=>{
-    await newDraft(page,'削除対象'); await page.getByRole('button',{name:'仕訳帳を開く →'}).click();
+    await newDraft(page,'削除対象'); await page.getByRole('button',{name:'仕訳帳を開く'}).click();
     await page.getByRole('button',{name:'確認・編集'}).click(); await page.getByRole('button',{name:'閉じる',exact:true}).click(); await expect(page.locator('.ac-entry-dialog')).toHaveCount(0);
     await page.getByRole('button',{name:'確認・編集'}).click(); await page.getByRole('button',{name:'下書きを削除'}).click();
     await page.getByRole('button',{name:'キャンセル',exact:true}).click(); await expect(page.locator('[name="description"]')).toHaveValue('削除対象');

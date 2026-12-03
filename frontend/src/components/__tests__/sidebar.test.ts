@@ -181,3 +181,31 @@ describe('Sidebar', () => {
         expect(document.getElementById('fileListStatus')?.textContent).toBe('一覧を更新しました（全1件）');
     });
 });
+
+it('groups inbox documents by month and keeps paths in tooltips', async () => {
+    const january = `content/inbox/2026-01/${'a'.repeat(64)}/message.md`;
+    const february = `content/inbox/2026-02/${'b'.repeat(64)}/message.md`;
+    document.body.innerHTML = '<aside class="side"><input id="q"><div id="tree"></div></aside>';
+    mockApi.GetFileList.mockResolvedValueOnce([
+        { path: january, title: '先月の文書' },
+        { path: 'content/shared/plans/plan.md', title: '計画' },
+        { path: february, title: '今月の文書', from: '受付' },
+        { path: 'content/note.md', title: 'メモ' },
+    ]);
+    const sidebar = new Sidebar(mockApi);
+    sidebar.init();
+    try {
+        await vi.waitFor(() => expect(document.querySelector('#tree [data-month]')).not.toBeNull());
+        const tree = document.querySelector('#tree')!;
+        expect(Array.from(tree.children, (node) => node.querySelector('.tree-heading')?.textContent))
+            .toEqual(['文書', '受信箱 2026-02', '受信箱 2026-01', 'shared/plans']);
+        expect(tree.querySelector('details[open]')?.getAttribute('data-month')).toBe('2026-02');
+        const item = tree.querySelector(`.item[data-path="${february}"]`)!;
+        expect(item.querySelector('.tree-title')?.textContent).toBe('今月の文書');
+        expect(item.querySelector('.tree-path')?.textContent).toBe('受付');
+        expect(item.getAttribute('title')).toBe(february);
+        expect(tree.textContent).not.toContain('b'.repeat(64));
+    } finally {
+        sidebar.destroy();
+    }
+});

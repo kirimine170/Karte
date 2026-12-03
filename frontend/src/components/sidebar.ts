@@ -1,15 +1,18 @@
 import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
-import { filterFilesByQuery, type FileItem } from '../logic';
-import type { BoardDocument, WailsAppAPI } from '../types/wails-api';
+import { filterFilesByQuery } from '../logic';
+import type { BoardDocument, FileItem, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
+import { fileCaptions, fileTitle, inboxMonth, shortPath } from '../utils/file-label';
+import { missingDocumentMessage } from '../utils/preview-links';
 import { updateDocumentPreview } from '../utils/preview-renderer';
 
 export class Sidebar extends BaseComponent {
     private unsubscribe: (() => void)[] = [];
     private api: WailsAppAPI;
     private refreshRevision = 0;
+    private openRevision = 0;
     private announceRefresh = false;
 
     // DOM要素
@@ -144,7 +147,8 @@ export class Sidebar extends BaseComponent {
     private setRefreshing(refreshing: boolean): void {
         if (this.refreshButton) {
             this.refreshButton.disabled = refreshing;
-            this.refreshButton.textContent = refreshing ? '更新中．．．' : '一覧を更新';
+            const label = this.refreshButton.querySelector('[data-refresh-label]') ?? this.refreshButton;
+            label.textContent = refreshing ? '更新中．．．' : '一覧を更新';
         }
         this.tree?.setAttribute('aria-busy', String(refreshing));
     }
@@ -161,11 +165,13 @@ export class Sidebar extends BaseComponent {
             return;
         }
 
-        // 検索でフィルタリング
-        const filteredFiles = filterFilesByQuery(files, query);
-
-        // ファイルリストをクリア
-        this.tree.innerHTML = '';
+        const previous = new Map(Array.from(this.tree.querySelectorAll<HTMLDetailsElement>('details[data-month]'),
+            (month) => [month.dataset.month, month.open]));
+        const filtered = filterFilesByQuery(files, query);
+        const captions = fileCaptions(filtered);
+        const folders = new Map<string, HTMLElement>();
+        const months = new Map<string, HTMLDetailsElement>();
+        this.tree.replaceChildren();
 
         if (!files.length) {
             const guide = this.createElement('p', 'file-list-empty');
@@ -173,47 +179,80 @@ export class Sidebar extends BaseComponent {
             this.tree.append(guide);
         }
 
-        // ファイルアイテムをレンダリング
-        const folders = new Map<string, HTMLElement>();
-        filteredFiles.forEach((file) => {
-            const path = file.path.replace(/^content\//, '');
-            const parts = path.split('/');
-            const folderPath = parts.slice(0, -1).join('/');
+        for (const file of filtered) {
+            const folderPath = file.path.replace(/^content\//, '').split('/').slice(0, -1).join('/');
+            const month = inboxMonth(file.path);
             let group = folders.get(folderPath);
             if (!group) {
                 group = this.createElement('div', 'tree-folder');
                 group.dataset.folderPath = folderPath;
-                const heading = this.createElement('div', 'tree-heading');
-                heading.textContent = folderPath ? `${folderPath} /` : '文書';
-                group.append(heading);
-                this.tree?.append(group);
                 folders.set(folderPath, group);
+                if (month) {
+                    let section = months.get(month);
+                    if (!section) {
+                        section = document.createElement('details');
+                        section.dataset.month = month;
+                        const heading = document.createElement('summary');
+                        heading.className = 'tree-heading';
+                        heading.textContent = `受信箱 ${month}`;
+                        section.append(heading);
+                        months.set(month, section);
+                    }
+                    section.append(group);
+                } else {
+                    const heading = this.createElement('div', 'tree-heading');
+                    heading.textContent = folderPath ? shortPath(folderPath) : '文書';
+                    if (heading.textContent !== folderPath && folderPath) {
+                        heading.title = folderPath;
+                        heading.tabIndex = 0;
+                        heading.setAttribute('aria-description', folderPath);
+                    }
+                    group.append(heading);
+                }
             }
-            const item = this.createElement('div', 'item');
-            item.dataset.path = file.path;
 
-            // 現在のファイルかどうか
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'item';
+            item.dataset.path = file.path;
+            item.title = file.path;
+            item.setAttribute('aria-description', file.path);
             if (file.path === currentPath) {
                 item.classList.add('active');
+                item.setAttribute('aria-current', 'true');
             }
-
-            // 未保存インジケーター（将来実装）
-            const unsavedDot = this.createElement('span', 'unsaved-dot');
-            item.appendChild(unsavedDot);
 
             const label = this.createElement('span', 'tree-label');
             const title = this.createElement('span', 'tree-title');
-            title.textContent = file.title || parts[parts.length - 1] || path;
-            const caption = this.createElement('small', 'tree-path');
-            caption.textContent = path;
-            label.append(title, caption);
+            title.textContent = fileTitle(file);
+            label.append(title);
+            const captionText = captions.get(file.path);
+            if (captionText) {
+                const caption = this.createElement('small', 'tree-path');
+                caption.textContent = captionText;
+                label.append(caption);
+            }
             item.append(label);
             group.append(item);
-        });
+        }
+
+        const documents = folders.get('');
+        if (documents) this.tree.append(documents);
+        const sortedMonths = [...months.keys()].sort().reverse();
+        for (const [index, month] of sortedMonths.entries()) {
+            const section = months.get(month)!;
+            section.open = Boolean(query || section.querySelector('.active')) || (previous.get(month) ?? index === 0);
+            this.tree.append(section);
+        }
+        for (const [path, group] of folders) {
+            if (path && !inboxMonth(path + '/')) this.tree.append(group);
+        }
     }
 
-    async openFile(path: string, failureMessage = 'ファイルの読み込みに失敗しました'): Promise<boolean> {
+    async openFile(path: string, failureMessage = 'ファイルの読み込みに失敗しました', onMissing?: () => void): Promise<boolean> {
         const docStore = useDocStore.getState();
+        const revision = ++this.openRevision;
+        const isPdf = path.toLowerCase().endsWith('.pdf');
 
         eventLogger.log('Sidebar', 'file-select', { path });
 
@@ -229,21 +268,38 @@ export class Sidebar extends BaseComponent {
         }
 
         try {
+            if (onMissing && !docStore.files.some((file) => file.path === path)) {
+                const files = (await this.api.GetFileList()) ?? [];
+                if (revision !== this.openRevision) return false;
+                docStore.setFiles(files);
+                if (!files.some((file) => file.path === path)) {
+                    onMissing();
+                    useUIStore.getState().setStatusMessage(missingDocumentMessage);
+                    return false;
+                }
+            }
             eventLogger.log('Sidebar', 'file-load-start', { path });
-            if (path.toLowerCase().endsWith('.board.md')) {
-                const board = await this.api.LoadBoard(path);
+            const board = path.toLowerCase().endsWith('.board.md') ? await this.api.LoadBoard(path) : undefined;
+            const content = board ? board.rawContent : await this.api.LoadFile(path);
+            if (isPdf && onMissing) await this.api.GetPdfFileURL(path);
+            if (revision !== this.openRevision) return false;
+            if (board && !onMissing) {
                 this.applyBoardDocument(board);
                 useUIStore.getState().setHomeVisible(false);
                 eventLogger.log('Sidebar', 'board-load-success', { path });
                 return true;
             }
-            // ファイルを読み込む
-            const content = await this.api.LoadFile(path);
+            if (board) useBoardStore.getState().setBoard(board);
             const ui = useUIStore.getState();
+            if (onMissing) {
+                docStore.setSearchQuery('');
+                ui.setSidebarVisible(true);
+            }
             ui.setActiveTab('editor');
             ui.setHomeVisible(false);
-            docStore.setCurrentPath(path);
-            if (path.toLowerCase().endsWith('.pdf')) {
+            docStore.setCurrentPath(path, Boolean(board));
+            if (onMissing) this.tree?.querySelector('.item.active')?.scrollIntoView?.({ block: 'nearest' });
+            if (isPdf) {
                 docStore.setMarkdownContent('');
                 docStore.setPreviewHtml('');
                 docStore.clearUnsavedChanges();
@@ -255,11 +311,29 @@ export class Sidebar extends BaseComponent {
                 // プレビューを更新
                 await this.updatePreview();
             }
-            return true;
+            if (onMissing && revision === this.openRevision && useDocStore.getState().currentPath === path &&
+                (board || isPdf || useDocStore.getState().files.some((file) => file.path === path && file.readOnly === true))) {
+                document.getElementById(isPdf ? 'pdfPane' : 'preview')?.focus();
+            }
+            return revision === this.openRevision;
         } catch (error) {
             console.error('Failed to load file:', error);
             eventLogger.log('Sidebar', 'file-load-error', { path, error: String(error) });
-            useUIStore.getState().setStatusMessage(failureMessage, 3000);
+            if (onMissing && revision === this.openRevision) {
+                try {
+                    const files = (await this.api.GetFileList()) ?? [];
+                    if (revision !== this.openRevision) return false;
+                    if (!files.some((file) => file.path === path)) {
+                        docStore.setFiles(files);
+                        onMissing();
+                        useUIStore.getState().setStatusMessage(missingDocumentMessage);
+                        return false;
+                    }
+                } catch {
+                    // 一覧を確認できないときは履歴を残す．
+                }
+            }
+            if (revision === this.openRevision) useUIStore.getState().setStatusMessage(failureMessage);
             return false;
         }
     }
@@ -283,6 +357,7 @@ export class Sidebar extends BaseComponent {
 
     destroy(): void {
         this.refreshRevision++;
+        this.openRevision++;
         this.unsubscribe.forEach((unsub) => unsub());
         this.unsubscribe = [];
     }
