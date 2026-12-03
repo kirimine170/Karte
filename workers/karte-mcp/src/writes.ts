@@ -1,9 +1,9 @@
-import { stringify } from "yaml";
 import { Budget, DriveError, folderMime, maxDownloadBytes, type DriveAccess, type DriveFile } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { resolve, type Grant } from "./policy";
 import { decode, encode, lower, normalize, sha256, strings, trim, type Env } from "./shared";
 import { documentWrites, excludedDocument, frontmatter } from "./sync/document";
+import { formatDocument } from "./sync/format";
 import { bodyLimit } from "./tools";
 
 export type Kind = "report" | "note";
@@ -170,8 +170,7 @@ export async function save(
       actor, author: member, author_id: member, created_at: created, doc_id: docID, kind, project: "agents",
       provenance: { actor, type: "canonical" }, self_declared: selfDeclared, sensitivity, tags, title, updated_at: time,
     };
-    const yaml = stringify(header, { defaultStringType: "QUOTE_DOUBLE", indent: 4, lineWidth: 0 });
-    const source = "---\n" + yaml + "---\n\n" + args.content;
+    const source = formatDocument(header as Record<string, unknown>, args.content);
     const parsed = frontmatter(source);
     if (!parsed || parsed.data.title !== title || parsed.data.doc_id !== docID || excludedDocument(name, source)) throw invalid();
     const bytes = encode(source).buffer;

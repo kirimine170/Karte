@@ -13,6 +13,7 @@ import { ImageGallery } from './components/image-gallery';
 import { CsvGallery } from './components/csv-gallery';
 import { bindGoogleLogin } from './components/google-login';
 import { EphyReview } from './components/ephy-review';
+import { Inbox } from './components/inbox';
 import { PostLab } from './components/post-lab';
 import { getWailsAppAPI, getWailsRuntimeAPI } from './api/wails-api';
 import { useUIStore, useDocStore, useASRStore, useExportStore, useModalStore, useCustomCssStore, useBoardStore } from './stores/index';
@@ -40,6 +41,7 @@ export class App {
         imageGallery: ImageGallery | null;
         csvGallery: CsvGallery | null;
         ephyReview: EphyReview | null;
+        inbox: Inbox | null;
         postLab: PostLab | null;
     } = {
             topbar: null,
@@ -55,6 +57,7 @@ export class App {
             imageGallery: null,
             csvGallery: null,
             ephyReview: null,
+            inbox: null,
             postLab: null,
         };
 
@@ -171,6 +174,13 @@ export class App {
 
         this.components.ephyReview = new EphyReview(this.api);
         this.components.ephyReview.init();
+        const review = this.components.ephyReview;
+        this.components.inbox = new Inbox(
+            this.api,
+            (id) => void review.open(id),
+            (path) => void this.components.sidebar?.openFile(path),
+        );
+        this.components.inbox.init();
 
         this.components.postLab = new PostLab(this.api);
         this.components.postLab.init();

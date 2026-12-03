@@ -5,6 +5,7 @@ import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { updateDocumentPreview } from '../utils/preview-renderer';
 import { writePreviewFrame } from '../utils/preview-frame';
+import { isInboxMessagePath, sanitizeUntrustedPreviewHtml } from '../utils/untrusted-html';
 import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
 import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
 import { updateAudioPlayerFromContent } from '../utils/preview-audio';
@@ -619,7 +620,10 @@ export class EditorLayout extends BaseComponent {
         this.previewDrop?.abort();
         this.previewDropDoc = null;
         const { signal } = this.previewFrame;
-        writePreviewFrame(this.preview, state.previewHtml, signal);
+        const previewHtml = isInboxMessagePath(path)
+            ? sanitizeUntrustedPreviewHtml(state.previewHtml)
+            : state.previewHtml;
+        writePreviewFrame(this.preview, previewHtml, signal);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
         // Textarea values and selection offsets use LF, even when the file does not.

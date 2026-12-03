@@ -198,6 +198,7 @@ export function createBrowserApi() {
         },
         async WithdrawDecision(_decisionID: string) {},
         async ListInbox() { return []; },
+        async ListInboxTrash() { return []; },
         async ReadInboxItem() { throw new Error('受信箱の項目が見つかりません'); },
         async MarkInboxRead() {},
         async TrashInboxItem() {},

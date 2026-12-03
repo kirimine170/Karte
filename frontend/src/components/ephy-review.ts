@@ -85,12 +85,16 @@ export class EphyReview extends BaseComponent {
         }, EphyReview.POLL_INTERVAL_MS);
     }
 
-    async open(): Promise<void> {
+    async open(candidateId?: string): Promise<void> {
+        if (candidateId !== undefined) {
+            if (this.proposalSelect) this.proposalSelect.value = '';
+            this.selectProposal('');
+        }
         if (this.modal) {
             this.modal.style.display = 'flex';
             this.modal.setAttribute('aria-hidden', 'false');
         }
-        await Promise.all([this.refresh(), this.decisionLog?.refresh()]);
+        await Promise.all([this.refresh(false, candidateId), this.decisionLog?.refresh()]);
     }
 
     close(): void {
@@ -100,9 +104,10 @@ export class EphyReview extends BaseComponent {
         }
     }
 
-    async refresh(silent = false): Promise<void> {
+    async refresh(silent = false, candidateId?: string): Promise<void> {
         try {
             const inbox = await this.api.ListEphyProposals();
+            if (silent && this.modal?.getAttribute('aria-hidden') === 'false') return;
             this.proposals = inbox.proposals || [];
             this.updateOpenButton();
             if (this.errors) {
@@ -122,7 +127,11 @@ export class EphyReview extends BaseComponent {
                     this.proposalSelect.append(option);
                 }
             }
-            this.selectProposal(this.proposals[0]?.proposal.candidate_id || '');
+            const selected = candidateId === undefined ? this.proposals[0]
+                : this.proposals.find(({ proposal }) => proposal.candidate_id === candidateId);
+            const id = selected?.proposal.candidate_id ?? '';
+            if (this.proposalSelect) this.proposalSelect.value = id;
+            this.selectProposal(id);
         } catch (error) {
             if (!silent) {
                 useUIStore.getState().setStatusMessage('Ephy候補の読み込みに失敗しました', 4000);

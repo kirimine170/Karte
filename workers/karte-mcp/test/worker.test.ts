@@ -657,15 +657,17 @@ test("creates and indexes a report, audits its hash, and requires the current ba
     const [bytes] = drive.bodies.values();
     expect(created.sha256).toBe(await sha256(bytes));
     const parsed = frontmatter(decode(bytes))!;
-    const { created_at, updated_at, doc_id: parsedID, title, tags, ...fields } = parsed.data;
+    const { created_at, updated_at, doc_id: parsedID, title, tags, printout, ...fields } = parsed.data;
     expect(created_at).toBe(updated_at);
     expect(updated_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(printout).toBe("infinite");
+    const tagText = Array.isArray(tags) ? tags.join(",") : String(tags ?? "");
     expect({
       result: { ...created, sha256: "" },
       doc_id: parsedID,
       body: parsed.body,
       title,
-      tags: (tags as string[]).join(","),
+      tags: tagText.split(",").map(tag => tag.trim()).join(","),
       fields,
     }).toEqual({
       ...goReport,

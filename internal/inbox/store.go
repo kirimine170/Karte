@@ -13,6 +13,7 @@ import (
 
 	"karte/internal/canonical"
 	"karte/internal/ephyoutbox"
+	fm "karte/internal/frontmatter"
 
 	"gopkg.in/yaml.v3"
 )
@@ -28,6 +29,15 @@ const (
 func IsPath(path string) bool {
 	path = strings.ToLower(filepath.ToSlash(path))
 	return path == Directory || strings.HasPrefix(path, Directory+"/")
+}
+
+func IsMessagePath(path string) bool {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	if !IsPath(path) || len(parts) != 5 || !validID(parts[3]) || parts[4] != "message.md" {
+		return false
+	}
+	_, err := time.Parse("2006-01", parts[2])
+	return err == nil
 }
 
 func IsStoragePath(path string) bool {
@@ -252,7 +262,13 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 		if err != nil {
 			return "", "", "", err
 		}
-		if digest == nil || *digest != events[0].After {
+		lastHash := events[0].After
+		for _, event := range events[1:] {
+			if event.Type == "edited" {
+				lastHash = event.After
+			}
+		}
+		if digest == nil || *digest != lastHash {
 			return "", "", "", canonical.ErrConflict
 		}
 		if err := syncState(w); err != nil {
@@ -321,11 +337,11 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	if reply := textField(front, "in_reply_to"); reply != "" {
 		meta["in_reply_to"] = reply
 	}
-	header, err := yaml.Marshal(meta)
+	formatted, err := fm.FormatDocument(meta, proposal.ProposedBody)
 	if err != nil {
 		return "", "", "", err
 	}
-	raw := []byte("---\n" + string(header) + "---\n" + proposal.ProposedBody)
+	raw := []byte(formatted)
 	if old, err := w.Read(path); err == nil {
 		item, err := decodeItem(id, path, old)
 		if err != nil || item.From != sender || item.Metadata["doc_id"] != "incoming-"+id || item.Body != proposal.ProposedBody {
@@ -349,10 +365,22 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	return id, path, digest, syncState(w)
 }
 
+func splitMessage(content string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(content, "---\n")
+	if !ok {
+		return "", content, false
+	}
+	header, body, ok := strings.Cut(rest, "\n---\n")
+	if !ok {
+		return "", content, false
+	}
+	return header, body, true
+}
+
 func decodeItem(id, path string, raw []byte) (Item, error) {
 	item := Item{ID: id, Path: path}
-	header, body, ok := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
-	if !ok || !bytes.HasPrefix(raw, []byte("---\n")) {
+	header, body, ok := splitMessage(string(raw))
+	if !ok {
 		return item, fmt.Errorf("invalid inbox message")
 	}
 	var fields struct {
@@ -385,6 +413,14 @@ func loadItem(w *canonical.Writer, id string, events []Event) (Item, error) {
 }
 
 func (s Store) List() ([]Item, error) {
+	return s.list(false)
+}
+
+func (s Store) ListTrash() ([]Item, error) {
+	return s.list(true)
+}
+
+func (s Store) list(trashed bool) ([]Item, error) {
 	items := []Item{}
 	err := canonical.WithWriter(s.Root, func(w *canonical.Writer) error {
 		all, err := allEvents(w)
@@ -395,7 +431,7 @@ func (s Store) List() ([]Item, error) {
 			return err
 		}
 		for id, events := range all {
-			if project(events).Trashed {
+			if project(events).Trashed != trashed {
 				continue
 			}
 			item, err := loadItem(w, id, events)

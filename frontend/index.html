@@ -75,6 +75,7 @@
         <button class="btn" id="saveBtn">保存</button>
         <button class="btn" id="newBtn">新規</button>
         <button class="btn" id="webClipBtn">Web Clip</button>
+        <button class="btn" id="inboxBtn" aria-haspopup="dialog">受信箱 <span data-inbox-count aria-hidden="true" hidden></span></button>
         <button class="btn" id="ephyReviewBtn">候補レビュー</button>
         <button class="btn" id="exportPdfBtn">PDFエクスポート</button>
         <button class="btn" id="customCssBtn">Custom CSS</button>
@@ -468,6 +469,25 @@
   </div>
 
   <!-- Ephy proposal review modal -->
+  <dialog id="inboxPanel" aria-labelledby="inboxTitle">
+    <header class="inbox-header">
+      <h2 id="inboxTitle">受信箱</h2>
+      <form method="dialog"><button class="btn btn-secondary" autofocus>閉じる</button></form>
+    </header>
+    <p data-inbox-error role="status" hidden></p>
+    <div class="inbox-columns">
+      <nav aria-label="フォルダ">
+        <button class="btn btn-secondary" data-folder="inbox" aria-pressed="true">受信箱</button>
+        <button class="btn btn-secondary" data-folder="review" aria-pressed="false">要確認</button>
+        <button class="btn btn-secondary" data-folder="trash" aria-pressed="false">ゴミ箱</button>
+        <button class="btn btn-secondary" data-folder="sent" aria-pressed="false">送信済み</button>
+        <button class="btn btn-secondary" data-folder="threads" aria-pressed="false">スレッド</button>
+      </nav>
+      <section data-inbox-list aria-label="一覧"></section>
+      <article data-inbox-detail aria-label="本文"></article>
+    </div>
+  </dialog>
+
   <div id="ephyReviewModal" class="modal" style="display:none;" aria-hidden="true">
     <div class="modal-content ephy-review-content">
       <h3>候補レビュー</h3>

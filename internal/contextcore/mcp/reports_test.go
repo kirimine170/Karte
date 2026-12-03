@@ -59,7 +59,8 @@ func TestWriteReport(t *testing.T) {
 	}
 	header, body := fm.ParseFrontMatter(string(raw))
 	if canonical.Hash(raw) != created.SHA256 || header == nil || body != args["content"] ||
-		header.Title != "テスト秘書 の日報 2028-02-29" || header.Tags != "report,daily,合成 資料" ||
+		header.Title != "テスト秘書 の日報 2028-02-29" ||
+		!slices.Equal(fm.NormalizeTags(header.Tags), []string{"report", "daily", "合成 資料"}) ||
 		header.Raw["sensitivity"] != "internal" || header.Raw["author"] != "テスト秘書" ||
 		header.Raw["author_id"] != "KT-9001" || header.Raw["actor"] != decisionlog.AgentGrok ||
 		header.Raw["self_declared"] != true {
