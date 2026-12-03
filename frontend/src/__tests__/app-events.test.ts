@@ -164,4 +164,36 @@ describe('App file events', () => {
         expect(useDocStore.getState().markdownContent).toBe('source draft');
         expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
     });
+
+    it('does not switch tabs when Drive updates the open board in the background', async () => {
+        const board = {
+            path: 'content/study.board.md',
+            title: '研究',
+            docId: 'board:study',
+            type: 'karte-board',
+            version: 1,
+            created: '2026-10-26',
+            updated: '2026-12-04',
+            tags: [],
+            notes: '',
+            rawContent: 'from drive',
+            cards: [],
+            edges: [],
+            layout: { cards: {}, viewport: { x: 0, y: 0, zoom: 1 } },
+        };
+        app.api.LoadBoard = vi.fn().mockResolvedValue(board);
+        useBoardStore.setState({ board: { ...board, rawContent: 'old board' } });
+        useDocStore.setState({
+            currentPath: board.path,
+            markdownContent: 'old board',
+            hasUnsavedChanges: false,
+            boardPreview: true,
+        });
+        useUIStore.setState({ activeTab: 'editor' });
+        handlers.get('file-changed')?.([board.path]);
+        await vi.waitFor(() => expect(app.api.LoadBoard).toHaveBeenCalledWith(board.path));
+        expect(useUIStore.getState().activeTab).toBe('editor');
+        expect(useDocStore.getState().boardPreview).toBe(true);
+        expect(useDocStore.getState().markdownContent).toBe('from drive');
+    });
 });

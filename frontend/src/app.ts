@@ -313,7 +313,10 @@ export class App {
                 this.noticeDriveChangeIfEditing(path);
                 return;
             }
-            this.applyBoardDocument(board);
+            this.applyBoardDocument(board, { keepView: true });
+            if (useDocStore.getState().boardPreview) {
+                await updateDocumentPreview(this.api);
+            }
             return;
         }
         const content = await this.api.LoadFile(path);
@@ -338,7 +341,10 @@ export class App {
         }
         if (path.toLowerCase().endsWith('.board.md')) {
             const board = await this.api.LoadBoard(path);
-            this.applyBoardDocument(board);
+            this.applyBoardDocument(board, { keepView: true });
+            if (useDocStore.getState().boardPreview) {
+                await updateDocumentPreview(this.api);
+            }
             return;
         }
         const content = await this.api.LoadFile(path);
@@ -353,13 +359,17 @@ export class App {
         }
     }
 
-    private applyBoardDocument(board: BoardDocument): void {
+    private applyBoardDocument(board: BoardDocument, options?: { keepView?: boolean }): void {
+        const keepView = options?.keepView === true;
+        const doc = useDocStore.getState();
         useBoardStore.getState().setBoard(board);
-        useDocStore.getState().setCurrentPath(board.path);
-        useDocStore.getState().setMarkdownContent(board.rawContent);
-        useDocStore.getState().setPreviewHtml('');
-        useDocStore.getState().clearUnsavedChanges();
-        useUIStore.getState().setActiveTab('board');
+        doc.setCurrentPath(board.path, keepView ? doc.boardPreview : false);
+        doc.setMarkdownContent(board.rawContent);
+        if (!keepView) {
+            doc.setPreviewHtml('');
+            useUIStore.getState().setActiveTab('board');
+        }
+        doc.clearUnsavedChanges();
     }
 
     private setupWailsEvents(): void {
