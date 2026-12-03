@@ -84,7 +84,9 @@ export class DecisionLog {
             let message;
             try {
                 const account = await this.api.GoogleAccountStatus();
-                message = account.connected ? googleSyncText(await this.api.GoogleDecisionSyncStatus()) : 'Googleに未ログイン';
+                message = account.keychainDenied ? 'キーチェーンへのアクセスが許可されませんでした．'
+                    : account.clientConfigPending ? '保存したGoogleの設定を確認してください．'
+                    : account.connected ? googleSyncText(await this.api.GoogleDecisionSyncStatus()) : 'Googleに未ログイン';
             } catch {
                 message = '同期の状態を読み込めませんでした．';
             }

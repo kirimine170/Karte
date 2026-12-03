@@ -27,6 +27,7 @@ const (
 )
 
 var ErrSignedOut = errors.New("Googleアカウントにログインしてください")
+var errClientConfigPending = errors.New("保存したGoogleの設定を確認してください")
 var errMissingCredential = errors.New("Google credential is absent")
 
 type Config struct {
@@ -35,14 +36,16 @@ type Config struct {
 }
 
 type Status struct {
-	Connected     bool            `json:"connected"`
-	Email         string          `json:"email,omitempty"`
-	Configured    bool            `json:"configured"`
-	ClientSaved   bool            `json:"clientSaved"`
-	ClientStorage bool            `json:"clientStorage"`
-	ShowGuide     bool            `json:"showGuide"`
-	AccountError  string          `json:"accountError,omitempty"`
-	AutoSync      *AutoSyncResult `json:"autoSync,omitempty"`
+	Connected           bool            `json:"connected"`
+	Email               string          `json:"email,omitempty"`
+	Configured          bool            `json:"configured"`
+	ClientSaved         bool            `json:"clientSaved"`
+	ClientStorage       bool            `json:"clientStorage"`
+	ShowGuide           bool            `json:"showGuide"`
+	ClientConfigPending bool            `json:"clientConfigPending,omitempty"`
+	KeychainDenied      bool            `json:"keychainDenied,omitempty"`
+	AccountError        string          `json:"accountError,omitempty"`
+	AutoSync            *AutoSyncResult `json:"autoSync,omitempty"`
 }
 
 type credential struct {
@@ -66,6 +69,9 @@ type Session struct {
 	config                Config
 	clientSaved           bool
 	clientStore           credentialStore
+	clientCache           credentialCache
+	tokenCache            credentialCache
+	deferClientLoad       bool
 	clientStorage         bool
 	store                 credentialStore
 	client                *http.Client
@@ -85,17 +91,34 @@ func NewSession(config Config) *Session {
 	}
 }
 
+// read is called with Session.mu held.
 func (s *Session) read() (credential, error) {
-	raw, err := s.store.load()
+	raw, err := s.tokenCache.load(s.store)
+	if errors.Is(err, ErrKeychainDenied) {
+		return credential{}, err
+	}
+	if errors.Is(s.clientCache.err, ErrKeychainDenied) {
+		return credential{}, s.clientCache.err
+	}
+	var value credential
+	valid := err == nil && json.Unmarshal(raw, &value) == nil &&
+		value.AccessToken != "" && value.RefreshToken != "" && value.Subject != ""
+	// A custom client may be needed for an existing token or a build without defaults.
+	if !s.config.ready() || (valid && value.ClientID != s.config.ClientID) {
+		if s.deferClientLoad && s.clientStore != nil && !s.clientCache.loaded {
+			return credential{}, errClientConfigPending
+		}
+		if err := s.loadClientConfig(); err != nil {
+			return credential{}, err
+		}
+	}
 	if errors.Is(err, errMissingCredential) || errors.Is(err, errOSCredentialUnavailable) {
 		return credential{}, ErrSignedOut
 	}
 	if err != nil {
 		return credential{}, fmt.Errorf("OSのGoogle認証情報を読み込めません")
 	}
-	var value credential
-	if err := json.Unmarshal(raw, &value); err != nil || value.AccessToken == "" ||
-		value.RefreshToken == "" || value.Subject == "" || value.ClientID != s.config.ClientID {
+	if !valid || value.ClientID != s.config.ClientID {
 		return credential{}, fmt.Errorf("Google認証情報を確認できません。再ログインしてください")
 	}
 	return value, nil
@@ -106,7 +129,10 @@ func (s *Session) save(value credential) error {
 	if err != nil {
 		return fmt.Errorf("Google認証情報を変換できません")
 	}
-	if err := s.store.save(raw); err != nil {
+	if err := s.tokenCache.save(s.store, raw); err != nil {
+		if errors.Is(err, ErrKeychainDenied) {
+			return err
+		}
 		return fmt.Errorf("Google認証情報をOSの保管場所に保存できません")
 	}
 	return nil
@@ -115,17 +141,60 @@ func (s *Session) save(value credential) error {
 func (s *Session) Status() (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status := s.status()
+	return s.accountStatus(), nil
+}
+
+func (s *Session) ClientConfigStatus() (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := s.accountStatus()
+	if !status.KeychainDenied {
+		_ = s.loadClientConfig()
+		status = s.accountStatus()
+	}
+	return status, nil
+}
+
+func (s *Session) RetryKeychain() (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if errors.Is(s.tokenCache.err, ErrKeychainDenied) {
+		s.tokenCache = credentialCache{}
+		// The retry only reads the denied item. If a second item is needed,
+		// let the user open it separately.
+		s.deferClientLoad = true
+	} else if errors.Is(s.clientCache.err, ErrKeychainDenied) || s.deferClientLoad {
+		s.deferClientLoad = false
+		s.clientCache = credentialCache{}
+		_ = s.loadClientConfig()
+	}
+	status := s.accountStatus()
+	s.deferClientLoad = status.ClientConfigPending
+	return status, nil
+}
+
+func (s *Session) accountStatus() Status {
 	value, err := s.read()
+	status := s.status()
+	if errors.Is(err, ErrKeychainDenied) {
+		status.KeychainDenied = true
+		status.AccountError = ErrKeychainDenied.Error() + "．もう一度試すと，確認の窓が1回出ます．「Always Allow」を選ぶと，再確認が減ります．"
+		return status
+	}
+	if errors.Is(err, errClientConfigPending) {
+		status.ClientConfigPending = true
+		status.AccountError = err.Error() + "．"
+		return status
+	}
 	if errors.Is(err, ErrSignedOut) {
-		return status, nil
+		return status
 	}
 	if err != nil {
 		status.AccountError = err.Error()
-		return status, nil
+		return status
 	}
 	status.Connected, status.Email = true, value.Email
-	return status, nil
+	return status
 }
 
 func (s *Session) status() Status {
@@ -135,7 +204,10 @@ func (s *Session) status() Status {
 func (s *Session) SignOut() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.store.remove(); err != nil && !errors.Is(err, errMissingCredential) {
+	if err := s.tokenCache.remove(s.store); err != nil {
+		if errors.Is(err, ErrKeychainDenied) {
+			return err
+		}
 		return fmt.Errorf("OSのGoogle認証情報を削除できません")
 	}
 	return nil
@@ -148,6 +220,12 @@ func (s *Session) SignIn(ctx context.Context, openBrowser func(string)) (Status,
 	defer s.signInMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := s.read(); errors.Is(err, ErrKeychainDenied) {
+		return s.accountStatus(), err
+	}
+	if err := s.loadClientConfig(); err != nil {
+		return s.accountStatus(), err
+	}
 	if !s.config.ready() {
 		return s.status(), ErrClientSetup
 	}

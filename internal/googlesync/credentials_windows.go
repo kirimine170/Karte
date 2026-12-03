@@ -17,6 +17,8 @@ var (
 	credFree   = advapi.NewProc("CredFree")
 )
 
+const credentialStorageAvailable = true
+
 const genericCredential = 1
 const localMachinePersistence = 2
 

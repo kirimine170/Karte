@@ -19,21 +19,37 @@ func (c Config) ready() bool {
 }
 
 func NewDesktopSession() *Session {
-	return newDesktopSession(osCredentialStore{key: "Karte.GoogleOAuthClient"})
+	s := newDesktopSession(osCredentialStore{key: "Karte.GoogleOAuthClient"})
+	s.clientStorage = credentialStorageAvailable
+	return s
 }
 
 func newDesktopSession(store credentialStore) *Session {
-	s := NewSession(Config{})
+	s := NewSession(desktopConfig(Config{}))
 	s.clientStore = store
-	raw, err := store.load()
-	s.clientStorage = !errors.Is(err, errOSCredentialUnavailable)
+	s.clientStorage = true
+	return s
+}
+
+// loadClientConfig is called with Session.mu held.
+func (s *Session) loadClientConfig() error {
+	if s.clientStore == nil {
+		return nil
+	}
+	raw, err := s.clientCache.load(s.clientStore)
+	if errors.Is(err, ErrKeychainDenied) {
+		return err
+	}
+	if errors.Is(err, errOSCredentialUnavailable) {
+		s.clientStorage = false
+	}
 	var saved Config
-	if err == nil && json.Unmarshal(raw, &saved) != nil {
+	if err != nil || json.Unmarshal(raw, &saved) != nil {
 		saved = Config{}
 	}
 	s.clientSaved = saved.ready()
 	s.config = desktopConfig(saved)
-	return s
+	return nil
 }
 
 func desktopConfig(saved Config) Config {
@@ -79,7 +95,10 @@ func (s *Session) SaveClientConfig(config Config) error {
 	if s.clientStore == nil {
 		return errors.New("この環境ではGoogleログインの設定を保存できません．")
 	}
-	if err := s.clientStore.save(raw); err != nil {
+	if err := s.clientCache.save(s.clientStore, raw); err != nil {
+		if errors.Is(err, ErrKeychainDenied) {
+			return err
+		}
 		if errors.Is(err, errOSCredentialUnavailable) {
 			return errors.New("このOSではGoogleログインの設定を安全に保存できません．")
 		}
@@ -96,7 +115,10 @@ func (s *Session) ClearClientConfig() error {
 	if s.clientStore == nil {
 		return errors.New("この環境ではGoogleログインの設定を削除できません．")
 	}
-	if err := s.clientStore.remove(); err != nil && !errors.Is(err, errMissingCredential) {
+	if err := s.clientCache.remove(s.clientStore); err != nil {
+		if errors.Is(err, ErrKeychainDenied) {
+			return err
+		}
 		if errors.Is(err, errOSCredentialUnavailable) {
 			return errors.New("このOSではGoogleログインの設定を安全に削除できません．")
 		}

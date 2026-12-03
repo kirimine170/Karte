@@ -11,25 +11,34 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type testCredentials struct {
-	data []byte
+	data                  []byte
+	loadErr               error
+	loads, saves, removes int
 }
 
 func (m *testCredentials) load() ([]byte, error) {
+	m.loads++
+	if m.loadErr != nil {
+		return nil, m.loadErr
+	}
 	if m.data == nil {
 		return nil, errMissingCredential
 	}
 	return m.data, nil
 }
 func (m *testCredentials) save(data []byte) error {
+	m.saves++
 	m.data = append([]byte(nil), data...)
 	return nil
 }
 func (m *testCredentials) remove() error {
+	m.removes++
 	m.data = nil
 	return nil
 }
@@ -124,5 +133,118 @@ func TestDesktopOAuthAndCredentialLifecycle(t *testing.T) {
 	}
 	if _, err := restarted.authorization(ctx); !errors.Is(err, ErrSignedOut) {
 		t.Fatal("credential remained after logout")
+	}
+}
+
+func TestCredentialCache(t *testing.T) {
+	config := Config{"synthetic-id", "synthetic-secret"}
+	value := credential{
+		AccessToken: "access", RefreshToken: "refresh", ClientID: config.ClientID,
+		Subject: "subject", ExpiresAt: time.Now().Add(time.Hour).UTC(),
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := &testCredentials{data: raw}
+	s := NewSession(config)
+	s.store = vault
+
+	start := make(chan struct{})
+	var requests sync.WaitGroup
+	requests.Add(2)
+	go func() {
+		defer requests.Done()
+		<-start
+		if status, err := s.Status(); err != nil || !status.Connected {
+			t.Errorf("status: %+v, %v", status, err)
+		}
+	}()
+	go func() {
+		defer requests.Done()
+		<-start
+		if got, err := s.authorization(context.Background()); err != nil || got.AccessToken != value.AccessToken {
+			t.Errorf("authorization failed: %v", err)
+		}
+	}()
+	close(start)
+	requests.Wait()
+
+	if err := s.save(value); err != nil {
+		t.Fatal(err)
+	}
+	if vault.loads != 1 || vault.saves != 0 {
+		t.Fatalf("unchanged token: %d loads, %d saves", vault.loads, vault.saves)
+	}
+	value.AccessToken = "updated"
+	if err := s.save(value); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.authorization(context.Background()); err != nil || got.AccessToken != value.AccessToken {
+		t.Fatalf("updated authorization: %v", err)
+	}
+	if vault.loads != 1 || vault.saves != 1 {
+		t.Fatalf("updated token: %d loads, %d saves", vault.loads, vault.saves)
+	}
+}
+
+func TestSaveWithoutPriorLoadDoesNotRead(t *testing.T) {
+	config := Config{"synthetic-id", "synthetic-secret"}
+	value := credential{
+		AccessToken: "access", RefreshToken: "refresh", ClientID: config.ClientID,
+		Subject: "subject", ExpiresAt: time.Now().Add(time.Hour).UTC(),
+	}
+	vault := &testCredentials{}
+	s := NewSession(config)
+	s.store = vault
+	if err := s.save(value); err != nil {
+		t.Fatal(err)
+	}
+	if vault.loads != 0 || vault.saves != 1 {
+		t.Fatalf("first save: %d loads, %d saves", vault.loads, vault.saves)
+	}
+	if err := s.save(value); err != nil {
+		t.Fatal(err)
+	}
+	if vault.loads != 0 || vault.saves != 1 {
+		t.Fatalf("unchanged save: %d loads, %d saves", vault.loads, vault.saves)
+	}
+}
+
+func TestKeychainDenial(t *testing.T) {
+	config := Config{"synthetic-id", "synthetic-secret"}
+	raw, err := json.Marshal(credential{
+		AccessToken: "access", RefreshToken: "refresh", ClientID: config.ClientID, Subject: "subject",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := &testCredentials{data: raw, loadErr: fmt.Errorf("denied: %w", ErrKeychainDenied)}
+	s := NewSession(config)
+	s.store = vault
+
+	for range 2 {
+		if status, err := s.Status(); err != nil || status.Connected || !status.KeychainDenied || status.AccountError == "" {
+			t.Fatalf("denied status: %+v, %v", status, err)
+		}
+	}
+	if _, err := s.authorization(context.Background()); !errors.Is(err, ErrKeychainDenied) {
+		t.Fatalf("authorization: %v", err)
+	}
+	if err := s.SignOut(); !errors.Is(err, ErrKeychainDenied) {
+		t.Fatalf("sign-out while denied: %v", err)
+	}
+	if vault.loads != 1 || vault.removes != 0 {
+		t.Fatalf("denial: %d loads, %d removes", vault.loads, vault.removes)
+	}
+	if status, _ := s.RetryKeychain(); !status.KeychainDenied || vault.loads != 2 {
+		t.Fatalf("denied again: %+v, %d loads", status, vault.loads)
+	}
+	vault.loadErr = nil
+	if status, _ := s.RetryKeychain(); !status.Connected || status.KeychainDenied || vault.loads != 3 || vault.removes != 0 {
+		t.Fatalf("retry: %+v, %d loads, %d removes", status, vault.loads, vault.removes)
+	}
+	if status, _ := s.RetryKeychain(); !status.Connected || vault.loads != 3 {
+		t.Fatalf("retry after success: %+v, %d loads", status, vault.loads)
 	}
 }

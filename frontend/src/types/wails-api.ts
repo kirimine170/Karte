@@ -14,6 +14,8 @@ export interface DecisionRecord {
 }
 
 export interface GoogleAccountStatus {
+    keychainDenied?: boolean;
+    clientConfigPending?: boolean;
     connected: boolean;
     email?: string;
     configured: boolean;
@@ -356,6 +358,8 @@ export interface WailsAppAPI {
     ListDecisionLog(): Promise<DecisionRecord[]>;
     ExportDecisionLog(recipient: string): Promise<boolean>;
     GoogleAccountStatus(): Promise<GoogleAccountStatus>;
+    GoogleClientConfigStatus(): Promise<GoogleAccountStatus>;
+    RetryGoogleKeychain(): Promise<GoogleAccountStatus>;
     SaveGoogleClientConfig(id: string, secret: string): Promise<GoogleAccountStatus>;
     ClearGoogleClientConfig(): Promise<GoogleAccountStatus>;
     DismissGoogleLoginGuide(): Promise<void>;

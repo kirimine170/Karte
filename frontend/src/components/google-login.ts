@@ -14,6 +14,7 @@ export function bindGoogleLogin(
     const guide = panel.querySelector<HTMLElement>('[data-google-guide]')!;
     const later = panel.querySelector<HTMLButtonElement>('[data-google-later]')!;
     const status = panel.querySelector<HTMLElement>('[data-google-status]')!;
+    const retry = panel.querySelector<HTMLButtonElement>('[data-google-retry]')!;
     const signIn = panel.querySelector<HTMLButtonElement>('[data-google-sign-in]')!;
     const signOut = panel.querySelector<HTMLButtonElement>('[data-google-sign-out]')!;
     const privacy = panel.querySelector<HTMLElement>('[data-google-privacy]')!;
@@ -40,6 +41,7 @@ export function bindGoogleLogin(
     let syncValue: GoogleSyncStatus;
     let refreshPending = false;
     let shownAutoEnable = false;
+    let skipOpenRefresh = false;
 
     const renderSync = (value: GoogleSyncStatus) => {
         syncValue = value;
@@ -85,15 +87,22 @@ export function bindGoogleLogin(
     const render = async (value: GoogleAccountStatus) => {
         if (account?.autoSync !== value.autoSync) targets.replaceChildren();
         account = value;
-        const canEdit = !value.connected && value.clientStorage;
+        const needsAccess = value.keychainDenied || value.clientConfigPending;
+        if (needsAccess && !panel.open) {
+            skipOpenRefresh = true;
+            panel.open = true;
+        }
+        const canEdit = !needsAccess && !value.connected && value.clientStorage;
         if (!value.connected) {
             summary.textContent = 'Google同期';
             shownAutoEnable = false;
         }
-        guide.hidden = !value.showGuide;
+        guide.hidden = Boolean(needsAccess) || !value.showGuide;
+        retry.hidden = !needsAccess;
+        retry.textContent = value.clientConfigPending ? '保存した設定を確認' : 'もう一度試す';
         signOut.hidden = sync.hidden = !value.connected;
-        privacy.hidden = value.connected;
-        signIn.hidden = value.connected || !value.configured || !value.clientStorage;
+        privacy.hidden = Boolean(needsAccess) || value.connected;
+        signIn.hidden = Boolean(needsAccess) || value.connected || !value.configured || !value.clientStorage;
         if (!canEdit) editing = false;
         form.hidden = !canEdit || (value.configured && !editing);
         edit.hidden = !canEdit || !value.configured || !form.hidden;
@@ -107,7 +116,7 @@ export function bindGoogleLogin(
     };
     const run = async (operation: () => Promise<GoogleAccountStatus | void>, feedback = status) => {
         if (signIn.disabled) return;
-        later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = true;
+        retry.disabled = later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = true;
         sync.inert = true;
         try {
             const value = await operation();
@@ -115,7 +124,7 @@ export function bindGoogleLogin(
         } catch (error) {
             feedback.textContent = String(error);
         } finally {
-            later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = false;
+            retry.disabled = later.disabled = signIn.disabled = signOut.disabled = save.disabled = edit.disabled = clear.disabled = false;
             sync.inert = false;
             if (refreshPending && !signal.aborted) {
                 refreshPending = false;
@@ -151,6 +160,7 @@ export function bindGoogleLogin(
         setSync(name.value, true);
     }, { signal });
     const stopSetup = runtime.EventsOn('google-sync-setup', refresh);
+    const stopAccount = runtime.EventsOn('google-account-status', refresh);
     const stopUpdates = runtime.EventsOn('google-decision-sync', () => {
         if (!signIn.disabled && account?.connected) {
             void run(async () => renderSync(await api.GoogleDecisionSyncStatus()), syncError);
@@ -158,13 +168,17 @@ export function bindGoogleLogin(
     });
     signal.addEventListener('abort', () => {
         stopSetup();
+        stopAccount();
         stopUpdates();
     }, { once: true });
 
     panel.hidden = false;
     void run(async () => {
         const value = await api.GoogleAccountStatus();
-        if (value.showGuide && !signal.aborted) panel.open = true;
+        if ((value.showGuide || value.keychainDenied || value.clientConfigPending) && !signal.aborted) {
+            skipOpenRefresh = true;
+            panel.open = true;
+        }
         return value;
     });
 
@@ -176,17 +190,28 @@ export function bindGoogleLogin(
     }, { signal });
     panel.addEventListener('toggle', () => {
         if (!panel.open) {
+            skipOpenRefresh = false;
             editing = false;
             form.reset();
             details.open = false;
+            return;
         }
+        if (skipOpenRefresh) {
+            skipOpenRefresh = false;
+            return;
+        }
+        if (!signIn.disabled) refresh();
     }, { signal });
-    edit.addEventListener('click', () => {
+    edit.addEventListener('click', () => void run(async () => {
         editing = true;
-        form.hidden = false;
-        edit.hidden = true;
-        form.querySelector('input')?.focus();
-    }, { signal });
+        await render(await api.GoogleClientConfigStatus());
+        if (!form.hidden) id.focus();
+    }), { signal });
+    retry.addEventListener('click', () => void run(async () => {
+        const value = await api.RetryGoogleKeychain();
+        document.dispatchEvent(new Event(googleAccountChanged));
+        return value;
+    }), { signal });
     clear.addEventListener('click', () => void run(async () => {
         const value = await api.ClearGoogleClientConfig();
         editing = false;

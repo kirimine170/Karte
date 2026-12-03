@@ -112,6 +112,7 @@ it('lets a user correct saved client settings after a failed sign-in', async () 
     const configured = { ...pending, configured: true, clientSaved: true, showGuide: false };
     const api = {
         GoogleAccountStatus: vi.fn().mockResolvedValue(configured),
+        GoogleClientConfigStatus: vi.fn().mockResolvedValue(configured),
         SaveGoogleClientConfig: vi.fn().mockResolvedValue(configured),
         SignInGoogle: vi.fn().mockRejectedValue(new Error('Googleのオフラインアクセスを許可できませんでした')),
     };
@@ -127,7 +128,8 @@ it('lets a user correct saved client settings after a failed sign-in', async () 
     await vi.waitFor(() => expect(panel.querySelector('[data-google-status]')!.textContent).toContain('許可できませんでした'));
     expect(edit.hidden).toBe(false);
     edit.click();
-    expect(form.hidden).toBe(false);
+    await vi.waitFor(() => expect(form.hidden).toBe(false));
+    expect(api.GoogleClientConfigStatus).toHaveBeenCalledOnce();
     (form.elements.namedItem('clientId') as HTMLInputElement).value = 'corrected-id';
     (form.elements.namedItem('clientSecret') as HTMLInputElement).value = 'corrected-secret';
     form.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -210,3 +212,80 @@ it('stops, resumes and syncs a linked workspace using its saved name', async () 
     button('[data-sync-now]').click();
     await vi.waitFor(() => expect(api.SyncGoogleDecisions).toHaveBeenCalledTimes(2));
 });
+
+it('offers retry after denial and lets the user confirm a second item separately', async () => {
+    const denied = {
+        ...pending, configured: true, clientSaved: true, keychainDenied: true,
+        accountError: 'キーチェーンへのアクセスが許可されませんでした．',
+    };
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue(denied),
+        RetryGoogleKeychain: vi.fn()
+            .mockResolvedValueOnce(denied)
+            .mockResolvedValueOnce({ ...denied, keychainDenied: false, clientConfigPending: true })
+            .mockResolvedValueOnce(connected),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+
+    const retry = button('[data-google-retry]');
+    await vi.waitFor(() => expect(retry.hidden).toBe(false));
+    expect(panel.open).toBe(true);
+    for (const selector of ['guide', 'sign-in', 'edit', 'clear', 'config']) {
+        expect(panel.querySelector<HTMLElement>(`[data-google-${selector}]`)!.hidden).toBe(true);
+    }
+    expect(panel.querySelector('[data-google-status]')!.textContent).toBe(denied.accountError);
+    retry.click();
+    retry.click();
+    expect(retry.disabled).toBe(true);
+    await vi.waitFor(() => expect(retry.disabled).toBe(false));
+    expect(api.RetryGoogleKeychain).toHaveBeenCalledOnce();
+    expect(retry.hidden).toBe(false);
+
+    retry.click();
+    await vi.waitFor(() => expect(retry.textContent).toBe('保存した設定を確認'));
+    expect(button('[data-google-sign-in]').hidden).toBe(true);
+    retry.click();
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').hidden).toBe(false));
+    expect(retry.hidden).toBe(true);
+    expect(api.RetryGoogleKeychain).toHaveBeenCalledTimes(3);
+    expect(api.GoogleAccountStatus).toHaveBeenCalledOnce();
+});
+
+it('refreshes account status after a background keychain denial', async () => {
+    const api = {
+        GoogleAccountStatus: vi.fn()
+            .mockResolvedValueOnce(connected)
+            .mockResolvedValue({
+                ...pending, configured: true, keychainDenied: true,
+                accountError: 'キーチェーンへのアクセスが許可されませんでした．',
+            }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ enabled: true, name: 'main', conflicts: 0 }),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').hidden).toBe(false));
+    listeners.get('google-account-status')!();
+    await vi.waitFor(() => expect(button('[data-google-retry]').hidden).toBe(false));
+    expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
+    expect(panel.open).toBe(true);
+    expect(panel.querySelector('[data-google-status]')!.textContent).toContain('キーチェーン');
+});
+
+it('refreshes account status when the panel is opened', async () => {
+    const api = {
+        GoogleAccountStatus: vi.fn()
+            .mockResolvedValueOnce({ ...connected, showGuide: false })
+            .mockResolvedValue({
+                ...pending, configured: true, keychainDenied: true,
+                accountError: 'キーチェーンへのアクセスが許可されませんでした．',
+            }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue(off),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(button('[data-google-sign-out]').hidden).toBe(false));
+    expect(panel.open).toBe(false);
+    panel.querySelector('summary')!.click();
+    await vi.waitFor(() => expect(button('[data-google-retry]').hidden).toBe(false));
+    expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
+});
+
