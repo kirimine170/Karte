@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -75,15 +74,6 @@ func (w *Writer) check(name string) error {
 	}
 	return nil
 }
-
-func (w *Writer) clean(name string) (string, error) {
-	if err := w.check(name); err != nil {
-		return "", err
-	}
-	// Root methods take slash-separated names on every OS.
-	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))), nil
-}
-
 func (w *Writer) MkdirAll(name string, perm fs.FileMode) error {
 	name = filepath.FromSlash(name)
 	if err := w.check(name); err != nil {
@@ -108,15 +98,13 @@ func (w *Writer) MkdirAll(name string, perm fs.FileMode) error {
 	return nil
 }
 func (w *Writer) Read(name string) ([]byte, error) {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return nil, err
 	}
 	return w.root.ReadFile(name)
 }
 func (w *Writer) Entries(name string) ([]os.DirEntry, error) {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return nil, err
 	}
 	f, e := w.root.Open(name)
@@ -139,12 +127,10 @@ func (w *Writer) CurrentHash(name string) (*string, error) {
 }
 func same(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.FileMode) error {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return err
 	}
-	native := filepath.FromSlash(name)
-	parent := filepath.Dir(native)
+	parent := filepath.Dir(name)
 	if err := w.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -152,15 +138,13 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 	if _, e := rand.Read(nonce); e != nil {
 		return e
 	}
-	// Temporary names follow the OS separator so OpenFile can see the directory
-	// created by MkdirAll on Windows. The final name stays slash-separated.
 	temp := filepath.Join(parent, ".karte-write-"+hex.EncodeToString(nonce))
 	f, err := w.root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
 		return err
 	}
 	defer w.root.Remove(temp)
-	if err = preparePermissions(w.root, temp, native, perm); err != nil {
+	if err = preparePermissions(w.root, temp, name, perm); err != nil {
 		f.Close()
 		return err
 	}
@@ -188,7 +172,7 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 		return ErrConflict
 	}
 	if err = w.root.Rename(temp, name); err != nil {
-		// Windows cannot always replace an existing file in one Rename.
+		// Windows may not replace an existing nested file in one Rename.
 		if _, statErr := w.root.Lstat(name); statErr == nil {
 			if rmErr := w.root.Remove(name); rmErr == nil {
 				err = w.root.Rename(temp, name)
@@ -208,24 +192,22 @@ func (w *Writer) Write(name string, data []byte, perm fs.FileMode) error {
 	return w.WriteCAS(name, h, data, perm)
 }
 func (w *Writer) Remove(name string) error {
-	name, e := w.clean(name)
-	if e != nil {
+	if e := w.check(name); e != nil {
 		return e
 	}
-	e = w.root.Remove(name)
+	e := w.root.Remove(name)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
 	if e != nil {
 		return e
 	}
-	return syncDirectory(w.root, path.Dir(name))
+	return syncDirectory(w.root, filepath.Dir(name))
 }
 
 // ReadLimit bounds untrusted mailbox reads before allocating their payload．
 func (w *Writer) ReadLimit(name string, limit int64) ([]byte, error) {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return nil, err
 	}
 	f, err := w.root.Open(name)
@@ -248,8 +230,7 @@ func (w *Writer) ReadLimit(name string, limit int64) ([]byte, error) {
 }
 
 func (w *Writer) Permissions(name string) (fs.FileMode, error) {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return 0, err
 	}
 	info, err := w.root.Lstat(name)
@@ -262,11 +243,10 @@ func (w *Writer) Permissions(name string) (fs.FileMode, error) {
 // WithSubtree keeps file operations rooted in a checked directory while the
 // caller holds the workspace writer lock.
 func (w *Writer) WithSubtree(name string, fn func(*Writer) error) error {
-	name, err := w.clean(name)
-	if err != nil {
+	if err := w.check(name); err != nil {
 		return err
 	}
-	root, err := w.root.OpenRoot(name)
+	root, err := w.root.OpenRoot(filepath.FromSlash(name))
 	if err != nil {
 		return err
 	}
