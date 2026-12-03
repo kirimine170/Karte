@@ -13,6 +13,7 @@ import (
 
 	"karte/internal/canonical"
 	"karte/internal/ephyoutbox"
+	fm "karte/internal/frontmatter"
 
 	"gopkg.in/yaml.v3"
 )
@@ -336,11 +337,7 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	if reply := textField(front, "in_reply_to"); reply != "" {
 		meta["in_reply_to"] = reply
 	}
-	header, err := yaml.Marshal(meta)
-	if err != nil {
-		return "", "", "", err
-	}
-	raw := []byte("---\n" + string(header) + "---\n" + proposal.ProposedBody)
+	raw := []byte(fm.FormatDocument(meta, proposal.ProposedBody))
 	if old, err := w.Read(path); err == nil {
 		item, err := decodeItem(id, path, old)
 		if err != nil || item.From != sender || item.Metadata["doc_id"] != "incoming-"+id || item.Body != proposal.ProposedBody {

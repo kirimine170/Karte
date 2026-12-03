@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"karte/internal/printout"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -201,6 +202,10 @@ func FormatFrontMatter(fm *FrontMatter) string {
 		lines = append(lines, fmt.Sprintf(`theme: "%s"`, escapeYAMLString(fm.Theme)))
 	}
 
+	if fm.Marp {
+		lines = append(lines, "marp: true")
+	}
+
 	// Format doc_id with quotes
 	if fm.DocID != "" {
 		lines = append(lines, fmt.Sprintf(`doc_id: "%s"`, escapeYAMLString(fm.DocID)))
@@ -209,11 +214,17 @@ func FormatFrontMatter(fm *FrontMatter) string {
 		lines = append(lines, fmt.Sprintf(`printout: "%s"`, escapeYAMLString(normalized)))
 	}
 
-	// Format custom fields from Raw
+	// Remaining fields in sorted key order so every save writes the same text.
 	if fm.Raw != nil {
-		for key, value := range fm.Raw {
+		keys := make([]string, 0, len(fm.Raw))
+		for key := range fm.Raw {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			value := fm.Raw[key]
 			// Skip already handled fields
-			if key == "title" || key == "tags" || key == "theme" || key == "doc_id" || key == "printout" {
+			if key == "title" || key == "tags" || key == "theme" || key == "marp" || key == "doc_id" || key == "printout" {
 				continue
 			}
 			// Format with quotes for string values
@@ -238,10 +249,40 @@ func NormalizePrintout(value string) string {
 	return printout.Normalize(value)
 }
 
+// FormatFields formats a free-form frontmatter map with the same rules as FormatFrontMatter.
+func FormatFields(fields map[string]any) string {
+	fm := FrontMatter{Raw: map[string]any{}}
+	if len(fields) == 0 {
+		return FormatFrontMatter(&fm)
+	}
+	data, err := yaml.Marshal(fields)
+	if err != nil {
+		for key, value := range fields {
+			fm.Raw[key] = value
+		}
+		return FormatFrontMatter(&fm)
+	}
+	if err := yaml.Unmarshal(data, &fm); err != nil {
+		for key, value := range fields {
+			fm.Raw[key] = value
+		}
+		return FormatFrontMatter(&fm)
+	}
+	return FormatFrontMatter(&fm)
+}
+
+// FormatDocument writes formatted frontmatter followed by the document body.
+func FormatDocument(fields map[string]any, body string) string {
+	return FormatFields(fields) + body
+}
+
 // escapeYAMLString escapes special characters in YAML string
 func escapeYAMLString(s string) string {
-	// Escape quotes
+	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\t", `\t`)
 	return s
 }
 

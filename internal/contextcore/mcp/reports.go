@@ -6,14 +6,11 @@ import (
 	"maps"
 	"os"
 	"path"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 
 	"karte/internal/canonical"
 	"karte/internal/contextcore"
@@ -226,21 +223,12 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		}
 		header := maps.Clone(fields)
 		header["doc_id"], header["title"], header["tags"] = result.DocID, title, tags
-		var node yaml.Node
-		if err := node.Encode(header); err != nil {
-			return err
-		}
-		// Escaped quotes inside values keep the legacy frontmatter parser from
-		// treating them as the start of a quoted value after a colon.
-		quoteReportStrings(&node)
-		encoded, err := yaml.Marshal(&node)
-		if err != nil {
-			return err
-		}
-		data := []byte("---\n" + string(encoded) + "---\n\n" + input.Content)
+		data := []byte(fm.FormatDocument(header, input.Content))
 		parsed, _ := fm.ParseFrontMatter(string(data))
-		want := &fm.FrontMatter{DocID: result.DocID, Title: title, Tags: strings.Join(tags, ","), Raw: fields}
-		if !reflect.DeepEqual(parsed, want) {
+		if parsed == nil || parsed.DocID != result.DocID || parsed.Title != title {
+			return invalid
+		}
+		if !slices.Equal(fm.NormalizeTags(parsed.Tags), tags) {
 			return invalid
 		}
 		if err := w.WriteCAS(result.Path, expected, data, 0600); errors.Is(err, canonical.ErrConflict) {
@@ -257,13 +245,4 @@ func saveReport(root string, policy contextcore.Policy, actor contextcore.Actor,
 		return nil
 	})
 	return result, err
-}
-
-func quoteReportStrings(node *yaml.Node) {
-	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str" {
-		node.Style = yaml.DoubleQuotedStyle
-	}
-	for _, child := range node.Content {
-		quoteReportStrings(child)
-	}
 }

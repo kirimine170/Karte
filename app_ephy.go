@@ -446,11 +446,7 @@ func (a *App) writeEphyReceipt(store *ephyoutbox.Store, receipt ephyoutbox.Recei
 }
 
 func renderEphyProposalContent(frontmatter map[string]any, body string) (string, error) {
-	yamlBytes, err := yaml.Marshal(frontmatter)
-	if err != nil {
-		return "", fmt.Errorf("encode proposed frontmatter: %w", err)
-	}
-	return "---\n" + string(yamlBytes) + "---\n" + body, nil
+	return fm.FormatDocument(frontmatter, body), nil
 }
 
 func parseEphyCanonicalContent(content string) (map[string]any, string, error) {

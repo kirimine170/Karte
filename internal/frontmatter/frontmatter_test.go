@@ -64,3 +64,131 @@ func TestParseFrontMatterAllowsEmptyTags(t *testing.T) {
 		t.Fatalf("unexpected body: %q", body)
 	}
 }
+
+func TestFormatFrontMatterSortsRemainingKeys(t *testing.T) {
+	fm := &FrontMatter{
+		Title: "Z first in source",
+		Tags:  "b, a",
+		DocID: "doc:1",
+		Raw:   map[string]any{"zeta": "last", "alpha": "first", "kind": "note"},
+	}
+	want := "---\n" +
+		"title: \"Z first in source\"\n" +
+		"tags: \"b, a\"\n" +
+		"doc_id: \"doc:1\"\n" +
+		"printout: \"infinite\"\n" +
+		"alpha: \"first\"\n" +
+		"kind: \"note\"\n" +
+		"zeta: \"last\"\n" +
+		"---\n"
+	if got := FormatFrontMatter(fm); got != want {
+		t.Fatalf("FormatFrontMatter =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestFormatFrontMatterIsStableAcrossSaves(t *testing.T) {
+	first := FormatFields(map[string]any{
+		"kind": "note", "project": "agents", "zeta": "last", "alpha": "first",
+		"title": "安定した保存", "tags": []string{"one", "two", "one"},
+		"doc_id": "note-KT-0004:stable", "theme": "default", "marp": true,
+		"author":     `she said "hi"`,
+		"provenance": map[string]any{"type": "canonical", "actor": "agent:dev"},
+	})
+	parsed, body := ParseFrontMatter(first + "本文\n")
+	if parsed == nil {
+		t.Fatal("formatted frontmatter should parse")
+	}
+	second := FormatFrontMatter(parsed)
+	if first != second {
+		t.Fatalf("second save changed frontmatter:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+	if FormatDocument(map[string]any{
+		"kind": "note", "project": "agents", "zeta": "last", "alpha": "first",
+		"title": "安定した保存", "tags": "one, two",
+		"doc_id": "note-KT-0004:stable", "theme": "default", "marp": true,
+		"author":     `she said "hi"`,
+		"provenance": map[string]any{"actor": "agent:dev", "type": "canonical"},
+	}, "本文\n") != first+"本文\n" {
+		t.Fatal("FormatDocument should match FormatFields plus body")
+	}
+	if !strings.Contains(first, "marp: true") || !strings.Contains(second+body, "本文") {
+		t.Fatalf("unexpected formatted document:\n%s", first)
+	}
+}
+
+func TestFormatFieldsMatchesKnownDocumentShape(t *testing.T) {
+	got := FormatDocument(map[string]any{
+		"actor": "agent:dev", "author": "開発室", "author_id": "KT-0004",
+		"created_at": "2026-12-03T06:00:00Z", "doc_id": "note-KT-0004:example",
+		"kind": "note", "project": "agents",
+		"provenance":    map[string]any{"actor": "agent:dev", "type": "canonical"},
+		"self_declared": true, "sensitivity": "internal",
+		"tags": []string{"inbox", "template"}, "title": "テンプレート",
+		"updated_at": "2026-12-03T07:00:00Z",
+	}, "本文です．\n")
+	want := "---\n" +
+		"title: \"テンプレート\"\n" +
+		"tags: \"inbox, template\"\n" +
+		"doc_id: \"note-KT-0004:example\"\n" +
+		"printout: \"infinite\"\n" +
+		"actor: \"agent:dev\"\n" +
+		"author: \"開発室\"\n" +
+		"author_id: \"KT-0004\"\n" +
+		"created_at: \"2026-12-03T06:00:00Z\"\n" +
+		"kind: \"note\"\n" +
+		"project: \"agents\"\n" +
+		"provenance:\n" +
+		"    actor: agent:dev\n" +
+		"    type: canonical\n" +
+		"self_declared: true\n" +
+		"sensitivity: \"internal\"\n" +
+		"updated_at: \"2026-12-03T07:00:00Z\"\n" +
+		"---\n" +
+		"本文です．\n"
+	if got != want {
+		t.Fatalf("FormatDocument =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestFormatFrontMatterEscapesQuotesNewlinesAndBackslashes(t *testing.T) {
+	title := "[list] foo:\"bar\"\n---\n次の行"
+	doc := FormatDocument(map[string]any{
+		"title": title, "doc_id": "doc:quote",
+		"author": `author:"quote" # 'alias' \n`,
+		"tags":   []string{`foo:"bar"`, `[list] \n`},
+	}, "body\n")
+	parsed, body := ParseFrontMatter(doc)
+	if parsed == nil {
+		t.Fatalf("formatted frontmatter should parse:\n%s", doc)
+	}
+	if parsed.Title != title {
+		t.Fatalf("title = %q, want %q\n%s", parsed.Title, title, doc)
+	}
+	if got := parsed.Raw["author"]; got != `author:"quote" # 'alias' \n` {
+		t.Fatalf("author = %#v\n%s", got, doc)
+	}
+	if want := []string{`foo:"bar"`, `[list] \n`}; !equalTags(NormalizeTags(parsed.Tags), want) {
+		t.Fatalf("tags = %q, want %v\n%s", parsed.Tags, want, doc)
+	}
+	if body != "body\n" {
+		t.Fatalf("body = %q", body)
+	}
+	if second := FormatFrontMatter(parsed); second != FormatFields(map[string]any{
+		"title": title, "doc_id": "doc:quote", "printout": parsed.Printout,
+		"author": parsed.Raw["author"], "tags": parsed.Tags,
+	}) {
+		t.Fatal("escaped frontmatter should be stable")
+	}
+}
+
+func equalTags(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}

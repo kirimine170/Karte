@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"karte/internal/canonical"
+	fm "karte/internal/frontmatter"
 
 	"gopkg.in/yaml.v3"
 )
@@ -47,11 +48,7 @@ func SaveMessage(w *canonical.Writer, path, content string) error {
 		}
 		fields[key] = value
 	}
-	data, err := yaml.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	content = "---\n" + string(data) + "---\n" + body
+	content = fm.FormatDocument(fields, body)
 	before, after := canonical.Hash(old), canonical.Hash([]byte(content))
 	if before == after {
 		return nil
