@@ -9,8 +9,8 @@ const letter: InboxItem = {
     from: { id: 'テスト差出人', type: 'agent' },
     subject: 'テストのお知らせ', received_at: timestamp,
     state: { read: false, trashed: false, status: 'inbox', read_at: timestamp, trashed_at: timestamp, status_at: timestamp },
-    body: '**本文の見本**\n\n<script>隠す内容</script>\n\n![画像](https://example.invalid/image.png)',
-    metadata: { visibility: ['local-human'], labels: ['見本'] },
+    body: '\uFEFF---\r\ntitle: テストのお知らせ\r\nfrom: テスト差出人\r\nsensitivity: confidential\r\n---\r\n**本文の見本**\n\n<script>隠す内容</script>\n\n![画像](https://example.invalid/image.png)',
+    metadata: { visibility: ['internal', 'public', 'restricted'], sensitivity: 'confidential', labels: ['見本'] },
     events: [{ type: 'received', at: timestamp, actor: 'テスト差出人', before_sha256: '', after_sha256: '' }],
 };
 
@@ -106,7 +106,10 @@ it('lists inbox summaries, counts unread messages and shows the sender and histo
     expect(api.MarkInboxRead).toHaveBeenCalledWith(letter.id, true);
     const detail = panel.querySelector('[data-inbox-detail]')!;
     expect(detail.textContent).toContain('差出人  テスト差出人');
-    expect(detail.textContent).toContain('公開範囲  local-human');
+    expect(detail.textContent).toContain('公開範囲  内部向け、公開、閲覧制限あり');
+    expect(detail.textContent).toContain('機密度  機密');
+    expect(detail.querySelector('.inbox-body')?.textContent).not.toMatch(/title:|from:|sensitivity:/);
+    expect(panel.querySelector('[data-folder="sent"], [data-folder="threads"]')).toBeNull();
     expect(detail.textContent).toContain('ラベル  見本');
     expect(detail.querySelector('ol li')?.textContent).toContain('受信');
     expect(detail.querySelector('strong')?.textContent).toBe('本文の見本');

@@ -373,7 +373,7 @@ export class Topbar extends BaseComponent {
         if (!this.customCssStatus) {
             return;
         }
-        this.customCssStatus.textContent = css ? 'Custom CSS active' : '';
+        this.customCssStatus.textContent = css ? 'CSSを適用中' : '';
     }
 
 

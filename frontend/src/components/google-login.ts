@@ -40,6 +40,13 @@ export function bindGoogleLogin(
     let account: GoogleAccountStatus;
     let syncValue: GoogleSyncStatus;
     let refreshPending = false;
+    const noticeKey = 'karte.googleSyncNotified';
+    let alreadyNotified = false;
+    try {
+        alreadyNotified = localStorage.getItem(noticeKey) === '1';
+    } catch {
+        // Keep the notice once per session if storage is unavailable.
+    }
     let shownAutoEnable = false;
     let skipOpenRefresh = false;
 
@@ -47,12 +54,18 @@ export function bindGoogleLogin(
         syncValue = value;
         const auto = account.autoSync;
         const enabled = value.enabled && auto?.state === 'enabled'
+            && (shownAutoEnable || !alreadyNotified)
             ? `同期をオンにしたよ（${auto.name}）` : '';
         const choosing = !value.name && auto?.state === 'choose';
         summary.textContent = choosing ? 'Google同期（選択待ち）' : value.enabled ? 'Google同期（オン）' : 'Google同期';
         notice.textContent = enabled || (auto?.state === 'error' ? `自動で同期をオンにできませんでした．${auto.error}` : '');
         if (enabled && !shownAutoEnable && !signal.aborted) {
             shownAutoEnable = true;
+            try {
+                localStorage.setItem(noticeKey, '1');
+            } catch {
+                // The panel can still open once in this session.
+            }
             panel.open = true;
         }
         syncStatus.textContent = [
@@ -95,7 +108,6 @@ export function bindGoogleLogin(
         const canEdit = !needsAccess && !value.connected && value.clientStorage;
         if (!value.connected) {
             summary.textContent = 'Google同期';
-            shownAutoEnable = false;
         }
         guide.hidden = Boolean(needsAccess) || !value.showGuide;
         retry.hidden = !needsAccess;
@@ -107,7 +119,9 @@ export function bindGoogleLogin(
         form.hidden = !canEdit || (value.configured && !editing);
         edit.hidden = !canEdit || !value.configured || !form.hidden;
         clear.hidden = !canEdit || !value.clientSaved;
-        status.textContent = value.accountError || (value.connected
+        status.textContent = value.keychainDenied
+            ? 'キーチェーンからGoogleのログイン情報を読み込めませんでした．もう一度試し，システムの確認画面で「常に許可」を選んでください．'
+            : value.accountError || (value.connected
             ? value.email || 'ログイン済み'
             : !value.clientStorage
                 ? 'このOSではGoogleログインの情報を安全に保存できません．'
