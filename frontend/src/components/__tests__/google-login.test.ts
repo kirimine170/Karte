@@ -319,6 +319,8 @@ it('adds a shared folder and lets the user sync, pause, resume, and remove it', 
     const form = panel.querySelector<HTMLFormElement>('[data-folder-add]')!;
     const list = panel.querySelector('[data-folder-targets]')!;
     await vi.waitFor(() => expect(button('[data-google-sign-out]').disabled).toBe(false));
+    expect(panel.textContent).toContain('追加のときにGoogleが出す許可はDrive全体です');
+    expect(panel.textContent).toContain('選んだフォルダだけ');
     expect(list.textContent).toBe('');
     (form.elements.namedItem('folderName') as HTMLInputElement).value = 'team';
     (form.elements.namedItem('folderID') as HTMLInputElement).value = 'https://drive.google.com/drive/folders/folder';
