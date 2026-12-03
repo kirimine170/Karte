@@ -225,6 +225,7 @@ export class App {
     }
 
     private externalReloadId = 0;
+    private mountedBoardReloadId = 0;
 
     private changedPaths(value: unknown): string[] {
         if (typeof value === 'string' && value !== '') {
@@ -260,18 +261,19 @@ export class App {
                 );
                 return;
             }
-            this.reloadMountedBoard(boardPath).catch((error) => {
+            const reloadId = ++this.mountedBoardReloadId;
+            this.reloadMountedBoard(boardPath, reloadId).catch((error) => {
                 console.error('Failed to reload the open board after a Drive change:', error);
             });
         }
     }
 
-    private async reloadMountedBoard(path: string): Promise<void> {
+    private async reloadMountedBoard(path: string, reloadId: number): Promise<void> {
         if (!this.api) {
             return;
         }
         const board = await this.api.LoadBoard(path);
-        if (useBoardStore.getState().board?.path !== path || this.components.boardView?.hasUnsavedChanges()) {
+        if (reloadId !== this.mountedBoardReloadId || useBoardStore.getState().board?.path !== path || this.components.boardView?.hasUnsavedChanges()) {
             if (this.components.boardView?.hasUnsavedChanges()) {
                 useUIStore.getState().setStatusMessage(
                     'Google Drive側でボードが変わりました．未保存の編集はそのまま残しています．',
