@@ -239,18 +239,48 @@ export class App {
     private applyExternalFileChanges(value: unknown): void {
         const paths = this.changedPaths(value);
         const current = useDocStore.getState().currentPath;
-        if (!current || !paths.includes(current)) {
+        const boardPath = useBoardStore.getState().board?.path ?? '';
+        if (current && paths.includes(current)) {
+            if (this.openDocumentMovedOn(current) || this.boardHasUnsavedEdits(current)) {
+                this.noticeDriveChangeIfEditing(current);
+            } else {
+                const reloadId = ++this.externalReloadId;
+                this.reloadOpenDocument(current, reloadId).catch((error) => {
+                    console.error('Failed to reload the open document after a Drive change:', error);
+                });
+            }
+        } else {
             this.refreshPreview();
+        }
+        if (boardPath && paths.includes(boardPath) && boardPath !== current) {
+            if (this.components.boardView?.hasUnsavedChanges()) {
+                useUIStore.getState().setStatusMessage(
+                    'Google Drive側でボードが変わりました．未保存の編集はそのまま残しています．',
+                    5000,
+                );
+                return;
+            }
+            this.reloadMountedBoard(boardPath).catch((error) => {
+                console.error('Failed to reload the open board after a Drive change:', error);
+            });
+        }
+    }
+
+    private async reloadMountedBoard(path: string): Promise<void> {
+        if (!this.api) {
             return;
         }
-        if (this.openDocumentMovedOn(current) || this.boardHasUnsavedEdits(current)) {
-            this.noticeDriveChangeIfEditing(current);
+        const board = await this.api.LoadBoard(path);
+        if (useBoardStore.getState().board?.path !== path || this.components.boardView?.hasUnsavedChanges()) {
+            if (this.components.boardView?.hasUnsavedChanges()) {
+                useUIStore.getState().setStatusMessage(
+                    'Google Drive側でボードが変わりました．未保存の編集はそのまま残しています．',
+                    5000,
+                );
+            }
             return;
         }
-        const reloadId = ++this.externalReloadId;
-        this.reloadOpenDocument(current, reloadId).catch((error) => {
-            console.error('Failed to reload the open document after a Drive change:', error);
-        });
+        useBoardStore.getState().setBoard(board);
     }
 
     private openDocumentMovedOn(path: string): boolean {

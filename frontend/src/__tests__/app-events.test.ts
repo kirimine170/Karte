@@ -4,6 +4,7 @@ import { App } from '../app';
 import { Sidebar } from '../components/sidebar';
 import { useDocStore } from '../stores/doc-store';
 import { useUIStore } from '../stores/ui-store';
+import { useBoardStore } from '../stores/board-store';
 
 describe('macOS startup notice', () => {
     it.each([false, true])('shows a dismissible notice only when translocated (%s)', async (translocated) => {
@@ -133,4 +134,34 @@ describe('App file events', () => {
         expect(useUIStore.getState().statusMessage).toBe('');
     });
 
+    it('reloads the mounted board after ボードへ戻る without replacing the source editor', async () => {
+        const board = {
+            path: 'content/study.board.md',
+            title: '研究',
+            docId: 'board:study',
+            type: 'karte-board',
+            version: 1,
+            created: '2026-10-26',
+            updated: '2026-12-04',
+            tags: [],
+            notes: '',
+            rawContent: 'from drive',
+            cards: [],
+            edges: [],
+            layout: { cards: {}, viewport: { x: 0, y: 0, zoom: 1 } },
+        };
+        app.api.LoadBoard = vi.fn().mockResolvedValue(board);
+        useBoardStore.setState({ board: { ...board, rawContent: 'old board', title: '古いボード' } });
+        useDocStore.setState({
+            currentPath: 'content/note.md',
+            markdownContent: 'source draft',
+            hasUnsavedChanges: true,
+        });
+        handlers.get('file-changed')?.(['content/study.board.md']);
+        await vi.waitFor(() => expect(app.api.LoadBoard).toHaveBeenCalledWith('content/study.board.md'));
+        expect(useBoardStore.getState().board?.rawContent).toBe('from drive');
+        expect(useDocStore.getState().currentPath).toBe('content/note.md');
+        expect(useDocStore.getState().markdownContent).toBe('source draft');
+        expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
+    });
 });
