@@ -21,7 +21,7 @@ import (
 
 // NewSharedContextAgentServer is an explicit opt-in. Existing agent tokens,
 // per-actor Context Policy and decision recipient visibility are reused.
-// Unlike decision-only NewAgentServer, this mode includes canonical Markdown.
+// This mode also includes canonical Markdown from outside the inbox.
 func NewSharedContextAgentServer(dataDir, token string) (*Server, error) {
 	server, err := NewAgentServer(dataDir, token)
 	if err != nil {

@@ -304,3 +304,24 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
   expect(await logout.text()).toContain('data-theme="hc"');
   expect(logout.headers.getSetCookie().every(value => !value.startsWith("karte_theme="))).toBe(true);
 });
+
+test("hides indexed inbox messages from the web list, search and read", async () => {
+  const sender = "agent:grok:sender";
+  await db.DB.batch([
+    db.DB.prepare(`INSERT INTO docs (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at,
+      sha256, md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation,
+      sender_id) VALUES ('message', 'content/INBOX/item/message.md', 'private-message', 'Inbox fixture', 'inbox',
+      'message', 'internal', '[]', '2026-01-02', 'hash', 'md5', 16, 'Synthetic secret', 'inbox fixture', '[]', '[]',
+      'inbox', 'message', '2026-01-02', 0, ?)`).bind(sender),
+    db.DB.prepare("INSERT INTO search_bodies VALUES ('message', 'synthetic secret')"),
+  ]);
+  const { cookie } = await complete();
+  const headers = { Cookie: cookie };
+  for (const url of ["/", "/?q=synthetic"]) {
+    const response = await request(url, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toMatch(/private-message|Inbox fixture|Synthetic secret/);
+  }
+  expect((await request("/doc/private-message", { headers })).status)
+    .toBe((await request("/doc/missing-message", { headers })).status);
+});
