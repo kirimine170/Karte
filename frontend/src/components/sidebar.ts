@@ -167,6 +167,12 @@ export class Sidebar extends BaseComponent {
         // ファイルリストをクリア
         this.tree.innerHTML = '';
 
+        if (!files.length) {
+            const guide = this.createElement('p', 'file-list-empty');
+            guide.textContent = '文書はまだありません．新規作成するか，受信箱から開けます．';
+            this.tree.append(guide);
+        }
+
         // ファイルアイテムをレンダリング
         filteredFiles.forEach((file) => {
             const item = this.createElement('div', 'item');

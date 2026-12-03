@@ -4,6 +4,7 @@ import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores
 import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { updateDocumentPreview } from '../utils/preview-renderer';
+import { getThemeVariablesCSS, injectCustomCSS } from '../utils/custom-css';
 import { writePreviewFrame } from '../utils/preview-frame';
 import { isInboxMessagePath, sanitizeUntrustedPreviewHtml } from '../utils/untrusted-html';
 import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
@@ -400,6 +401,14 @@ export class EditorLayout extends BaseComponent {
         this.unsubscribe.push(
             useUIStore.subscribe((state, previous) => {
                 this.updateLayout(state);
+                if (state.theme !== previous.theme) {
+                    const doc = this.preview?.contentDocument;
+                    const style = doc?.getElementById('karte-custom-css');
+                    if (doc && style?.textContent) {
+                        doc.documentElement.dataset.theme = state.theme;
+                        style.textContent = style.textContent.replace(/^:root\{[^}]*\}/, getThemeVariablesCSS());
+                    }
+                }
                 if (state.activeTab !== previous.activeTab) this.previewFollow.cancel();
                 if (previewStatus && state.statusMessage !== previous.statusMessage) {
                     previewStatus.textContent = state.statusMessage === missingDocumentMessage ? state.statusMessage : '';
@@ -445,9 +454,11 @@ export class EditorLayout extends BaseComponent {
             )
         );
 
+        const footer = document.getElementById('editorFooter');
         // ASR Store - 録音状態
         this.unsubscribe.push(
             useASRStore.subscribe((state) => {
+                if (footer) footer.hidden = !state.status.initialized && !state.isRecording;
                 this.updateRecordingUI(state.isRecording, state.micLevel, state.realtimeTranscript);
             })
         );
@@ -621,7 +632,7 @@ export class EditorLayout extends BaseComponent {
         this.previewDropDoc = null;
         const { signal } = this.previewFrame;
         const previewHtml = isInboxMessagePath(path)
-            ? sanitizeUntrustedPreviewHtml(state.previewHtml)
+            ? injectCustomCSS(sanitizeUntrustedPreviewHtml(state.previewHtml), '', useUIStore.getState().theme)
             : state.previewHtml;
         writePreviewFrame(this.preview, previewHtml, signal);
         const doc = this.preview.contentDocument;

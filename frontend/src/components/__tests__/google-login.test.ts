@@ -22,6 +22,7 @@ function button(selector: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
+    localStorage.clear();
     const template = new DOMParser().parseFromString(html, 'text/html');
     panel = template.querySelector<HTMLDetailsElement>('#googleLogin')!;
     document.body.append(panel);
@@ -216,7 +217,6 @@ it('stops, resumes and syncs a linked workspace using its saved name', async () 
 it('offers retry after denial and lets the user confirm a second item separately', async () => {
     const denied = {
         ...pending, configured: true, clientSaved: true, keychainDenied: true,
-        accountError: 'キーチェーンへのアクセスが許可されませんでした．',
     };
     const api = {
         GoogleAccountStatus: vi.fn().mockResolvedValue(denied),
@@ -234,7 +234,8 @@ it('offers retry after denial and lets the user confirm a second item separately
     for (const selector of ['guide', 'sign-in', 'edit', 'clear', 'config']) {
         expect(panel.querySelector<HTMLElement>(`[data-google-${selector}]`)!.hidden).toBe(true);
     }
-    expect(panel.querySelector('[data-google-status]')!.textContent).toBe(denied.accountError);
+    expect(panel.querySelector('[data-google-status]')!.textContent).toContain('キーチェーンからGoogleのログイン情報を読み込めませんでした');
+    expect(panel.querySelector('[data-google-status]')!.textContent).toContain('「常に許可」');
     retry.click();
     retry.click();
     expect(retry.disabled).toBe(true);
@@ -289,3 +290,23 @@ it('refreshes account status when the panel is opened', async () => {
     expect(api.GoogleAccountStatus).toHaveBeenCalledTimes(2);
 });
 
+
+it('keeps the panel closed on the next launch after automatic sync was announced', async () => {
+    const api = {
+        GoogleAccountStatus: vi.fn().mockResolvedValue({
+            ...connected, autoSync: { state: 'enabled', name: 'main' },
+        }),
+        GoogleDecisionSyncStatus: vi.fn().mockResolvedValue({ ...off, enabled: true, name: 'main' }),
+    };
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(panel.open).toBe(true));
+
+    events.abort();
+    events = new AbortController();
+    panel.remove();
+    panel = new DOMParser().parseFromString(html, 'text/html').querySelector<HTMLDetailsElement>('#googleLogin')!;
+    bindGoogleLogin(panel, api as unknown as WailsAppAPI, events.signal, runtime);
+    await vi.waitFor(() => expect(panel.querySelector('summary')!.textContent).toBe('Google同期（オン）'));
+    expect(panel.open).toBe(false);
+    expect(panel.querySelector('[data-sync-notice]')!.textContent).toBe('');
+});

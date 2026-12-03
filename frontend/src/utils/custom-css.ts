@@ -1,6 +1,8 @@
 import type { Theme } from '../types/ui-state';
 
 const THEME_VAR_NAMES = [
+    '--panel',
+    '--font-ui',
     '--main-background',
     '--text-color',
     '--browsername-color',
@@ -28,10 +30,15 @@ export function getThemeVariablesCSS(): string {
 
 export function getBasePreviewCSS(): string {
     return `
-      body{margin:16px; background: var(--main-background); color: var(--text-color);}
+      :root{background: var(--panel);}
+      :root[data-theme="dark"]{color-scheme: dark;}
+      body{margin:16px; background: var(--main-background); color: var(--text-color); font-family: var(--font-ui);}
+      @media print {
+        :root, body{background: white; color: black;}
+      }
       a{color: var(--loading-color);}
       pre,code{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}
-      pre{background: var(--backgroundcolor-unhover); padding:12px; border-radius:8px; overflow:auto}
+      pre{background: var(--backgroundcolor-unhover); padding:12px; border-radius:4px; overflow:auto}
       h1,h2,h3{margin-top:1.2em;}
       table{border-collapse:collapse}
       th,td{border:1px solid var(--border-color); padding:6px 10px}
