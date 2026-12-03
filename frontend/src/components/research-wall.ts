@@ -18,6 +18,7 @@ export class ResearchWall {
     private destroyed = false;
     private refreshTimer?: ReturnType<typeof setTimeout>;
     private dirty = false;
+    private editGeneration = 0;
     private returnButton: HTMLButtonElement | null = null;
 
     constructor(private readonly api: WailsAppAPI, private readonly runtime: WailsRuntimeAPI) {}
@@ -72,8 +73,11 @@ export class ResearchWall {
         return fromKarteBoard(doc, results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
     }
     private async sendBoard(doc: BoardDocument): Promise<void> {
+        const path = doc.path;
+        const generation = this.editGeneration;
         const wall = await this.hydrate(doc);
-        if (this.sessionPath === doc.path) this.send('board', wall);
+        if (this.sessionPath !== path || this.dirty || this.editGeneration !== generation) return;
+        this.send('board', wall);
     }
     private async refresh(): Promise<void> {
         if (!this.ready || this.destroyed) return;
@@ -175,7 +179,11 @@ export class ResearchWall {
     private onMessage = (event: MessageEvent): void => {
         if (!this.frame || event.source !== this.frame.contentWindow || event.origin !== location.origin || event.data?.channel !== CHANNEL) return;
         const {id, operation, value} = event.data;
-        if (operation === 'dirty') { this.dirty = Boolean(value); return; }
+        if (operation === 'dirty') {
+            this.dirty = Boolean(value);
+            if (this.dirty) this.editGeneration += 1;
+            return;
+        }
         if (typeof id !== 'string' || id.length > 100 || typeof operation !== 'string') return;
         this.queue = this.queue.catch(() => {}).then(async () => {
             try {

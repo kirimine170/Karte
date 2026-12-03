@@ -116,3 +116,25 @@ it('does not replace a dirty wall when the same board is reloaded', async () => 
     await Promise.resolve();
     expect(api.LoadResearchResource).not.toHaveBeenCalled();
 });
+
+it('does not replace the wall if it becomes dirty while resources load', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    let resolveResource: (value: unknown) => void = () => {};
+    vi.mocked(api.LoadResearchResource).mockImplementation(() => new Promise((resolve) => {
+        resolveResource = resolve;
+    }));
+    useBoardStore.getState().setBoard({...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive'});
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    message('dirty', true);
+    const posted: unknown[] = [];
+    const originalPost = frame.contentWindow!.postMessage.bind(frame.contentWindow);
+    frame.contentWindow!.postMessage = ((data: unknown, origin: string) => {
+        posted.push(data);
+        return originalPost(data, origin);
+    }) as typeof frame.contentWindow.postMessage;
+    resolveResource({path:'content/note.md',title:'メモ',kind:'markdown',body:'actual text',url:'',editPath:'content/note.md',revision:'1'});
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(posted.some((data) => data && typeof data === 'object' && (data as {operation?: string}).operation === 'board')).toBe(false);
+});
