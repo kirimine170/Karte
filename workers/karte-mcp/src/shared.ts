@@ -7,6 +7,8 @@ export interface Env {
   GOOGLE_OAUTH_CLIENT_ID?: string;
   GOOGLE_OAUTH_CLIENT_SECRET?: string;
   GOOGLE_DRIVE_REFRESH_TOKEN?: string;
+  GOOGLE_DRIVE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?: string;
   DRIVE_AUTH?: string;
   WEB_SESSION_SECRET?: string;
   WEB_HOST?: string;
