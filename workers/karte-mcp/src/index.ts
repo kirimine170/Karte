@@ -1,5 +1,5 @@
 import { Budget } from "./drive/access";
-import { ServiceAccountDrive } from "./drive/service-account";
+import { connectDrive } from "./drive/connect";
 import { mcp } from "./mcp";
 import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
@@ -17,7 +17,7 @@ export default {
   async scheduled(_event, env) {
     const budget = new Budget();
     try {
-      await sync(env.DB, new ServiceAccountDrive(env, budget), env.DRIVE_ROOT_FOLDER_ID, budget);
+      await sync(env.DB, connectDrive(env, budget), env.DRIVE_ROOT_FOLDER_ID, budget);
     } catch (error) {
       console.error(`Could not access sync state: ${errorReason(error)}`.slice(0, 200));
     }
