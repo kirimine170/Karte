@@ -11,13 +11,16 @@ import (
 	"net/textproto"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"karte/internal/canonical"
 	"karte/internal/decisionlog"
 )
 
 const (
+	drivePrefix      = "karte-decisions-v1-"
 	driveFilesURL    = "https://www.googleapis.com/drive/v3/files"
 	driveUploadURL   = "https://www.googleapis.com/upload/drive/v3/files"
 	maxRevisionBytes = 16 << 20
@@ -46,55 +49,124 @@ type driveStore struct {
 	client    *http.Client
 	token     string
 	prefix    string
+	name      string
 	filesURL  string
 	uploadURL string
 }
 
-func (d driveStore) list(ctx context.Context) (map[string]driveRevision, error) {
-	params := url.Values{
-		"spaces": {"appDataFolder"}, "fields": {"nextPageToken,files(id,name,appProperties)"},
-		"pageSize": {"1000"}, "q": {"trashed = false and name contains '" + d.prefix + "'"},
+type driveFile struct {
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Properties map[string]string `json:"appProperties"`
+	Modified   time.Time         `json:"modifiedTime"`
+}
+
+type SyncTarget struct {
+	Hash     string `json:"hash"`
+	Name     string `json:"name"`
+	Versions int    `json:"versions"`
+	Modified string `json:"modified_time,omitempty"`
+}
+
+func (d driveStore) listTargets(ctx context.Context) ([]SyncTarget, error) {
+	type group struct {
+		name     string
+		versions map[string]bool
+		modified time.Time
 	}
+	groups := make(map[string]*group)
+	err := d.listFiles(ctx, drivePrefix, func(file driveFile) error {
+		suffix, ok := strings.CutPrefix(file.Name, drivePrefix)
+		hash, id, found := strings.Cut(suffix, "-")
+		if !ok || !found || !revisionIDPattern.MatchString(hash) || !revisionIDPattern.MatchString(id) {
+			return nil
+		}
+		target := groups[hash]
+		if target == nil {
+			target = &group{versions: make(map[string]bool)}
+			groups[hash] = target
+		}
+		target.versions[id] = true
+		if name := file.Properties["sync_name"]; syncNamePattern.MatchString(name) && canonical.Hash([]byte(name)) == hash {
+			target.name = name
+		}
+		if file.Modified.After(target.modified) {
+			target.modified = file.Modified
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]SyncTarget, 0, len(groups))
+	for hash, target := range groups {
+		item := SyncTarget{Hash: hash, Name: target.name, Versions: len(target.versions)}
+		if !target.modified.IsZero() {
+			item.Modified = target.modified.UTC().Format(time.RFC3339Nano)
+		}
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		first, second := groups[result[i].Hash].modified, groups[result[j].Hash].modified
+		if first.Equal(second) {
+			return result[i].Hash < result[j].Hash
+		}
+		return first.After(second)
+	})
+	return result, nil
+}
+
+func (d driveStore) list(ctx context.Context) (map[string]driveRevision, error) {
 	result := make(map[string]driveRevision)
+	err := d.listFiles(ctx, d.prefix, func(file driveFile) error {
+		id, ok := strings.CutPrefix(file.Name, d.prefix)
+		parent := file.Properties["parent"]
+		if !ok || file.ID == "" || !revisionIDPattern.MatchString(id) ||
+			(parent != "" && !revisionIDPattern.MatchString(parent)) {
+			return fmt.Errorf("Google Driveの同期ファイル名が不正です")
+		}
+		if previous, exists := result[id]; exists {
+			if previous.Parent != parent {
+				return fmt.Errorf("Google Driveの同期履歴が一致しません")
+			}
+			if previous.FileID < file.ID {
+				return nil
+			}
+		}
+		result[id] = driveRevision{ID: id, Parent: parent, FileID: file.ID}
+		return nil
+	})
+	return result, err
+}
+
+func (d driveStore) listFiles(ctx context.Context, prefix string, visit func(driveFile) error) error {
+	params := url.Values{
+		"spaces": {"appDataFolder"}, "fields": {"nextPageToken,files(id,name,appProperties,modifiedTime)"},
+		"pageSize": {"1000"}, "q": {"trashed = false and name contains '" + prefix + "'"},
+	}
 	seenPages := make(map[string]bool)
 	for {
 		body, err := d.request(ctx, http.MethodGet, d.filesURL+"?"+params.Encode(), "", nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var page struct {
-			Next  string `json:"nextPageToken"`
-			Files []struct {
-				ID         string            `json:"id"`
-				Name       string            `json:"name"`
-				Properties map[string]string `json:"appProperties"`
-			} `json:"files"`
+			Next  string      `json:"nextPageToken"`
+			Files []driveFile `json:"files"`
 		}
 		if err := json.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("Google Driveの同期一覧が不正です")
+			return fmt.Errorf("Google Driveの同期一覧が不正です")
 		}
 		for _, file := range page.Files {
-			id, ok := strings.CutPrefix(file.Name, d.prefix)
-			parent := file.Properties["parent"]
-			if !ok || file.ID == "" || !revisionIDPattern.MatchString(id) ||
-				(parent != "" && !revisionIDPattern.MatchString(parent)) {
-				return nil, fmt.Errorf("Google Driveの同期ファイル名が不正です")
+			if err := visit(file); err != nil {
+				return err
 			}
-			if previous, exists := result[id]; exists {
-				if previous.Parent != parent {
-					return nil, fmt.Errorf("Google Driveの同期履歴が一致しません")
-				}
-				if previous.FileID < file.ID {
-					continue
-				}
-			}
-			result[id] = driveRevision{ID: id, Parent: parent, FileID: file.ID}
 		}
 		if page.Next == "" {
-			return result, nil
+			return nil
 		}
 		if seenPages[page.Next] {
-			return nil, fmt.Errorf("Google Driveの同期一覧を取得できません")
+			return fmt.Errorf("Google Driveの同期一覧を取得できません")
 		}
 		seenPages[page.Next] = true
 		params.Set("pageToken", page.Next)
@@ -129,7 +201,7 @@ func (d driveStore) create(ctx context.Context, id string, value revision, raw [
 	if err != nil {
 		return err
 	}
-	properties := map[string]string{}
+	properties := map[string]string{"sync_name": d.name}
 	if value.Parent != "" {
 		properties["parent"] = value.Parent
 	}

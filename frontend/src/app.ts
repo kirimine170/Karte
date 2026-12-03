@@ -123,7 +123,7 @@ export class App {
         this.components.topbar = new Topbar(this.api);
         this.components.topbar.init();
         const googleLogin = document.querySelector<HTMLDetailsElement>('#googleLogin');
-        if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal);
+        if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal, this.runtime!);
 
         this.components.sidebar = new Sidebar(this.api);
         this.components.sidebar.init();

@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"karte/internal/accounting"
@@ -36,6 +37,7 @@ type App struct {
 	googleSession     *googlesync.Session
 	googleDriveMu     sync.Mutex
 	googleDriveCancel context.CancelFunc
+	googleAutoSync    atomic.Pointer[googlesync.AutoSyncResult]
 
 	ephyV2ConfigRoot string
 	ctx              context.Context

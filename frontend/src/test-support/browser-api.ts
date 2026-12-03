@@ -151,7 +151,7 @@ export function createBrowserApi() {
         },
 
         async GoogleAccountStatus() {
-            return { connected: false, configured: false, clientStorage: false, showGuide: false };
+            return { connected: false, configured: false, clientSaved: false, clientStorage: false, showGuide: false };
         },
 
         async SignInGoogle() {
@@ -175,11 +175,11 @@ export function createBrowserApi() {
         },
 
         async SetGoogleDecisionSync() {
-            throw new Error('決定ログ同期はデスクトップアプリで利用できます');
+            throw new Error('Google同期はデスクトップアプリで利用できます');
         },
 
         async SyncGoogleDecisions() {
-            throw new Error('決定ログ同期はデスクトップアプリで利用できます');
+            throw new Error('Google同期はデスクトップアプリで利用できます');
         },
 
         async ListDecisionLog() {

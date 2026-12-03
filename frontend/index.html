@@ -21,12 +21,33 @@
             <p>Googleでログインすると，ほかの端末と決定ログを同期できます．</p>
             <button class="btn" type="button" data-google-later>あとで</button>
           </div>
+          <p data-google-privacy hidden>ログインすると，決定ログがあなたのGoogle Driveの非表示の領域に同期されます．</p>
           <p data-google-status role="status"></p>
           <button class="btn" type="button" data-google-sign-in hidden>Googleでログイン</button>
           <button class="btn" type="button" data-google-edit hidden>設定をやり直す</button>
           <button class="btn btn-secondary" type="button" data-google-clear hidden>保存した設定を消す</button>
           <button class="btn" type="button" data-google-sign-out hidden>ログアウト</button>
-          <p data-google-sync-help hidden>同期を始めるには，「候補レビュー」の「決定ログ」で同期IDを設定してください．</p>
+          <div data-google-sync hidden>
+            <p data-sync-status role="status"></p>
+            <p data-sync-notice role="status"></p>
+            <p data-sync-error role="alert"></p>
+            <button class="btn" data-sync-now type="button" hidden>今すぐ同期</button>
+            <button class="btn btn-secondary" data-sync-stop type="button" hidden>同期をやめる</button>
+            <button class="btn" data-sync-resume type="button" hidden>同期を再開</button>
+            <div data-sync-choice hidden>
+              <p>同期先を選んでください．</p>
+              <ul data-sync-targets></ul>
+            </div>
+            <details data-sync-details>
+              <summary>詳細</summary>
+              <form data-sync-manual>
+                <label>同期先の名前
+                  <input name="syncName" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}">
+                </label>
+                <button class="btn" type="submit">この名前で同期する</button>
+              </form>
+            </details>
+          </div>
           <form data-google-config hidden autocomplete="off">
             <p>Google Cloudで作ったデスクトップ アプリの設定を入力してください．</p>
             <label>クライアントID
@@ -474,21 +495,10 @@
         </form>
         <p id="decisionFeedback" role="status"></p>
         <div id="decisionRows"></div>
-        <details id="decisionGoogleAccount">
-          <summary>Googleアカウント</summary>
-          <p data-google-status role="status"></p>
-          <button class="btn" data-google-sign-in type="button" hidden>Googleでログイン</button>
-          <button class="btn btn-secondary" data-google-edit type="button" hidden>設定を直す</button>
-          <button class="btn btn-secondary" data-google-sign-out type="button" hidden>ログアウト</button>
-          <form id="decisionGoogleSync" hidden>
-            <label for="decisionGoogleSyncName">同期ID</label>
-            <input id="decisionGoogleSyncName" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}">
-            <button class="btn" data-sync-enable type="submit">同期を有効にする</button>
-            <button class="btn" data-sync-now type="button" hidden>今すぐ同期</button>
-            <button class="btn btn-secondary" data-sync-disable type="button" hidden>同期を停止</button>
-            <p data-sync-status role="status"></p>
-          </form>
-        </details>
+        <div id="decisionGoogleAccount">
+          <p data-sync-status role="status"></p>
+          <a href="#googleLogin">Google同期の画面を開く</a>
+        </div>
       </details>
       <div id="ephyProposalErrors" class="ephy-proposal-errors" style="display:none;"></div>
       <label for="ephyProposalSelect">保留中の候補</label>

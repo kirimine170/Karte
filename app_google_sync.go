@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,6 +14,9 @@ import (
 
 func (a *App) GoogleAccountStatus() (googlesync.Status, error) {
 	status, err := a.googleSession.Status()
+	if status.Connected {
+		status.AutoSync = a.googleAutoSync.Load()
+	}
 	if err == nil && status.ClientStorage && !status.Connected && !status.ClientSaved && a.dataDir != "" {
 		_, markerErr := os.Stat(a.googleGuidePath())
 		status.ShowGuide = os.IsNotExist(markerErr)
@@ -26,6 +30,9 @@ func (a *App) SignInGoogle() (googlesync.Status, error) {
 	})
 	if err == nil && a.dataDir != "" {
 		_ = a.DismissGoogleLoginGuide()
+		a.googleDriveMu.Lock()
+		defer a.googleDriveMu.Unlock()
+		status.AutoSync = a.autoEnableGoogleSync(a.ctx)
 	}
 	return status, err
 }
@@ -62,7 +69,11 @@ func (a *App) DismissGoogleLoginGuide() error {
 func (a *App) SignOutGoogle() error {
 	a.googleDriveMu.Lock()
 	defer a.googleDriveMu.Unlock()
-	return a.googleSession.SignOut()
+	if err := a.googleSession.SignOut(); err != nil {
+		return err
+	}
+	a.googleAutoSync.Store(nil)
+	return nil
 }
 
 func (a *App) GoogleDecisionSyncStatus() (googlesync.SyncStatus, error) {
@@ -72,7 +83,11 @@ func (a *App) GoogleDecisionSyncStatus() (googlesync.SyncStatus, error) {
 func (a *App) SetGoogleDecisionSync(name string, enabled bool) (googlesync.SyncStatus, error) {
 	a.googleDriveMu.Lock()
 	defer a.googleDriveMu.Unlock()
-	return a.googleSession.SetWorkspaceSync(a.dataDir, name, enabled)
+	status, err := a.googleSession.SetWorkspaceSync(a.dataDir, name, enabled)
+	if err == nil {
+		a.googleAutoSync.Store(nil)
+	}
+	return status, err
 }
 
 func (a *App) SyncGoogleDecisions() (googlesync.SyncStatus, error) {
@@ -87,7 +102,30 @@ func (a *App) syncGoogleDecisions(ctx context.Context) (googlesync.SyncStatus, e
 	return a.googleSession.SyncWorkspace(ctx, a.dataDir)
 }
 
+func (a *App) autoEnableGoogleSync(ctx context.Context) *googlesync.AutoSyncResult {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	result, err := a.googleSession.AutoEnableSync(ctx, a.dataDir)
+	if errors.Is(err, googlesync.ErrSignedOut) {
+		return nil
+	}
+	if err != nil {
+		result = googlesync.AutoSyncResult{State: "error", Error: err.Error()}
+	}
+	a.googleAutoSync.Store(&result)
+	return &result
+}
+
 func (a *App) runGoogleDecisionSync(ctx context.Context) {
+	a.googleDriveMu.Lock()
+	var setup *googlesync.AutoSyncResult
+	if status, _ := a.googleSession.Status(); status.Connected && a.googleAutoSync.Load() == nil {
+		setup = a.autoEnableGoogleSync(ctx)
+	}
+	a.googleDriveMu.Unlock()
+	if setup != nil && ctx.Err() == nil {
+		runtime.EventsEmit(ctx, "google-sync-setup")
+	}
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for {
