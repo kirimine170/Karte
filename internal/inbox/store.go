@@ -465,7 +465,15 @@ func (s Store) change(id, off, on string, value bool) error {
 		if value {
 			kind = on
 		}
-		if err := appendEvents(w, id, prefix, Event{Type: kind, At: time.Now().UTC(), Actor: Local, Before: *digest, After: *digest}); err != nil {
+		at := time.Now().UTC()
+		previous := state.ReadAt
+		if on == "trashed" {
+			previous = state.TrashedAt
+		}
+		if !at.After(previous) {
+			at = previous.UTC().Add(time.Nanosecond)
+		}
+		if err := appendEvents(w, id, prefix, Event{Type: kind, At: at, Actor: Local, Before: *digest, After: *digest}); err != nil {
 			return err
 		}
 		return syncState(w)
