@@ -155,8 +155,8 @@ async function call(env: Env, agent: string, grant: Grant, operation: Operation,
       const scope = resolve(grant, operation, args.projects as string[] ?? [], args.tags as string[] ?? [],
         args.sensitivity as string ?? grant.sensitivity_ceiling);
       const payload = operation === "search"
-        ? await search(env.DB, scope, args.query as string, args.top_k as number ?? 10)
-        : await read(env.DB, scope, args.doc_id as string);
+        ? await search(env.DB, scope, args.query as string, args.top_k as number ?? 10, agent)
+        : await read(env.DB, scope, args.doc_id as string, agent);
       status = payload.status;
       count = "results" in payload ? payload.results.length : Number(!!payload.document);
       content = [{ type: "text", text: JSON.stringify(payload) }];

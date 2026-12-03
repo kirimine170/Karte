@@ -125,7 +125,7 @@ func (service *Service) WithDecisionRecipient(recipient string) *Service {
 // WithSharedContextRecipient retains the decision visibility filter while
 // also enabling ordinary canonical Markdown for an explicitly authenticated
 // agent. The caller must still authorize every search/read with live policy.
-// WithDecisionRecipient remains decision-only for backward compatibility.
+// WithDecisionRecipient also allows the sender to read their inbox messages.
 func (service *Service) WithSharedContextRecipient(recipient string) *Service {
 	bound := service.WithDecisionRecipient(recipient)
 	bound.includeCanonicalWithRecipient = true

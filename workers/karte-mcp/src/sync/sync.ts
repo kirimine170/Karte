@@ -1,7 +1,7 @@
 import { Budget, DriveError, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
 import { lower, now } from "../shared";
 import { errorReason } from "./errors";
-import { documentWrites, inboxPath } from "./document";
+import { documentWrites, inboxMessage, inboxPath } from "./document";
 
 export const maxFileBytes = 1_900_000;
 const weekly = 7 * 24 * 60 * 60 * 1000;
@@ -105,7 +105,8 @@ class SyncRun {
   private childPath(parent: string, file: DriveFile) {
     if (file.trashed || !eligible(file.name)) return;
     const path = parent + "/" + file.name;
-    if (lower(path) === "content/.decision-log" || inboxPath(path)) return;
+    if (lower(path) === "content/.decision-log" ||
+        (inboxPath(path) && file.mimeType !== folderMime && !inboxMessage(path))) return;
     return path;
   }
 
@@ -196,7 +197,11 @@ class SyncRun {
         }
         await this.db.batch(writes);
       } else if (path && file && markdown(file)) {
-        await this.db.batch([this.sql("DELETE FROM docs WHERE drive_file_id = ? AND path <> ?", id, path), this.queue(id, path)]);
+        // An inbox edit can change who may read the message.
+        await this.db.batch([
+          this.sql("DELETE FROM docs WHERE drive_file_id = ? AND (path <> ? OR ?)", id, path, inboxPath(path) ? 1 : 0),
+          this.queue(id, path),
+        ]);
       } else await this.db.batch(this.remove(id));
     }
     await this.sql("UPDATE sync_state SET page_token = ?", next).run();

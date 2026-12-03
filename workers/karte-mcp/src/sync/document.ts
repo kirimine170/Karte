@@ -32,20 +32,28 @@ export function inboxPath(path: string) {
   return value === "content/inbox" || value.startsWith("content/inbox/");
 }
 
+export function inboxMessage(path: string) {
+  const parts = path.split("/");
+  return parts.length > 2 && parts.at(-1) === "message.md" && !parts.slice(2, -1).some(part => lower(part) === "attachments");
+}
+
 export async function documentWrites(db: D1Database, file: DriveFile, path: string, bytes: ArrayBuffer, generation: number,
   prepared?: { parsed: NonNullable<ReturnType<typeof frontmatter>>; hash: string },
 ) {
-  if (inboxPath(path)) return "inbox_excluded";
+  const inInbox = inboxPath(path);
+  if (inInbox && !inboxMessage(path)) return "inbox_excluded";
   const parts = path.split("/");
   const name = parts[parts.length - 1];
   let parsed = prepared?.parsed;
   if (!parsed) {
     const source = decode(bytes);
-    if (excludedDocument(name, source)) return "v2_record_excluded";
+    if (!inInbox && excludedDocument(name, source)) return "v2_record_excluded";
     parsed = frontmatter(source);
   }
   if (!parsed) return "invalid_frontmatter";
   const { data, body } = parsed;
+  const sender = inInbox && object(data.from) ? text(data.from.id) : null;
+  if (inInbox && !sender) return "missing_sender";
   if (data.tags != null && typeof data.tags !== "string" && !strings(data.tags)) return "invalid_frontmatter";
   const id = trim(text(data.doc_id));
   if (!id) return "missing_doc_id";
@@ -63,11 +71,11 @@ export async function documentWrites(db: D1Database, file: DriveFile, path: stri
   return [
     db.prepare(`INSERT OR REPLACE INTO docs
       (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
-       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation, sender_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(file.id, path, id, title, project, kind, sensitivity, JSON.stringify(tags), updated, prepared?.hash ?? await sha256(bytes),
         file.md5Checksum ?? "", bytes.byteLength, body, lower(title), lower(tags.join(" ")),
-        JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation),
+        JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation, sender),
     db.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(file.id, lower(body)),
   ];
 }
