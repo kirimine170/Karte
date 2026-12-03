@@ -19,6 +19,7 @@ export class ResearchWall {
     private refreshTimer?: ReturnType<typeof setTimeout>;
     private dirty = false;
     private editGeneration = 0;
+    private boardLoadId = 0;
     private returnButton: HTMLButtonElement | null = null;
 
     constructor(private readonly api: WailsAppAPI, private readonly runtime: WailsRuntimeAPI) {}
@@ -75,8 +76,12 @@ export class ResearchWall {
     private async sendBoard(doc: BoardDocument): Promise<void> {
         const path = doc.path;
         const generation = this.editGeneration;
+        const loadId = ++this.boardLoadId;
         const wall = await this.hydrate(doc);
-        if (this.sessionPath !== path || this.dirty || this.editGeneration !== generation) return;
+        if (this.sessionPath !== path || this.dirty || this.editGeneration !== generation ||
+            loadId !== this.boardLoadId || this.documents.get(path) !== doc) {
+            return;
+        }
         this.send('board', wall);
     }
     private async refresh(): Promise<void> {

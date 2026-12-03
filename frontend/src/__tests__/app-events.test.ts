@@ -110,4 +110,27 @@ describe('App file events', () => {
         expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
         expect(useDocStore.getState().currentPath).toBe('content/shared/M1-test/other.md');
     });
+
+    it('keeps the later Drive reload when two updates arrive at once', async () => {
+        const resolveLoad: Array<(value: string) => void> = [];
+        app.api.LoadFile = vi.fn().mockImplementation(() => new Promise<string>((resolve) => {
+            resolveLoad.push(resolve);
+        }));
+        useDocStore.setState({
+            currentPath: 'content/shared/M1-test/other.md',
+            markdownContent: 'old',
+            hasUnsavedChanges: false,
+            documentRevision: 3,
+        });
+        handlers.get('file-changed')?.(['content/shared/M1-test/other.md']);
+        await vi.waitFor(() => expect(resolveLoad.length).toBe(1));
+        handlers.get('file-changed')?.(['content/shared/M1-test/other.md']);
+        await vi.waitFor(() => expect(resolveLoad.length).toBe(2));
+        resolveLoad[0]!('first');
+        resolveLoad[1]!('second');
+        await vi.waitFor(() => expect(useDocStore.getState().markdownContent).toBe('second'));
+        expect(useDocStore.getState().hasUnsavedChanges).toBe(false);
+        expect(useUIStore.getState().statusMessage).toBe('');
+    });
+
 });

@@ -224,6 +224,8 @@ export class App {
         await this.components.sidebar?.refreshFileList();
     }
 
+    private externalReloadId = 0;
+
     private changedPaths(value: unknown): string[] {
         if (typeof value === 'string' && value !== '') {
             return [value];
@@ -241,19 +243,19 @@ export class App {
             this.refreshPreview();
             return;
         }
-        const revision = useDocStore.getState().documentRevision;
-        if (this.openDocumentMovedOn(current, revision) || this.boardHasUnsavedEdits(current)) {
+        if (this.openDocumentMovedOn(current) || this.boardHasUnsavedEdits(current)) {
             this.noticeDriveChangeIfEditing(current);
             return;
         }
-        this.reloadOpenDocument(current, revision).catch((error) => {
+        const reloadId = ++this.externalReloadId;
+        this.reloadOpenDocument(current, reloadId).catch((error) => {
             console.error('Failed to reload the open document after a Drive change:', error);
         });
     }
 
-    private openDocumentMovedOn(path: string, revision: number): boolean {
+    private openDocumentMovedOn(path: string): boolean {
         const state = useDocStore.getState();
-        return state.currentPath !== path || state.documentRevision !== revision || state.hasUnsavedChanges;
+        return state.currentPath !== path || state.hasUnsavedChanges;
     }
 
     private boardHasUnsavedEdits(path: string): boolean {
@@ -269,13 +271,13 @@ export class App {
         }
     }
 
-    private async reloadOpenDocument(path: string, revision: number): Promise<void> {
+    private async reloadOpenDocument(path: string, reloadId: number): Promise<void> {
         if (!this.api) {
             return;
         }
         if (path.toLowerCase().endsWith('.board.md')) {
             const board = await this.api.LoadBoard(path);
-            if (this.openDocumentMovedOn(path, revision) || this.boardHasUnsavedEdits(path)) {
+            if (reloadId !== this.externalReloadId || this.openDocumentMovedOn(path) || this.boardHasUnsavedEdits(path)) {
                 this.noticeDriveChangeIfEditing(path);
                 return;
             }
@@ -283,7 +285,7 @@ export class App {
             return;
         }
         const content = await this.api.LoadFile(path);
-        if (this.openDocumentMovedOn(path, revision)) {
+        if (reloadId !== this.externalReloadId || this.openDocumentMovedOn(path)) {
             this.noticeDriveChangeIfEditing(path);
             return;
         }

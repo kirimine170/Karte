@@ -138,3 +138,33 @@ it('does not replace the wall if it becomes dirty while resources load', async (
     await Promise.resolve();
     expect(posted.some((data) => data && typeof data === 'object' && (data as {operation?: string}).operation === 'board')).toBe(false);
 });
+
+it('does not apply an older hydration after a newer board snapshot loads', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    const pending: Array<(value: unknown) => void> = [];
+    vi.mocked(api.LoadResearchResource).mockImplementation(() => new Promise((resolve) => {
+        pending.push(resolve);
+    }));
+    const first = {...structuredClone(original), title: '古い更新', rawContent: 'old drive'};
+    const second = {...structuredClone(original), title: '新しい更新', rawContent: 'new drive'};
+    useBoardStore.getState().setBoard(first);
+    await vi.waitFor(() => expect(pending.length).toBe(1));
+    useBoardStore.getState().setBoard(second);
+    await vi.waitFor(() => expect(pending.length).toBe(2));
+    const posted: unknown[] = [];
+    const originalPost = frame.contentWindow!.postMessage.bind(frame.contentWindow);
+    frame.contentWindow!.postMessage = ((data: unknown, origin: string) => {
+        posted.push(data);
+        return originalPost(data, origin);
+    }) as typeof frame.contentWindow.postMessage;
+    const resource = {path:'content/note.md',title:'メモ',kind:'markdown',body:'actual text',url:'',editPath:'content/note.md',revision:'1'};
+    const boards = () => posted.filter((data) => data && typeof data === 'object' && (data as {operation?: string}).operation === 'board') as Array<{value?: {title?: string}}>;
+    pending[1]!(resource);
+    await vi.waitFor(() => expect(boards().length).toBeGreaterThan(0));
+    expect(boards().at(-1)?.value?.title).toBe('新しい更新');
+    const afterNewer = boards().length;
+    pending[0]!(resource);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(boards().length).toBe(afterNewer);
+    expect(boards().at(-1)?.value?.title).toBe('新しい更新');
+});
