@@ -4,7 +4,7 @@ import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
 import { filterFilesByQuery } from '../logic';
 import type { BoardDocument, FileItem, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { fileCaption, fileTitle, inboxMonth, shortPath } from '../utils/file-label';
+import { fileCaptions, fileTitle, inboxMonth, shortPath } from '../utils/file-label';
 import { missingDocumentMessage } from '../utils/preview-links';
 import { updateDocumentPreview } from '../utils/preview-renderer';
 
@@ -167,7 +167,8 @@ export class Sidebar extends BaseComponent {
 
         const previous = new Map(Array.from(this.tree.querySelectorAll<HTMLDetailsElement>('details[data-month]'),
             (month) => [month.dataset.month, month.open]));
-        const filtered = new Set(filterFilesByQuery(files, query).map((file) => file.path));
+        const filtered = filterFilesByQuery(files, query);
+        const captions = fileCaptions(filtered);
         const folders = new Map<string, HTMLElement>();
         const months = new Map<string, HTMLDetailsElement>();
         this.tree.replaceChildren();
@@ -178,8 +179,7 @@ export class Sidebar extends BaseComponent {
             this.tree.append(guide);
         }
 
-        for (const file of files) {
-            if (!filtered.has(file.path)) continue;
+        for (const file of filtered) {
             const folderPath = file.path.replace(/^content\//, '').split('/').slice(0, -1).join('/');
             const month = inboxMonth(file.path);
             let group = folders.get(folderPath);
@@ -225,9 +225,13 @@ export class Sidebar extends BaseComponent {
             const label = this.createElement('span', 'tree-label');
             const title = this.createElement('span', 'tree-title');
             title.textContent = fileTitle(file);
-            const caption = this.createElement('small', 'tree-path');
-            caption.textContent = fileCaption(file);
-            label.append(title, caption);
+            label.append(title);
+            const captionText = captions.get(file.path);
+            if (captionText) {
+                const caption = this.createElement('small', 'tree-path');
+                caption.textContent = captionText;
+                label.append(caption);
+            }
             item.append(label);
             group.append(item);
         }

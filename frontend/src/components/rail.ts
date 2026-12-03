@@ -5,7 +5,7 @@ const items = [
     { name: 'home', label: 'ホーム', glyph: 'house' },
     { name: 'files', label: 'ファイル', glyph: 'folder' },
     { name: 'inbox', label: '受信箱', glyph: 'inbox' },
-    { name: 'board', label: 'コルクボード', glyph: 'layout-grid' },
+    { name: 'board', label: 'ボード', fullLabel: 'コルクボード', glyph: 'layout-grid' },
     { name: 'accounting', label: '会計', glyph: 'calculator' },
     { name: 'graph', label: 'グラフ', glyph: 'share-2' },
 ] as const;
@@ -17,16 +17,18 @@ export class Rail {
     private observer?: MutationObserver;
 
     init(): void {
-        for (const { name, label, glyph } of items) {
+        for (const item of items) {
+            const { name, label, glyph } = item;
+            const fullLabel = 'fullLabel' in item ? item.fullLabel : label;
             const button = document.createElement('button');
             button.type = 'button';
-            button.title = label;
-            button.setAttribute('aria-label', label);
+            button.title = fullLabel;
+            button.setAttribute('aria-label', fullLabel);
             button.dataset.rail = name;
             if (name === 'board' || name === 'accounting') button.dataset.needsTab = name;
             if (name === 'inbox') button.setAttribute('aria-haspopup', 'dialog');
             if (name === 'files') button.setAttribute('aria-controls', 'tree');
-            button.innerHTML = icon(glyph);
+            button.innerHTML = `<span class="rail-icon">${icon(glyph)}</span><span class="rail-label">${label}</span>`;
             button.addEventListener('click', () => {
                 if (button.hidden) return;
                 const ui = useUIStore.getState();

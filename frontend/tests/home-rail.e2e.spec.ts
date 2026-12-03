@@ -117,20 +117,24 @@ for (const theme of ['light', 'dark', 'hc']) {
     await page.getByLabel('配色').selectOption(theme);
     const rail = page.getByRole('navigation', { name: '主な画面' });
     await expect(rail.getByRole('button', { name: 'ホーム' })).toHaveAttribute('aria-current', 'page');
+    expect((await rail.boundingBox())!.width).toBe(72);
     const measurements = await rail.locator('button:visible').evaluateAll((buttons) => buttons.map((button) => {
       const box = button.getBoundingClientRect();
       const svg = button.querySelector('svg')!.getBoundingClientRect();
+      const label = button.querySelector('.rail-label')!.getBoundingClientRect();
       return {
+        labelDx: Math.abs(label.x + label.width / 2 - box.x - box.width / 2),
+        gap: label.y - svg.bottom,
         width: box.width, height: box.height, iconWidth: svg.width, iconHeight: svg.height,
         dx: Math.abs(svg.x + svg.width / 2 - box.x - box.width / 2),
-        dy: Math.abs(svg.y + svg.height / 2 - box.y - box.height / 2),
       };
     }));
     expect(measurements).toHaveLength(6);
-    for (const { width, height, iconWidth, iconHeight, dx, dy } of measurements) {
-      expect([width, height, iconWidth, iconHeight]).toEqual([40, 40, 20, 20]);
+    for (const { width, height, iconWidth, iconHeight, dx, labelDx, gap } of measurements) {
+      expect([width, height, iconWidth, iconHeight]).toEqual([64, 56, 20, 20]);
       expect(dx).toBeLessThanOrEqual(0.5);
-      expect(dy).toBeLessThanOrEqual(0.5);
+      expect(labelDx).toBeLessThanOrEqual(0.5);
+      expect(gap).toBe(4);
     }
     const colors = await rail.evaluate((nav) => ({
       indicator: getComputedStyle(nav.querySelector('[aria-current]')!, '::before').backgroundColor,
@@ -147,3 +151,44 @@ for (const theme of ['light', 'dark', 'hc']) {
     expect((Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)).toBeGreaterThanOrEqual(3);
   });
 }
+
+test('desktop controls have usable targets and room for keyboard focus', async ({ page }) => {
+  await page.goto('/');
+  const board = page.locator('.rail [data-rail="board"]');
+  await expect(board).toHaveText('ボード');
+  await expect(board).toHaveAccessibleName('コルクボード');
+  await page.locator('#homeRecent button').first().click();
+  await expect(page.locator('#tree .item.active')).toBeVisible();
+  await page.locator('.more-controls > summary').click();
+  const targets = await page.locator(':is(.rail, .bar, #tree) button:visible').evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const { width, height } = button.getBoundingClientRect();
+      return { name: button.getAttribute('aria-label') || button.textContent, width, height };
+    }),
+  );
+  for (const { name, width, height } of targets) {
+    expect(width, name ?? '').toBeGreaterThanOrEqual(24);
+    expect(height, name ?? '').toBeGreaterThanOrEqual(24);
+  }
+  await page.locator('.more-controls > summary').click();
+
+  for (const selector of ['.rail [aria-current]', '#tree .item.active', '#sidebarToggle', '#homeView .home-card[data-home="board"]']) {
+    if (selector.startsWith('#homeView')) await page.locator('.rail [data-rail="home"]').click();
+    await page.keyboard.press('Tab');
+    const target = page.locator(selector);
+    await target.focus();
+    await expect(target).toHaveCSS('outline-style', 'solid');
+    await expect(target).toHaveCSS('outline-width', '2px');
+    await expect(target).toHaveCSS('outline-offset', '2px');
+    expect(await target.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        const bounds = parent.getBoundingClientRect();
+        const { overflowX, overflowY } = getComputedStyle(parent);
+        if (overflowX !== 'visible' && (box.left - 4 < bounds.left || box.right + 4 > bounds.right)) return false;
+        if (overflowY !== 'visible' && (box.top - 4 < bounds.top || box.bottom + 4 > bounds.bottom)) return false;
+      }
+      return true;
+    })).toBe(true);
+  }
+});

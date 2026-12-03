@@ -22,6 +22,6 @@ it('renders a single SVG with the shared stroke settings', async () => {
     expect(slot.querySelectorAll('svg')).toHaveLength(1);
     expect(svg.querySelector('path')).not.toBeNull();
     expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
-    expect(svg.getAttribute('stroke-width')).toBe('1.5');
+    expect(svg.getAttribute('stroke-width')).toBe('2');
     expect(svg.getAttribute('aria-hidden')).toBe('true');
 });
