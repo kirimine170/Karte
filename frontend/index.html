@@ -90,7 +90,48 @@
     <p role="status">このアプリは一時的な場所から開かれています。「アプリケーション」フォルダーに移してから開いてください。通常、データはユーザーのライブラリ内の「Application Support/Karte」に保存されます。</p>
     <button class="btn" type="button">閉じる</button>
   </aside>
-  <div class="main-container" id="mainContainer">
+  <div class="main-container home-mode" id="mainContainer">
+      <nav class="rail" aria-label="主な画面"></nav>
+      <section id="homeView" aria-labelledby="homeTitle">
+        <header class="home-header">
+          <h1 id="homeTitle">Karte</h1>
+          <div class="home-meta">
+            <span>UNIT / DESKTOP</span>
+            <time></time>
+            <span data-home-zone></span>
+          </div>
+        </header>
+        <div class="home-grid">
+          <section class="home-card home-recent" aria-labelledby="recentTitle">
+            <span class="home-label" aria-hidden="true">RECENT DOCUMENTS</span>
+            <h2 id="recentTitle">最近の文書</h2>
+            <ul id="homeRecent"></ul>
+            <p id="homeEmpty">文書はまだありません．</p>
+          </section>
+          <button class="home-card home-inbox" type="button" data-home="inbox" aria-labelledby="homeInbox" aria-haspopup="dialog" aria-describedby="homeUnread">
+            <span class="home-inbox-label">
+              <span class="home-label" aria-hidden="true">INBOX</span>
+              <strong id="homeInbox">受信箱</strong>
+            </span>
+            <span id="homeUnread">未読 0 件</span>
+          </button>
+          <button class="home-card home-board" type="button" data-home="board" aria-labelledby="homeBoard" data-needs-tab="board">
+            <span class="home-label" aria-hidden="true">BOARD</span>
+            <strong id="homeBoard">コルクボード</strong>
+            <span>資料を並べて見る．</span>
+          </button>
+          <button class="home-card home-accounting" type="button" data-home="accounting" aria-labelledby="homeAccounting" data-needs-tab="accounting">
+            <span class="home-label" aria-hidden="true">LEDGER</span>
+            <strong id="homeAccounting">会計</strong>
+            <span>証憑，仕訳，元帳を開く．</span>
+          </button>
+          <button class="home-card home-shared" type="button" data-home="shared" aria-labelledby="homeShared" aria-describedby="homeFolders">
+            <span class="home-label" aria-hidden="true">SHARED</span>
+            <strong id="homeShared">共有フォルダ</strong>
+            <span id="homeFolders">共有フォルダはありません．</span>
+          </button>
+        </div>
+      </section>
       <aside class="side">
         <div class="file-list-toolbar">
           <span>ファイル</span>

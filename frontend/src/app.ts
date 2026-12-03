@@ -1,5 +1,7 @@
 // メインアプリケーション
 import { Topbar } from './components/topbar';
+import { Home } from './components/home';
+import { Rail } from './components/rail';
 import { Sidebar } from './components/sidebar';
 import { MainTabs } from './components/main-tabs';
 import { EditorLayout } from './components/editor-layout';
@@ -28,6 +30,8 @@ export class App {
     private api: WailsAppAPI | null = null;
     private runtime: WailsRuntimeAPI | null = null;
     private components: {
+        home: Home | null;
+        rail: Rail | null;
         topbar: Topbar | null;
         sidebar: Sidebar | null;
         mainTabs: MainTabs | null;
@@ -44,6 +48,8 @@ export class App {
         inbox: Inbox | null;
         postLab: PostLab | null;
     } = {
+            home: null,
+            rail: null,
             topbar: null,
             sidebar: null,
             mainTabs: null,
@@ -182,13 +188,17 @@ export class App {
         );
         this.components.inbox.init();
 
+        const sidebar = this.components.sidebar;
+        const rail = new Rail();
+        this.components.rail = rail;
+        rail.init();
+        this.components.home = new Home((path) => sidebar.openFile(path), (count) => rail.setUnread(count));
+        this.components.home.init();
+
         this.components.postLab = new PostLab(this.api);
         this.components.postLab.init();
 
         await this.loadCustomCss();
-
-        // 初期ファイルの読み込み
-        await this.loadInitialFile();
     }
 
     private setupThemeSelector(): void {
@@ -208,23 +218,6 @@ export class App {
                 select.value = state.theme;
             }
         });
-    }
-
-    private async loadInitialFile(): Promise<void> {
-        if (!this.api) {
-            return;
-        }
-
-        try {
-            await this.refreshFileList();
-            const files = useDocStore.getState().files;
-
-            if (files.length > 0) {
-                await this.loadFileByPath(files[0].path);
-            }
-        } catch (error) {
-            console.error('Failed to load initial file:', error);
-        }
     }
 
     private async refreshFileList(): Promise<void> {

@@ -79,7 +79,14 @@ export class Topbar extends BaseComponent {
                 this.addEventListener(this.sidebarToggleBtn, 'click', () => {
                     const uiStore = useUIStore.getState();
                     const currentState = uiStore.sidebarVisible;
-                    const newState = !currentState;
+                    const fullView = document.getElementById('mainContainer')
+                        ?.matches('.workspace-mode, .postlab-mode, .accounting-mode');
+                    const showTree = uiStore.homeVisible || fullView;
+                    const newState = showTree || !currentState;
+                    if (showTree) {
+                        uiStore.setActiveTab('editor');
+                        uiStore.setHomeVisible(false);
+                    }
                     eventLogger.log('Topbar', 'sidebar-toggle', {
                         currentState,
                         newState,
