@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"regexp"
 	"strings"
@@ -176,7 +177,15 @@ func (s *Session) SyncWorkspace(ctx context.Context, root string) (SyncStatus, e
 	if accountHash(value) != link.Account {
 		return link.SyncStatus, fmt.Errorf("このワークスペースを設定したGoogleアカウントでログインしてください")
 	}
-	return syncWithStore(ctx, root, link, s.drive(value, link.Name))
+	drive := s.drive(value, link.Name)
+	status, err := syncWithStore(ctx, root, link, drive)
+	if ctx.Err() == nil {
+		drive.prefix = inboxStatePrefix + canonical.Hash([]byte(link.Name)) + "-"
+		if inboxErr := syncInboxState(ctx, root, drive); inboxErr != nil {
+			slog.Warn("受信箱の状態を同期できませんでした", "error", inboxErr)
+		}
+	}
+	return status, err
 }
 
 func accountHash(value credential) string {

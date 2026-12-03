@@ -17,11 +17,16 @@ interface Row {
 
 type Scope = NonNullable<ReturnType<typeof resolve>>;
 const fields = "doc_id, title, project, kind, tags, sensitivity, path, updated_at, sha256, body";
-const uniqueID = "(SELECT count(*) FROM docs AS other WHERE other.doc_id = d.doc_id) = 1";
+function visible(alias: "d" | "other") {
+  return `((lower(${alias}.path) <> 'content/inbox' AND lower(${alias}.path) NOT LIKE 'content/inbox/%')
+    OR ${alias}.sender_id = ?6)`;
+}
 
-function filter(scope: Scope) {
+const uniqueID = `(SELECT count(*) FROM docs AS other WHERE other.doc_id = d.doc_id AND ${visible("other")}) = 1`;
+
+function filter(scope: Scope, sender: string | null = null) {
   return [
-    `lower(d.path) NOT LIKE 'content/inbox/%'
+    `${visible("d")}
       AND sensitivity IN (SELECT value FROM json_each(?1))
       AND (?2 IS NULL OR project IN (SELECT value FROM json_each(?2)))
       AND NOT EXISTS (SELECT 1 FROM json_each(?3) WHERE value NOT IN (SELECT value FROM json_each(d.policy_tags)))
@@ -29,7 +34,7 @@ function filter(scope: Scope) {
       AND (json_array_length(?5) = 0 OR EXISTS (
         SELECT 1 FROM json_each(?5) WHERE value IN (SELECT value FROM json_each(d.policy_tags))))`,
     [JSON.stringify(scope.levels), scope.projects && JSON.stringify(scope.projects),
-      JSON.stringify(scope.requested), JSON.stringify(scope.denied), JSON.stringify(scope.allowed)],
+      JSON.stringify(scope.requested), JSON.stringify(scope.denied), JSON.stringify(scope.allowed), sender],
   ] as const;
 }
 
@@ -67,19 +72,19 @@ function snippet(body: string, needles: string[]) {
   return value;
 }
 
-function ranking(scope: Scope, query: string) {
+function ranking(scope: Scope, query: string, sender?: string) {
   const phrase = lower(trim(query));
   const tokens = [...new Set(phrase.split(/[\p{White_Space}\p{P}\p{S}]+/u).filter(Boolean))];
-  const [where, params] = filter(scope);
+  const [where, params] = filter(scope, sender);
   const ranked = `
     WITH ranked AS MATERIALIZED (
       SELECT d.drive_file_id, d.doc_id,
-        8 * (instr(title_lower, ?6) > 0) + 5 * (instr(tags_lower, ?6) > 0)
-        + 3 * (instr(body_lower, ?6) > 0)
+        8 * (instr(title_lower, ?7) > 0) + 5 * (instr(tags_lower, ?7) > 0)
+        + 3 * (instr(body_lower, ?7) > 0)
         + coalesce((SELECT sum(3 * (instr(title_lower, value) > 0)
             + 2 * (instr(tags_lower, value) > 0) + (instr(body_lower, value) > 0)
             + (instr(project_lower, value) > 0 OR instr(kind_lower, value) > 0))
-          FROM json_each(?7)), 0) AS score
+          FROM json_each(?8)), 0) AS score
       FROM docs d JOIN search_bodies b ON b.drive_file_id = d.drive_file_id
       WHERE ${where} AND ${uniqueID}
     )
@@ -111,14 +116,14 @@ export async function listDocuments(db: D1Database, scope: Scope | undefined, qu
   return { status: "ok", results };
 }
 
-export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number) {
+export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number, sender: string) {
   const diagnostics: [] = [];
   if (!scope) return { status: "denied", results: [], diagnostics };
   if (!scope.canonical) return { status: "ok", results: [], diagnostics };
-  const { ranked, params, needles } = ranking(scope, query);
+  const { ranked, params, needles } = ranking(scope, query, sender);
   const { results } = await db.prepare(`${ranked}
     SELECT ${fields}, score FROM docs
-    JOIN (SELECT drive_file_id, score FROM ranked WHERE score > 0 ORDER BY score DESC, doc_id LIMIT ?8)
+    JOIN (SELECT drive_file_id, score FROM ranked WHERE score > 0 ORDER BY score DESC, doc_id LIMIT ?9)
       USING (drive_file_id)
     ORDER BY score DESC, doc_id
   `).bind(...params, topK).all<Row>();
@@ -127,10 +132,10 @@ export async function search(db: D1Database, scope: Scope | undefined, query: st
   })), diagnostics };
 }
 
-export async function read(db: D1Database, scope: Scope | undefined, id: string) {
+export async function read(db: D1Database, scope: Scope | undefined, id: string, sender?: string) {
   const row = scope?.canonical ? await (async () => {
-    const [where, params] = filter(scope);
-    return db.prepare(`SELECT ${fields} FROM docs d WHERE doc_id = ?6 AND ${where} AND ${uniqueID}`)
+    const [where, params] = filter(scope, sender);
+    return db.prepare(`SELECT ${fields} FROM docs d WHERE doc_id = ?7 AND ${where} AND ${uniqueID}`)
       .bind(...params, id).first<Row>();
   })() : null;
   return {

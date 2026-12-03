@@ -290,11 +290,10 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	if proposal.Placement.Kind == "decision" {
 		labels = append(labels, "decision")
 	}
-	attachments := make([]map[string]string, 0, len(proposal.SourceRefs))
-	for _, ref := range proposal.SourceRefs {
-		attachments = append(attachments, map[string]string{
-			"type": ref.Type, "reference": ref.Reference, "sha256": ref.SHA256, "media_type": ref.MediaType,
-		})
+	itemDir := strings.TrimSuffix(path, "/message.md")
+	attachments, err := importAttachments(w, itemDir, proposal)
+	if err != nil {
+		return "", "", "", err
 	}
 	placement, err := json.Marshal(proposal.Placement)
 	if err != nil {
@@ -473,7 +472,15 @@ func (s Store) change(id, off, on string, value bool) error {
 		if value {
 			kind = on
 		}
-		if err := appendEvents(w, id, prefix, Event{Type: kind, At: time.Now().UTC(), Actor: Local, Before: *digest, After: *digest}); err != nil {
+		at := time.Now().UTC()
+		previous := state.ReadAt
+		if on == "trashed" {
+			previous = state.TrashedAt
+		}
+		if !at.After(previous) {
+			at = previous.UTC().Add(time.Nanosecond)
+		}
+		if err := appendEvents(w, id, prefix, Event{Type: kind, At: at, Actor: Local, Before: *digest, After: *digest}); err != nil {
 			return err
 		}
 		return syncState(w)

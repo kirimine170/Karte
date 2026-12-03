@@ -68,8 +68,8 @@ func (service *Service) Search(request Request, policy Policy) ([]SearchResult, 
 	}
 	var documents []indexedDocument
 	diagnostics := []Diagnostic{}
-	if !decisionlog.ValidAgent(service.decisionRecipient) || service.includeCanonicalWithRecipient {
-		documents, diagnostics, err = service.scan()
+	if !service.inboxOnly() || request.Actor.ID == service.decisionRecipient {
+		documents, diagnostics, err = service.scan(&request.Actor, service.inboxOnly())
 		if err != nil {
 			return nil, nil, "invalid", err
 		}
@@ -143,10 +143,10 @@ func (service *Service) Read(request Request, policy Policy) (*Document, []Diagn
 	diagnostics := []Diagnostic{}
 	if decisionlog.ValidID(*request.DocID) {
 		documents, err = service.decisionDocuments(request.Actor, effective)
-	} else if decisionlog.ValidAgent(service.decisionRecipient) && !service.includeCanonicalWithRecipient {
+	} else if service.inboxOnly() && request.Actor.ID != service.decisionRecipient {
 		return nil, diagnostics, "denied", nil
 	} else {
-		documents, diagnostics, err = service.scan()
+		documents, diagnostics, err = service.scan(&request.Actor, service.inboxOnly())
 	}
 	if err != nil {
 		return nil, nil, "invalid", err
@@ -172,7 +172,7 @@ func (service *Service) ResourceByRelativePath(relativePath string) (Resource, e
 	if normalized == "." || normalized == "" || normalized == ".." || strings.HasPrefix(normalized, "../") || !strings.HasPrefix(normalized, "content/") {
 		return Resource{}, fmt.Errorf("canonical document path is invalid")
 	}
-	documents, _, err := service.scan()
+	documents, _, err := service.scan(nil, false)
 	if err != nil {
 		return Resource{}, err
 	}
@@ -192,7 +192,11 @@ func (service *Service) ResourceByRelativePath(relativePath string) (Resource, e
 	return Resource{}, fmt.Errorf("canonical document is not available")
 }
 
-func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
+func (service *Service) inboxOnly() bool {
+	return decisionlog.ValidAgent(service.decisionRecipient) && !service.includeCanonicalWithRecipient
+}
+
+func (service *Service) scan(actor *Actor, inboxOnly bool) ([]indexedDocument, []Diagnostic, error) {
 	if _, err := os.Stat(service.contentRoot); os.IsNotExist(err) {
 		return []indexedDocument{}, []Diagnostic{}, nil
 	} else if err != nil {
@@ -205,26 +209,34 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 	counts := map[string]int{}
 	documents := make([]indexedDocument, 0)
 	err := filepath.WalkDir(service.contentRoot, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			counts["unreadable_path"]++
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			counts["symlink_ignored"]++
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		relative, err := filepath.Rel(service.dataRoot, path)
 		if err != nil {
 			counts["path_escape"]++
 			return nil
 		}
-		if decisionlog.IsPath(relative) || inbox.IsPath(relative) {
-			if entry.IsDir() {
+		inInbox := inbox.IsPath(relative)
+		if decisionlog.IsPath(relative) || (inInbox && actor == nil) ||
+			(inboxOnly && !inInbox && relative != "content") {
+			if entry != nil && entry.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// A scan diagnostic must not disclose an inbox entry to another actor.
+		report := func(code string) {
+			if !inInbox {
+				counts[code]++
+			}
+		}
+		if walkErr != nil {
+			report("unreadable_path")
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			report("symlink_ignored")
+			return nil
+		}
+		if inInbox && !entry.IsDir() && entry.Name() != "message.md" {
 			return nil
 		}
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
@@ -232,34 +244,37 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 		}
 		info, err := entry.Info()
 		if err != nil || !info.Mode().IsRegular() {
-			counts["unreadable_document"]++
+			report("unreadable_document")
 			return nil
 		}
 		if info.Size() > maxCanonicalDocumentBytes {
-			counts["document_too_large"]++
+			report("document_too_large")
 			return nil
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			counts["unreadable_document"]++
+			report("unreadable_document")
 			return nil
 		}
-		if canonical.IsRecordPath(relative, data, managed) {
-			counts["v2_record_excluded"]++
+		if !inInbox && canonical.IsRecordPath(relative, data, managed) {
+			report("v2_record_excluded")
 			return nil
 		}
 		frontmatter, body := fm.ParseFrontMatter(string(data))
 		if frontmatter == nil {
-			counts["invalid_frontmatter"]++
+			report("invalid_frontmatter")
+			return nil
+		}
+		if inInbox && !canReadInbox(*actor, frontmatter.Raw) {
 			return nil
 		}
 		docID := strings.TrimSpace(frontmatter.DocID)
 		if docID == "" {
-			counts["missing_doc_id"]++
+			report("missing_doc_id")
 			return nil
 		}
 		if decisionlog.ValidID(docID) {
-			counts["reserved_doc_id"]++
+			report("reserved_doc_id")
 			return nil
 		}
 		relativePath := filepath.ToSlash(relative)
@@ -275,7 +290,7 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 			}
 		}
 		if !projectPattern.MatchString(project) || strings.TrimSpace(kind) == "" {
-			counts["invalid_classification"]++
+			report("invalid_classification")
 			return nil
 		}
 		sensitivity := rawString(frontmatter.Raw, "sensitivity")
@@ -283,7 +298,7 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 			sensitivity = "internal"
 		}
 		if _, ok := sensitivityRank[sensitivity]; !ok {
-			counts["invalid_sensitivity"]++
+			report("invalid_sensitivity")
 			return nil
 		}
 		title := strings.TrimSpace(frontmatter.Title)
@@ -329,6 +344,15 @@ func (service *Service) scan() ([]indexedDocument, []Diagnostic, error) {
 	}
 	sort.Slice(diagnostics, func(i, j int) bool { return diagnostics[i].Code < diagnostics[j].Code })
 	return filtered, diagnostics, nil
+}
+
+func canReadInbox(actor Actor, metadata map[string]any) bool {
+	if actor.Type == "human" && actor.ID == inbox.Local {
+		return true
+	}
+	from, _ := metadata["from"].(map[string]any)
+	sender, _ := from["id"].(string)
+	return sender != "" && sender == actor.ID
 }
 
 func rawString(values map[string]any, key string) string {

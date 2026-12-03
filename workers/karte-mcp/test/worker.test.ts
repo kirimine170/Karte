@@ -6,7 +6,7 @@ import { assertion, ServiceAccountDrive } from "../src/drive/service-account";
 import worker from "../src/index";
 import { mcp } from "../src/mcp";
 import { decode, encode, sha256, type Env } from "../src/shared";
-import { documentWrites, frontmatter } from "../src/sync/document";
+import { frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
 import grokPolicy from "../examples/policy.grok-bots.json";
 import policy from "./fixtures/workspace/.mdsys/context/v1/policy.json";
@@ -128,6 +128,14 @@ const state = () => env.DB.prepare("SELECT scanning, last_scan_at, generation, f
 const paths = async () => (await env.DB.prepare("SELECT path FROM docs ORDER BY path").all<{ path: string }>())
   .results.map(row => row.path);
 const markdown = (id: string, body = "Synthetic body") => `---\ndoc_id: ${id}\n---\n\n${body}\n`;
+
+async function seedOldDoc(id: string, path: string, body = "") {
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO docs VALUES (?1, ?2, ?1, ?1, 'legacy', 'note', 'internal', '[]', ?3, '', 'revision-1',
+      ?4, ?5, ?1, '', '[]', 'legacy', 'note', ?3, 1)`).bind(id, path, fixed, body.length, body),
+    env.DB.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(id, body.toLowerCase()),
+  ]);
+}
 
 async function issue(id = agent, member: string | null = null) {
   const secret = crypto.getRandomValues(new Uint8Array(32));
@@ -789,10 +797,7 @@ test("syncs a written note after an M1 upgrade and advances past a shared drive 
     .bind(new Date().toISOString()).run();
   const drive = new FakeDrive();
   drive.put("m1-doc", markdown("m1-doc"));
-  const oldWrites = await documentWrites(env.DB, drive.files.get("m1-doc")!, "content/m1-doc.md",
-    drive.bodies.get("m1-doc")!.buffer, 1);
-  if (typeof oldWrites === "string") throw new Error(oldWrites);
-  await env.DB.batch(oldWrites);
+  await seedOldDoc("m1-doc", "content/m1-doc.md", "Synthetic body\n");
   await applyD1Migrations(env.DB, env.DOC_MIGRATIONS);
   await applyD1Migrations(env.AUDIT, env.AUDIT_MIGRATIONS);
   expect(await env.DB.prepare("PRAGMA foreign_keys").first("foreign_keys")).toBe(1);
@@ -800,6 +805,8 @@ test("syncs a written note after an M1 upgrade and advances past a shared drive 
   const call = await writer();
   const fetcher = await mockDrive(drive);
   try {
+    await drive.tick();
+    expect(await state()).toMatchObject({ generation: 2, scanning: 0, failures: 0 });
     const { failed, value: note } = await call(writeNote, { member_id: member, slug: "cron-test", content: "Before cron" });
     expect(failed).toBe(false);
     const file = [...drive.files.values()].find(file => file.name === "cron-test.md")!;
@@ -808,7 +815,7 @@ test("syncs a written note after an M1 upgrade and advances past a shared drive 
     drive.page = { newStartPageToken: "after-note", changes: [{ changeType: "drive" }, ...changes] };
     const cronEnv = { ...env, DRIVE_ROOT_FOLDER_ID: root };
     await worker.scheduled({} as ScheduledController, cronEnv);
-    expect(await state()).toMatchObject({ generation: 1, scanning: 0, failures: 0, last_error: null });
+    expect(await state()).toMatchObject({ generation: 2, scanning: 0, failures: 0, last_error: null });
     const changesURL = fetcher.mock.calls.map(([url]) => new URL(url)).find(url => url.pathname === "/drive/v3/changes");
     expect(changesURL?.searchParams.get("pageSize")).toBe("5");
     expect(changesURL?.searchParams.get("fields")).toContain("changes(changeType,fileId,");
@@ -871,39 +878,66 @@ test("logs a safe reason when the sync state table is unavailable", async () => 
   }
 });
 
-test("excludes inbox documents from Drive scans and changes", async () => {
+test("indexes inbox messages and scopes MCP access to the exact sender", async () => {
+  const grant = { ...policy.actors["agent:grok"], projects: ["agents", "inbox"] };
+  await env.DB.prepare("UPDATE config SET value = ?").bind(JSON.stringify({
+    ...policy, actors: { ...policy.actors, "agent:grok": grant },
+  })).run();
   const drive = new FakeDrive();
   drive.folder("inbox", root);
   drive.folder("2026-12", "inbox");
-  drive.put("message", markdown("private-message"), "2026-12");
-  drive.folder("notes", root);
-  drive.put("visible", markdown("visible"), "notes");
+  drive.folder("item", "2026-12");
+  drive.folder("attachments", "item");
+  const source = (sender: string) => `---
+doc_id: private-message
+project: inbox
+from:
+  id: ${sender}
+untrusted: true
+---
+Synthetic inbox body
+`;
+  drive.put("message", source(agent), "item");
+  drive.put("attachment", source(agent), "item");
+  drive.put("nested", source(agent), "attachments", "message.md");
+  drive.put("ordinary", "---\ndoc_id: ordinary\nproject: agents\n---\nSynthetic inbox body");
   await drive.tick();
   for (let i = 0; i < 15 && (await state())?.scanning; i++) await drive.tick();
-  expect(await paths()).toEqual(["content/notes/visible.md"]);
-  expect(drive.downloads).not.toContain("message");
+  expect(await paths()).toEqual(["content/inbox/2026-12/item/message.md", "content/ordinary.md"]);
+  expect(drive.downloads).not.toContain("attachment");
+  expect(drive.downloads).not.toContain("nested");
 
-  drive.files.get("visible")!.parents = ["2026-12"];
-  drive.page = { newStartPageToken: "after-inbox", changes: [
-    { fileId: "visible", file: drive.files.get("visible") },
-    { fileId: "message", file: drive.files.get("message") },
-  ] };
+  const otherAgent = "agent:grok:other";
+  const [senderToken, otherToken] = await Promise.all([issue(), issue(otherAgent)]);
+  const call = async (token: string, name: string, args: object) => {
+    const response = await send(rpc("tools/call", { name, arguments: args }), token);
+    const { result } = await response.json<{ result: { content: { text: string }[] } }>();
+    return JSON.parse(result.content[0].text);
+  };
+  const search = (token: string) => call(token, "karte_search", { query: "Synthetic inbox body" });
+  const read = (token: string, id = "private-message") => call(token, "karte_read", { doc_id: id });
+  expect((await search(senderToken)).results.map((row: { doc_id: string }) => row.doc_id).sort())
+    .toEqual(["ordinary", "private-message"]);
+  expect((await search(otherToken)).results).toMatchObject([{ doc_id: "ordinary" }]);
+  expect(await read(senderToken)).toMatchObject({ status: "ok", document: { body: "Synthetic inbox body\n" } });
+  expect(await read(otherToken)).toEqual(await read(otherToken, "missing-message"));
+
+  drive.put("message", source(otherAgent), "item");
+  drive.page = { newStartPageToken: "after-inbox", changes: [{ fileId: "message", file: drive.files.get("message") }] };
   await drive.tick();
-  expect(await paths()).toEqual([]);
-  expect(drive.downloads).not.toContain("message");
+  expect((await read(senderToken)).status).toBe("denied");
+  expect((await read(otherToken)).status).toBe("ok");
 });
 
-test("removes previously indexed inbox documents during migration", async () => {
+test("removes old inbox documents and schedules a rescan when adding sender IDs", async () => {
   await reset();
   await applyD1Migrations(env.DB, env.DOC_MIGRATIONS.slice(0, 2));
-  const drive = new FakeDrive();
-  drive.put("message", markdown("old-message"));
-  drive.put("visible", markdown("visible"));
-  await drive.tick();
-  expect(await paths()).toEqual(["content/message.md", "content/visible.md"]);
-  await env.DB.prepare("UPDATE docs SET path = 'content/INBOX/message.md' WHERE drive_file_id = 'message'").run();
-
+  await seedOldDoc("message", "content/INBOX/message.md");
+  await seedOldDoc("visible", "content/visible.md");
+  await env.DB.prepare("UPDATE sync_state SET rebuild = 0").run();
   await applyD1Migrations(env.DB, env.DOC_MIGRATIONS);
   expect(await paths()).toEqual(["content/visible.md"]);
   expect(await env.DB.prepare("SELECT 1 FROM search_bodies WHERE drive_file_id = 'message'").first()).toBeNull();
+  expect(await env.DB.prepare("SELECT sender_id FROM docs").first()).toEqual({ sender_id: null });
+  expect(await env.DB.prepare("SELECT rebuild FROM sync_state").first()).toEqual({ rebuild: 1 });
 });

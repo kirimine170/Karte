@@ -174,7 +174,7 @@ func (d driveStore) listFiles(ctx context.Context, prefix string, visit func(dri
 }
 
 func (d driveStore) read(ctx context.Context, file driveRevision) (revision, error) {
-	raw, err := d.request(ctx, http.MethodGet, d.filesURL+"/"+url.PathEscape(file.FileID)+"?alt=media", "", nil)
+	raw, err := d.readFile(ctx, file.FileID)
 	if err != nil {
 		return revision{}, err
 	}
@@ -193,7 +193,19 @@ func (d driveStore) read(ctx context.Context, file driveRevision) (revision, err
 	return value, nil
 }
 
+func (d driveStore) readFile(ctx context.Context, id string) ([]byte, error) {
+	return d.request(ctx, http.MethodGet, d.filesURL+"/"+url.PathEscape(id)+"?alt=media", "", nil)
+}
+
 func (d driveStore) create(ctx context.Context, id string, value revision, raw []byte) error {
+	properties := map[string]string{"sync_name": d.name}
+	if value.Parent != "" {
+		properties["parent"] = value.Parent
+	}
+	return d.createFile(ctx, id, properties, raw)
+}
+
+func (d driveStore) createFile(ctx context.Context, id string, properties map[string]string, raw []byte) error {
 	var requestBody bytes.Buffer
 	multi := multipart.NewWriter(&requestBody)
 	header := textproto.MIMEHeader{"Content-Type": {"application/json; charset=UTF-8"}}
@@ -201,14 +213,14 @@ func (d driveStore) create(ctx context.Context, id string, value revision, raw [
 	if err != nil {
 		return err
 	}
-	properties := map[string]string{"sync_name": d.name}
-	if value.Parent != "" {
-		properties["parent"] = value.Parent
-	}
-	if err := json.NewEncoder(metadata).Encode(map[string]any{
+	file := map[string]any{
 		"name": d.prefix + id, "parents": []string{"appDataFolder"},
-		"mimeType": "application/json", "appProperties": properties,
-	}); err != nil {
+		"mimeType": "application/json",
+	}
+	if len(properties) > 0 {
+		file["appProperties"] = properties
+	}
+	if err := json.NewEncoder(metadata).Encode(file); err != nil {
 		return err
 	}
 	content, err := multi.CreatePart(header)
@@ -223,6 +235,11 @@ func (d driveStore) create(ctx context.Context, id string, value revision, raw [
 	}
 	_, err = d.request(ctx, http.MethodPost, d.uploadURL+"?uploadType=multipart&fields=id",
 		"multipart/related; boundary="+multi.Boundary(), &requestBody)
+	return err
+}
+
+func (d driveStore) deleteFile(ctx context.Context, id string) error {
+	_, err := d.request(ctx, http.MethodDelete, d.filesURL+"/"+url.PathEscape(id), "", nil)
 	return err
 }
 
