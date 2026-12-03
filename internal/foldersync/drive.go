@@ -104,7 +104,7 @@ func (d *Drive) request(ctx context.Context, method, endpoint string, query url.
 			return raw, header, nil
 		}
 		last = err
-		if !transient || attempt == maxDriveAttempts {
+		if !transient || method == http.MethodPost || attempt == maxDriveAttempts {
 			return nil, nil, last
 		}
 		if err := waitRetry(ctx, retryDelay(attempt, retryAfter)); err != nil {

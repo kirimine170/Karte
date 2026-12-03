@@ -241,16 +241,57 @@ export class App {
             this.refreshPreview();
             return;
         }
-        if (useDocStore.getState().hasUnsavedChanges) {
+        const revision = useDocStore.getState().documentRevision;
+        if (this.openDocumentMovedOn(current, revision)) {
+            this.noticeDriveChangeIfEditing(current);
+            return;
+        }
+        this.reloadOpenDocument(current, revision).catch((error) => {
+            console.error('Failed to reload the open document after a Drive change:', error);
+        });
+    }
+
+    private openDocumentMovedOn(path: string, revision: number): boolean {
+        const state = useDocStore.getState();
+        return state.currentPath !== path || state.documentRevision !== revision || state.hasUnsavedChanges;
+    }
+
+    private noticeDriveChangeIfEditing(path: string): void {
+        if (useDocStore.getState().currentPath === path && useDocStore.getState().hasUnsavedChanges) {
             useUIStore.getState().setStatusMessage(
                 'Google Drive側でこの文書が変わりました．未保存の編集はそのまま残しています．',
                 5000,
             );
+        }
+    }
+
+    private async reloadOpenDocument(path: string, revision: number): Promise<void> {
+        if (!this.api) {
             return;
         }
-        this.loadFileByPath(current).catch((error) => {
-            console.error('Failed to reload the open document after a Drive change:', error);
-        });
+        if (path.toLowerCase().endsWith('.board.md')) {
+            const board = await this.api.LoadBoard(path);
+            if (this.openDocumentMovedOn(path, revision)) {
+                this.noticeDriveChangeIfEditing(path);
+                return;
+            }
+            this.applyBoardDocument(board);
+            return;
+        }
+        const content = await this.api.LoadFile(path);
+        if (this.openDocumentMovedOn(path, revision)) {
+            this.noticeDriveChangeIfEditing(path);
+            return;
+        }
+        useDocStore.getState().setCurrentPath(path);
+        useDocStore.getState().clearUnsavedChanges();
+        if (path.toLowerCase().endsWith('.pdf')) {
+            useDocStore.getState().setMarkdownContent('');
+            useDocStore.getState().setPreviewHtml('');
+            return;
+        }
+        useDocStore.getState().setMarkdownContent(content);
+        await updateDocumentPreview(this.api);
     }
 
     private async loadFileByPath(path: string): Promise<void> {

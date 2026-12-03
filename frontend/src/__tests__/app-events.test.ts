@@ -89,4 +89,25 @@ describe('App file events', () => {
         expect(useUIStore.getState().statusMessage).toContain('未保存の編集');
         expect(app.refreshPreview).not.toHaveBeenCalled();
     });
+
+    it('does not apply a late reload after the user starts editing', async () => {
+        let resolveLoad: (value: string) => void = () => {};
+        app.api.LoadFile = vi.fn().mockImplementation(() => new Promise<string>((resolve) => {
+            resolveLoad = resolve;
+        }));
+        useDocStore.setState({
+            currentPath: 'content/shared/M1-test/other.md',
+            markdownContent: 'old',
+            hasUnsavedChanges: false,
+            documentRevision: 3,
+        });
+        handlers.get('file-changed')?.(['content/shared/M1-test/other.md']);
+        await vi.waitFor(() => expect(app.api.LoadFile).toHaveBeenCalledWith('content/shared/M1-test/other.md'));
+        useDocStore.getState().editMarkdown('draft');
+        resolveLoad('from drive');
+        await vi.waitFor(() => expect(useUIStore.getState().statusMessage).toContain('未保存の編集'));
+        expect(useDocStore.getState().markdownContent).toBe('draft');
+        expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
+        expect(useDocStore.getState().currentPath).toBe('content/shared/M1-test/other.md');
+    });
 });

@@ -88,3 +88,19 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
+
+func TestRequestDoesNotRetryCreateRequests(t *testing.T) {
+	skipRetryWait(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	drive := NewDrive(server.Client(), "test", server.URL+"/files", server.URL+"/upload")
+	_, _, err := drive.request(context.Background(), http.MethodPost, drive.files, url.Values{"fields": {"id"}}, bytes.NewReader([]byte(`{"name":"notes"}`)), "application/json", "")
+	if err == nil || calls.Load() != 1 {
+		t.Fatalf("calls=%d err=%v", calls.Load(), err)
+	}
+}
