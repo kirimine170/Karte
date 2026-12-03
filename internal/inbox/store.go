@@ -290,11 +290,10 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 	if proposal.Placement.Kind == "decision" {
 		labels = append(labels, "decision")
 	}
-	attachments := make([]map[string]string, 0, len(proposal.SourceRefs))
-	for _, ref := range proposal.SourceRefs {
-		attachments = append(attachments, map[string]string{
-			"type": ref.Type, "reference": ref.Reference, "sha256": ref.SHA256, "media_type": ref.MediaType,
-		})
+	itemDir := strings.TrimSuffix(path, "/message.md")
+	attachments, err := importAttachments(w, itemDir, proposal)
+	if err != nil {
+		return "", "", "", err
 	}
 	placement, err := json.Marshal(proposal.Placement)
 	if err != nil {
