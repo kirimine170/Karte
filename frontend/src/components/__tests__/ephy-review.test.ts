@@ -95,6 +95,19 @@ describe('EphyReview', () => {
         component.destroy();
     });
 
+    it('selects the proposal handed off from the inbox', async () => {
+        const second = { ...proposalReview, proposal: { ...proposalReview.proposal, candidate_id: 'candidate-create-002' } };
+        api.ListEphyProposals.mockResolvedValue({ proposals: [proposalReview, second], errors: [] });
+        const component = new EphyReview(api);
+        component.init();
+        await component.open(second.proposal.candidate_id);
+
+        const select = document.querySelector<HTMLSelectElement>('#ephyProposalSelect')!;
+        expect(select.value).toBe(second.proposal.candidate_id);
+        expect(document.getElementById('ephyProposalMetadata')?.textContent).toContain(second.proposal.candidate_id);
+        component.destroy();
+    });
+
     it('supports accept，edit-and-accept，and reject without automatic action', async () => {
         const component = new EphyReview(api);
         component.init();

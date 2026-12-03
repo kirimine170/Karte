@@ -175,6 +175,10 @@ export async function SaveEventLogs() {
   return true;
 }
 
+export async function ListInboxTrash() {
+    return [];
+}
+
 export async function ListInbox() {
   return [];
 }

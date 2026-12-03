@@ -386,6 +386,14 @@ func loadItem(w *canonical.Writer, id string, events []Event) (Item, error) {
 }
 
 func (s Store) List() ([]Item, error) {
+	return s.list(false)
+}
+
+func (s Store) ListTrash() ([]Item, error) {
+	return s.list(true)
+}
+
+func (s Store) list(trashed bool) ([]Item, error) {
 	items := []Item{}
 	err := canonical.WithWriter(s.Root, func(w *canonical.Writer) error {
 		all, err := allEvents(w)
@@ -396,7 +404,7 @@ func (s Store) List() ([]Item, error) {
 			return err
 		}
 		for id, events := range all {
-			if project(events).Trashed {
+			if project(events).Trashed != trashed {
 				continue
 			}
 			item, err := loadItem(w, id, events)

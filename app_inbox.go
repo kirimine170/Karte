@@ -210,6 +210,10 @@ func (a *App) ListInbox() ([]inbox.Item, error) {
 	return (inbox.Store{Root: a.dataDir}).List()
 }
 
+func (a *App) ListInboxTrash() ([]inbox.Item, error) {
+	return (inbox.Store{Root: a.dataDir}).ListTrash()
+}
+
 func (a *App) ReadInboxItem(id string) (inbox.Item, error) {
 	return (inbox.Store{Root: a.dataDir}).Read(id)
 }

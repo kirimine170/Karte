@@ -371,6 +371,7 @@ export interface WailsAppAPI {
     ImportDecisionSummary(sourceURL: string): Promise<DecisionImportResult | null>;
     WithdrawDecision(decisionID: string): Promise<void>;
     ListInbox(): Promise<InboxItem[]>;
+    ListInboxTrash(): Promise<InboxItem[]>;
     ReadInboxItem(id: string): Promise<InboxItem>;
     MarkInboxRead(id: string, read: boolean): Promise<void>;
     TrashInboxItem(id: string): Promise<void>;
