@@ -126,3 +126,47 @@ func TestImportTruncatesLongUnicodeNames(t *testing.T) {
 		t.Fatalf("name: %q", name)
 	}
 }
+
+func TestImportIgnoresWorkspaceFileForExperimentEvidence(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("workspace-readme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, message, err := receiveProposal(t, root, []ephyoutbox.SourceRef{{
+		Type: "experiment-evidence", Reference: "README.md", SHA256: strings.Repeat("ab", 32),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := filepath.Join(root, strings.TrimSuffix(message, "/message.md"), "files")
+	if entries, err := os.ReadDir(files); !os.IsNotExist(err) && len(entries) != 0 {
+		t.Fatalf("imported workspace README: %v %v", entries, err)
+	}
+}
+
+func TestImportCopiesExperimentEvidenceFromCandidateDir(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("workspace-readme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evidence := []byte("experiment-readme")
+	digest := canonical.Hash(evidence)
+	dir := filepath.Join(root, ".mdsys/ephy/experiments", "attach-"+t.Name())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), evidence, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, message, err := receiveProposal(t, root, []ephyoutbox.SourceRef{{
+		Type: "experiment-evidence", Reference: "README.md", SHA256: digest,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, strings.TrimSuffix(message, "/message.md"), "files", digest[:12]+"-README.md")
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != string(evidence) {
+		t.Fatalf("evidence import: %s %v", got, err)
+	}
+}

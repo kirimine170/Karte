@@ -15,9 +15,9 @@ import (
 
 const maxAttachmentBytes = 32 * 1024 * 1024
 
-func importAttachments(w *canonical.Writer, itemDir string, refs []ephyoutbox.SourceRef) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(refs))
-	for _, ref := range refs {
+func importAttachments(w *canonical.Writer, itemDir string, proposal ephyoutbox.Proposal) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(proposal.SourceRefs))
+	for _, ref := range proposal.SourceRefs {
 		attachment := map[string]any{
 			"source": map[string]string{"type": ref.Type, "reference": ref.Reference},
 		}
@@ -28,7 +28,7 @@ func importAttachments(w *canonical.Writer, itemDir string, refs []ephyoutbox.So
 		if name != "" {
 			attachment["name"] = name
 		}
-		local, ok := workspacePath(ref.Reference)
+		local, ok := sourcePath(ref, proposal.CandidateID)
 		if !ok {
 			if ref.SHA256 != "" {
 				attachment["sha256"] = ref.SHA256
@@ -73,6 +73,22 @@ func importAttachments(w *canonical.Writer, itemDir string, refs []ephyoutbox.So
 		out = append(out, attachment)
 	}
 	return out, nil
+}
+
+func sourcePath(ref ephyoutbox.SourceRef, candidateID string) (string, bool) {
+	if ref.Type == "experiment-evidence" {
+		rel, ok := workspacePath(ref.Reference)
+		if !ok || !evidenceCandidate(candidateID) {
+			return "", false
+		}
+		return ".mdsys/ephy/experiments/" + candidateID + "/" + rel, true
+	}
+	return workspacePath(ref.Reference)
+}
+
+func evidenceCandidate(id string) bool {
+	id = strings.TrimSpace(id)
+	return id != "" && !strings.Contains(id, "/") && filepath.IsLocal(filepath.FromSlash(id))
 }
 
 func workspacePath(reference string) (string, bool) {

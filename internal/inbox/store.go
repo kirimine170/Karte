@@ -291,7 +291,7 @@ func Receive(w *canonical.Writer, proposal ephyoutbox.Proposal, sender Sender, f
 		labels = append(labels, "decision")
 	}
 	itemDir := strings.TrimSuffix(path, "/message.md")
-	attachments, err := importAttachments(w, itemDir, proposal.SourceRefs)
+	attachments, err := importAttachments(w, itemDir, proposal)
 	if err != nil {
 		return "", "", "", err
 	}
