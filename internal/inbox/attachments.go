@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"karte/internal/canonical"
 	"karte/internal/ephyoutbox"
@@ -100,12 +101,25 @@ func attachmentName(reference string) string {
 		b.WriteRune(r)
 	}
 	name := strings.Trim(b.String(), " .")
+	return limitAttachmentName(name)
+}
+
+// 12 hex digits plus a hyphen, leaving room on a 255-byte filename.
+const maxAttachmentNameBytes = 255 - 13
+
+func limitAttachmentName(name string) string {
 	if name == "" || name == "." || name == ".." {
 		return "file"
 	}
-	runes := []rune(name)
-	if len(runes) > 128 {
-		name = string(runes[:128])
+	if len(name) > maxAttachmentNameBytes {
+		n := maxAttachmentNameBytes
+		for n > 0 && !utf8.ValidString(name[:n]) {
+			n--
+		}
+		name = strings.Trim(name[:n], " .")
+	}
+	if name == "" || name == "." || name == ".." {
+		return "file"
 	}
 	return name
 }

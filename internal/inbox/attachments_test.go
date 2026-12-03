@@ -95,3 +95,34 @@ func TestImportRejectsHashMismatch(t *testing.T) {
 		t.Fatal("expected hash mismatch")
 	}
 }
+
+func TestImportTruncatesLongUnicodeNames(t *testing.T) {
+	root := t.TempDir()
+	long := strings.Repeat("あ", 81) + ".png"
+	source := "content/staging/" + long
+	if err := os.MkdirAll(filepath.Join(root, "content/staging"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("png-bytes")
+	if err := os.WriteFile(filepath.Join(root, source), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, message, err := receiveProposal(t, root, []ephyoutbox.SourceRef{{
+		Type: "file", Reference: source, SHA256: canonical.Hash(raw), MediaType: "image/png",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, strings.TrimSuffix(message, "/message.md"), "files")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries: %v %v", entries, err)
+	}
+	name := entries[0].Name()
+	if len(name) > 255 {
+		t.Fatalf("filename is %d bytes", len(name))
+	}
+	if !strings.HasPrefix(name, canonical.Hash(raw)[:12]+"-") {
+		t.Fatalf("name: %q", name)
+	}
+}
