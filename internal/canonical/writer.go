@@ -74,6 +74,15 @@ func (w *Writer) check(name string) error {
 	}
 	return nil
 }
+
+func (w *Writer) clean(name string) (string, error) {
+	name = filepath.FromSlash(name)
+	if err := w.check(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 func (w *Writer) MkdirAll(name string, perm fs.FileMode) error {
 	name = filepath.FromSlash(name)
 	if err := w.check(name); err != nil {
@@ -98,13 +107,15 @@ func (w *Writer) MkdirAll(name string, perm fs.FileMode) error {
 	return nil
 }
 func (w *Writer) Read(name string) ([]byte, error) {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return nil, err
 	}
 	return w.root.ReadFile(name)
 }
 func (w *Writer) Entries(name string) ([]os.DirEntry, error) {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return nil, err
 	}
 	f, e := w.root.Open(name)
@@ -127,7 +138,8 @@ func (w *Writer) CurrentHash(name string) (*string, error) {
 }
 func same(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.FileMode) error {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return err
 	}
 	parent := filepath.Dir(name)
@@ -184,10 +196,11 @@ func (w *Writer) Write(name string, data []byte, perm fs.FileMode) error {
 	return w.WriteCAS(name, h, data, perm)
 }
 func (w *Writer) Remove(name string) error {
-	if e := w.check(name); e != nil {
+	name, e := w.clean(name)
+	if e != nil {
 		return e
 	}
-	e := w.root.Remove(name)
+	e = w.root.Remove(name)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
@@ -199,7 +212,8 @@ func (w *Writer) Remove(name string) error {
 
 // ReadLimit bounds untrusted mailbox reads before allocating their payload．
 func (w *Writer) ReadLimit(name string, limit int64) ([]byte, error) {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return nil, err
 	}
 	f, err := w.root.Open(name)
@@ -222,7 +236,8 @@ func (w *Writer) ReadLimit(name string, limit int64) ([]byte, error) {
 }
 
 func (w *Writer) Permissions(name string) (fs.FileMode, error) {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return 0, err
 	}
 	info, err := w.root.Lstat(name)
@@ -235,7 +250,8 @@ func (w *Writer) Permissions(name string) (fs.FileMode, error) {
 // WithSubtree keeps file operations rooted in a checked directory while the
 // caller holds the workspace writer lock.
 func (w *Writer) WithSubtree(name string, fn func(*Writer) error) error {
-	if err := w.check(name); err != nil {
+	name, err := w.clean(name)
+	if err != nil {
 		return err
 	}
 	root, err := w.root.OpenRoot(name)
