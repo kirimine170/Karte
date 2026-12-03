@@ -21,6 +21,7 @@ type driveFixture struct {
 	files       map[string]remoteFile
 	data        map[string][]byte
 	writes      int
+	failures    int
 	beforeWrite func(http.ResponseWriter, *http.Request) bool
 }
 
@@ -36,6 +37,11 @@ func (f *driveFixture) put(id, name, kind, parent, data, version string) {
 }
 
 func (f *driveFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.failures > 0 {
+		f.failures--
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	q := r.URL.Query()
 	if q.Get("supportsAllDrives") != "true" || r.Header.Get("Authorization") != "Bearer test" {
 		f.t.Error("missing Drive request settings")
@@ -197,7 +203,7 @@ func TestMirrorAndPersonalFiles(t *testing.T) {
 	}
 	writeLocal(t, root, "content/shared/team/uploads/blob.bin", "\x00\xff")
 	ctx := context.Background()
-	if err := Sync(ctx, root, target, "account", drive); err != nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	expectLocal(t, root, notePath, "first")
@@ -217,7 +223,7 @@ func TestMirrorAndPersonalFiles(t *testing.T) {
 	file := f.files["new-blob-bin"]
 	file.Trashed = true
 	f.files[file.ID] = file
-	if err := Sync(ctx, root, targets[0], "account", drive); err != nil {
+	if _, err := Sync(ctx, root, targets[0], "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	if !f.files["note"].Trashed {
@@ -231,12 +237,12 @@ func TestMirrorAndPersonalFiles(t *testing.T) {
 func TestConflictKeepsBothCopies(t *testing.T) {
 	root, f, drive, target := fixture(t)
 	ctx := context.Background()
-	if err := Sync(ctx, root, target, "account", drive); err != nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	writeLocal(t, root, notePath, "Mac")
 	f.put("note", "a.md", "text/markdown", "notes", "bot", "2")
-	if err := Sync(ctx, root, target, "account", drive); err != nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	expectLocal(t, root, notePath, "Mac")
@@ -247,7 +253,7 @@ func TestConflictKeepsBothCopies(t *testing.T) {
 		t.Fatalf("conflict was not preserved: %+v, %v", targets, err)
 	}
 	writeLocal(t, root, notePath, "bot")
-	if err := Sync(ctx, root, targets[0], "account", drive); err != nil {
+	if _, err := Sync(ctx, root, targets[0], "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	targets, err = List(root)
@@ -262,7 +268,7 @@ func TestRejectsPathEscape(t *testing.T) {
 	ctx := context.Background()
 	for _, name := range []string{"..", "../escape.md", "a\\..\\escape.md"} {
 		f.put("escape", name, "text/markdown", "root", "escape", "1")
-		if err := Sync(ctx, root, target, "account", drive); err == nil {
+		if _, err := Sync(ctx, root, target, "account", drive); err == nil {
 			t.Fatalf("accepted remote name %q", name)
 		}
 	}
@@ -273,7 +279,7 @@ func TestRejectsPathEscape(t *testing.T) {
 	outside := filepath.Join(root, "content", "inbox")
 	writeLocal(t, root, "content/inbox/secret.md", "private")
 	if err := os.Symlink(outside, filepath.Join(root, mirrorPath("team"), "link")); err == nil {
-		if err := Sync(ctx, root, target, "account", drive); err == nil {
+		if _, err := Sync(ctx, root, target, "account", drive); err == nil {
 			t.Fatal("accepted a symlink out of the mirror")
 		}
 	}
@@ -286,7 +292,7 @@ func TestRejectsPathEscape(t *testing.T) {
 func TestConcurrentDriveWriteIsNotOverwritten(t *testing.T) {
 	root, f, drive, target := fixture(t)
 	ctx := context.Background()
-	if err := Sync(ctx, root, target, "account", drive); err != nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	writeLocal(t, root, notePath, "Mac")
@@ -298,11 +304,11 @@ func TestConcurrentDriveWriteIsNotOverwritten(t *testing.T) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return true
 	}
-	if err := Sync(ctx, root, target, "account", drive); err == nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err == nil {
 		t.Fatal("expected Drive to reject the stale update")
 	}
 	f.beforeWrite = nil
-	if err := Sync(ctx, root, target, "account", drive); err != nil {
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
 		t.Fatal(err)
 	}
 	expectLocal(t, root, notePath, "Mac")
@@ -321,7 +327,7 @@ func TestChangesOnOneSideAndTargetControls(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := Sync(ctx, root, targets[0], "account", drive); err != nil {
+		if _, err := Sync(ctx, root, targets[0], "account", drive); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -341,7 +347,7 @@ func TestChangesOnOneSideAndTargetControls(t *testing.T) {
 	if err != nil || targets[0].Enabled {
 		t.Fatalf("target did not pause: %+v, %v", targets, err)
 	}
-	if err := Sync(ctx, root, targets[0], "account", drive); err == nil {
+	if _, err := Sync(ctx, root, targets[0], "account", drive); err == nil {
 		t.Fatal("synced a paused target")
 	}
 	if err := SetEnabled(root, "team", "different-account", true); err == nil {
@@ -358,4 +364,40 @@ func TestChangesOnOneSideAndTargetControls(t *testing.T) {
 		t.Fatalf("target was not removed: %+v, %v", targets, err)
 	}
 	expectLocal(t, root, notePath, "local edit")
+}
+
+func TestReportsLocalContentChanges(t *testing.T) {
+	root, f, drive, target := fixture(t)
+	ctx := context.Background()
+	changed, err := Sync(ctx, root, target, "account", drive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 1 || changed[0] != notePath {
+		t.Fatalf("first import changes = %v", changed)
+	}
+	f.put("note", "a.md", "text/markdown", "notes", "remote edit", "2")
+	changed, err = Sync(ctx, root, target, "account", drive)
+	if err != nil || len(changed) != 1 || changed[0] != notePath {
+		t.Fatalf("remote edit changes = %v, %v", changed, err)
+	}
+	writeLocal(t, root, notePath, "local edit")
+	changed, err = Sync(ctx, root, target, "account", drive)
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("local upload should not reload: %v, %v", changed, err)
+	}
+}
+
+func TestFirstImportRetriesTransientError(t *testing.T) {
+	skipRetryWait(t)
+	root, f, drive, target := fixture(t)
+	f.failures = 2
+	changed, err := Sync(context.Background(), root, target, "account", drive)
+	if err != nil || len(changed) != 1 || changed[0] != notePath {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	expectLocal(t, root, notePath, "first")
+	if f.failures != 0 {
+		t.Fatalf("unused failures: %d", f.failures)
+	}
 }

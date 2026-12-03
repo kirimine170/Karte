@@ -224,6 +224,35 @@ export class App {
         await this.components.sidebar?.refreshFileList();
     }
 
+    private changedPaths(value: unknown): string[] {
+        if (typeof value === 'string' && value !== '') {
+            return [value];
+        }
+        if (Array.isArray(value)) {
+            return value.filter((path): path is string => typeof path === 'string' && path !== '');
+        }
+        return [];
+    }
+
+    private applyExternalFileChanges(value: unknown): void {
+        const paths = this.changedPaths(value);
+        const current = useDocStore.getState().currentPath;
+        if (!current || !paths.includes(current)) {
+            this.refreshPreview();
+            return;
+        }
+        if (useDocStore.getState().hasUnsavedChanges) {
+            useUIStore.getState().setStatusMessage(
+                'Google Drive側でこの文書が変わりました．未保存の編集はそのまま残しています．',
+                5000,
+            );
+            return;
+        }
+        this.loadFileByPath(current).catch((error) => {
+            console.error('Failed to reload the open document after a Drive change:', error);
+        });
+    }
+
     private async loadFileByPath(path: string): Promise<void> {
         if (!this.api) {
             return;
@@ -265,7 +294,7 @@ export class App {
             this.refreshFileList().catch((error) => {
                 console.error('Failed to refresh file list after file change:', error);
             });
-            this.refreshPreview();
+            this.applyExternalFileChanges(path);
             this.refreshGraph();
         });
 

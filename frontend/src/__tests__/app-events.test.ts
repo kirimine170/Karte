@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../app';
 import { Sidebar } from '../components/sidebar';
 import { useDocStore } from '../stores/doc-store';
+import { useUIStore } from '../stores/ui-store';
 
 describe('macOS startup notice', () => {
     it.each([false, true])('shows a dismissible notice only when translocated (%s)', async (translocated) => {
@@ -26,16 +27,18 @@ describe('macOS startup notice', () => {
 });
 
 describe('App file events', () => {
-    beforeEach(() => {
-        useDocStore.setState({ files: [] });
-    });
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    const files = [{ path: 'content/shared/M1-test/other.md', title: 'other' }];
+    let app: any;
 
-    it('refreshes the sidebar file list when SaveFile emits file-changed', async () => {
-        const handlers = new Map<string, (...args: unknown[]) => void>();
-        const files = [{ path: 'content/projects/ephy/note/2026-09/new.md', title: 'New' }];
-        const app = new App() as any;
+    beforeEach(() => {
+        handlers.clear();
+        useDocStore.setState({ files: [], currentPath: '', hasUnsavedChanges: false, markdownContent: '' });
+        useUIStore.setState({ statusMessage: '' });
+        app = new App() as any;
         app.api = {
             GetFileList: vi.fn().mockResolvedValue(files),
+            LoadFile: vi.fn().mockResolvedValue('from drive'),
         };
         app.components.sidebar = new Sidebar(app.api);
         app.runtime = {
@@ -46,13 +49,44 @@ describe('App file events', () => {
         };
         app.refreshPreview = vi.fn();
         app.refreshGraph = vi.fn();
-
         app.setupWailsEvents();
+    });
+
+    it('refreshes the sidebar file list when SaveFile emits file-changed', async () => {
         handlers.get('file-changed')?.('content/projects/ephy/note/2026-09/new.md');
 
         await vi.waitFor(() => expect(app.api.GetFileList).toHaveBeenCalledOnce());
         expect(useDocStore.getState().files).toEqual(files);
         expect(app.refreshPreview).toHaveBeenCalledOnce();
         expect(app.refreshGraph).toHaveBeenCalledOnce();
+        expect(app.api.LoadFile).not.toHaveBeenCalled();
+    });
+
+    it('refreshes the file list and reloads the open document after a Drive import', async () => {
+        useDocStore.setState({ currentPath: 'content/shared/M1-test/other.md', markdownContent: 'old', hasUnsavedChanges: false });
+        handlers.get('file-changed')?.(['content/shared/M1-test/other.md', 'content/shared/M1-test/notes.md']);
+
+        await vi.waitFor(() => expect(app.api.LoadFile).toHaveBeenCalledWith('content/shared/M1-test/other.md'));
+        expect(app.api.GetFileList).toHaveBeenCalledOnce();
+        expect(useDocStore.getState().markdownContent).toBe('from drive');
+        expect(useDocStore.getState().hasUnsavedChanges).toBe(false);
+        expect(app.refreshPreview).not.toHaveBeenCalled();
+        expect(useUIStore.getState().statusMessage).toBe('');
+    });
+
+    it('keeps unsaved edits and shows a notice when Drive changes the open document', async () => {
+        useDocStore.setState({
+            currentPath: 'content/shared/M1-test/other.md',
+            markdownContent: 'draft',
+            hasUnsavedChanges: true,
+        });
+        handlers.get('file-changed')?.(['content/shared/M1-test/other.md']);
+
+        await vi.waitFor(() => expect(app.api.GetFileList).toHaveBeenCalledOnce());
+        expect(app.api.LoadFile).not.toHaveBeenCalled();
+        expect(useDocStore.getState().markdownContent).toBe('draft');
+        expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
+        expect(useUIStore.getState().statusMessage).toContain('未保存の編集');
+        expect(app.refreshPreview).not.toHaveBeenCalled();
     });
 });

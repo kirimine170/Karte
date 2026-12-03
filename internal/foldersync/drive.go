@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 const (
@@ -44,11 +45,79 @@ func NewDrive(client *http.Client, token, files, upload string) *Drive {
 	return &Drive{client: client, token: token, files: files, upload: upload}
 }
 
+const maxDriveAttempts = 4
+
+func defaultWaitRetry(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+var waitRetry = defaultWaitRetry
+
+func retryDelay(attempt int, retryAfter string) time.Duration {
+	if seconds, err := time.ParseDuration(retryAfter + "s"); err == nil && seconds > 0 {
+		if seconds > 5*time.Second {
+			return 5 * time.Second
+		}
+		return seconds
+	}
+	delay := 200 * time.Millisecond * time.Duration(1<<((attempt-1)*2))
+	if delay > 2*time.Second {
+		return 2 * time.Second
+	}
+	return delay
+}
+
+func transientStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusInternalServerError ||
+		status == http.StatusBadGateway || status == http.StatusServiceUnavailable ||
+		status == http.StatusGatewayTimeout
+}
+
 func (d *Drive) request(ctx context.Context, method, endpoint string, query url.Values, body io.Reader, contentType, etag string) ([]byte, http.Header, error) {
 	query.Set("supportsAllDrives", "true")
+	var payload []byte
+	if body != nil {
+		var err error
+		payload, err = io.ReadAll(body)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	var last error
+	for attempt := 1; attempt <= maxDriveAttempts; attempt++ {
+		var reader io.Reader
+		if payload != nil {
+			reader = bytes.NewReader(payload)
+		}
+		raw, header, retryAfter, transient, err := d.doRequest(ctx, method, endpoint, query, reader, contentType, etag)
+		if err == nil {
+			return raw, header, nil
+		}
+		last = err
+		if !transient || attempt == maxDriveAttempts {
+			return nil, nil, last
+		}
+		if err := waitRetry(ctx, retryDelay(attempt, retryAfter)); err != nil {
+			return nil, nil, last
+		}
+	}
+	return nil, nil, last
+}
+
+func (d *Drive) doRequest(ctx context.Context, method, endpoint string, query url.Values, body io.Reader, contentType, etag string) ([]byte, http.Header, string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint+"?"+query.Encode(), body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+d.token)
 	if contentType != "" {
@@ -59,17 +128,19 @@ func (d *Drive) request(ctx context.Context, method, endpoint string, query url.
 	}
 	res, err := d.client.Do(req)
 	if err != nil {
-		return nil, nil, errors.New("Google Driveに接続できません")
+		return nil, nil, "", true, errors.New("Google Driveに接続できません")
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("共有フォルダの処理に失敗しました（HTTP %d）", res.StatusCode)
+		io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		return nil, nil, res.Header.Get("Retry-After"), transientStatus(res.StatusCode),
+			fmt.Errorf("共有フォルダの処理に失敗しました（HTTP %d）", res.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxFileSize+1))
 	if err != nil || len(raw) > maxFileSize {
-		return nil, nil, errors.New("共有フォルダのファイルを読み込めません。上限は128 MiBです")
+		return nil, nil, "", false, errors.New("共有フォルダのファイルを読み込めません。上限は128 MiBです")
 	}
-	return raw, res.Header, nil
+	return raw, res.Header, "", false, nil
 }
 
 func (d *Drive) metadata(ctx context.Context, id string) (remoteFile, string, error) {

@@ -109,14 +109,14 @@ func (t *tree) localFiles(w *canonical.Writer, dir string, files map[string]bool
 	return nil
 }
 
-func Sync(ctx context.Context, root string, target Target, account string, d *Drive) error {
+func Sync(ctx context.Context, root string, target Target, account string, d *Drive) ([]string, error) {
 	if !target.Enabled || target.Account != account {
-		return errors.New("共有フォルダを追加したGoogleアカウントで同期をオンにしてください")
+		return nil, errors.New("共有フォルダを追加したGoogleアカウントで同期をオンにしてください")
 	}
 	if _, err := ParseFolder(target.Name, target.FolderID); err != nil {
-		return err
+		return nil, err
 	}
-	err := syncTarget(ctx, root, &target, d)
+	changed, err := syncTarget(ctx, root, &target, d)
 	target.Error = ""
 	if err != nil {
 		target.Error = err.Error()
@@ -131,10 +131,10 @@ func Sync(ctx context.Context, root string, target Target, account string, d *Dr
 		saved.LastSync, saved.Conflicts, saved.Error = target.LastSync, target.Conflicts, target.Error
 		return nil
 	})
-	return errors.Join(err, saveErr)
+	return changed, errors.Join(err, saveErr)
 }
 
-func syncTarget(ctx context.Context, root string, target *Target, d *Drive) error {
+func syncTarget(ctx context.Context, root string, target *Target, d *Drive) ([]string, error) {
 	var s state
 	locals := map[string]bool{}
 	t := tree{
@@ -143,11 +143,11 @@ func syncTarget(ctx context.Context, root string, target *Target, d *Drive) erro
 	}
 	parent, err := d.folder(ctx, target.FolderID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	t.dirs["."] = parent
 	if err := t.walk(ctx, d, ".", parent, map[string]bool{parent.ID: true}); err != nil {
-		return err
+		return nil, err
 	}
 	err = canonical.WithWriter(root, func(w *canonical.Writer) error {
 		if err := readJSON(w, statePath(target.Name), &s); err != nil {
@@ -163,17 +163,17 @@ func syncTarget(ctx context.Context, root string, target *Target, d *Drive) erro
 		})
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	paths := map[string]bool{}
 	for name := range s.Files {
 		for _, component := range strings.Split(name, "/") {
 			if !portableName(component) || ignored(component) {
-				return errors.New("共有フォルダの同期記録に使えないパスがあります")
+				return nil, errors.New("共有フォルダの同期記録に使えないパスがあります")
 			}
 		}
 		if err := t.addName(name); err != nil {
-			return err
+			return nil, err
 		}
 		paths[name] = true
 	}
@@ -188,13 +188,15 @@ func syncTarget(ctx context.Context, root string, target *Target, d *Drive) erro
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	var changed []string
 	for _, name := range names {
 		if err = ctx.Err(); err != nil {
 			break
 		}
 		old := s.Files[name]
 		var next baseline
-		next, err = t.reconcile(ctx, d, root, target.Name, name, old, locals[name])
+		var localChanged bool
+		next, localChanged, err = t.reconcile(ctx, d, root, target.Name, name, old, locals[name])
 		if err != nil {
 			err = fmt.Errorf("%s: %w", name, err)
 			break
@@ -204,15 +206,18 @@ func syncTarget(ctx context.Context, root string, target *Target, d *Drive) erro
 		} else {
 			s.Files[name] = next
 		}
+		if localChanged {
+			changed = append(changed, path.Join(mirrorPath(target.Name), name))
+		}
 	}
 	target.Conflicts = countConflicts(s)
 	saveErr := canonical.WithWriter(root, func(w *canonical.Writer) error {
 		return writeJSON(w, statePath(target.Name), s)
 	})
-	return errors.Join(err, saveErr)
+	return changed, errors.Join(err, saveErr)
 }
 
-func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string, old baseline, localExists bool) (baseline, error) {
+func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string, old baseline, localExists bool) (baseline, bool, error) {
 	var local []byte
 	var localHash, remoteHash string
 	file := t.files[name]
@@ -228,10 +233,10 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 			local, err = w.ReadLimit(name, maxFileSize)
 			return err
 		}); err != nil {
-			return old, err
+			return old, false, err
 		}
 		if len(local) > maxFileSize {
-			return old, errors.New("共有フォルダのファイルは128 MiBまで同期できます")
+			return old, false, errors.New("共有フォルダのファイルは128 MiBまで同期できます")
 		}
 		localHash = canonical.Hash(local)
 	}
@@ -259,14 +264,14 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 		remoteHash = file.Hash
 		if remoteHash == "" {
 			if err := loadRemote(); err != nil {
-				return old, err
+				return old, false, err
 			}
 			remoteHash = canonical.Hash(remote)
 		}
 	}
 
 	if localHash == remoteHash {
-		return baseline{ID: file.ID, Hash: localHash}, nil
+		return baseline{ID: file.ID, Hash: localHash}, false, nil
 	}
 	localChanged, remoteChanged := localHash != old.Hash, remoteHash != old.Hash
 	switch {
@@ -275,7 +280,7 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 		if file.ID == "" {
 			copyDir = path.Join(copyDir, "deleted")
 		} else if err := loadRemote(); err != nil {
-			return old, err
+			return old, false, err
 		}
 		err := canonical.WithWriter(root, func(w *canonical.Writer) error {
 			if file.ID == "" {
@@ -284,12 +289,12 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 			return w.Write(path.Join(copyDir, path.Base(name)), remote, 0600)
 		})
 		old.Conflict = true
-		return old, err
+		return old, false, err
 	case localChanged:
 		var err error
 		parent, err = t.parent(ctx, d, path.Dir(name), localExists && file.ID == "")
 		if err != nil {
-			return old, err
+			return old, false, err
 		}
 		var etag string
 		if file.ID != "" {
@@ -298,7 +303,7 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 			err = freeName(ctx, d, parent, path.Base(name))
 		}
 		if err != nil {
-			return old, err
+			return old, false, err
 		}
 		if err := withMirror(func(w *canonical.Writer) error {
 			current, err := w.CurrentHash(name)
@@ -310,13 +315,13 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 			}
 			return nil
 		}); err != nil {
-			return old, err
+			return old, false, err
 		}
 		if localExists {
 			id, err := d.uploadFile(ctx, parent, file, path.Base(name), local, etag)
-			return baseline{ID: id, Hash: localHash}, err
+			return baseline{ID: id, Hash: localHash}, false, err
 		}
-		return baseline{}, d.trash(ctx, file, etag)
+		return baseline{}, false, d.trash(ctx, file, etag)
 	default:
 		if file.ID == "" {
 			err := withMirror(func(w *canonical.Writer) error {
@@ -329,10 +334,10 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 				}
 				return w.Remove(name)
 			})
-			return baseline{}, err
+			return baseline{}, err == nil, err
 		}
 		if err := loadRemote(); err != nil {
-			return old, err
+			return old, false, err
 		}
 		var expected *string
 		if localExists {
@@ -341,7 +346,7 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 		err := withMirror(func(w *canonical.Writer) error {
 			return w.WriteCAS(name, expected, remote, 0644)
 		})
-		return baseline{ID: file.ID, Hash: remoteHash}, err
+		return baseline{ID: file.ID, Hash: remoteHash}, err == nil, err
 	}
 }
 

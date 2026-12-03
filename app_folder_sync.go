@@ -36,7 +36,19 @@ func (a *App) AddGoogleFolder(name, input string) error {
 	if err != nil {
 		return err
 	}
-	return foldersync.Add(a.ctx, a.dataDir, name, input, account, drive)
+	if err := foldersync.Add(a.ctx, a.dataDir, name, input, account, drive); err != nil {
+		return err
+	}
+	targets, err := foldersync.List(a.dataDir)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if target.Name == name {
+			return a.syncFolder(a.ctx, target)
+		}
+	}
+	return errors.New("共有フォルダが見つかりません")
 }
 
 func (a *App) SetGoogleFolderEnabled(name string, enabled bool) error {
@@ -81,7 +93,11 @@ func (a *App) syncFolder(ctx context.Context, target foldersync.Target) error {
 	if err != nil {
 		return err
 	}
-	return foldersync.Sync(ctx, a.dataDir, target, account, drive)
+	changed, err := foldersync.Sync(ctx, a.dataDir, target, account, drive)
+	if len(changed) > 0 {
+		a.emitEvent("file-changed", changed)
+	}
+	return err
 }
 
 func (a *App) runGoogleFolders(ctx context.Context) {
