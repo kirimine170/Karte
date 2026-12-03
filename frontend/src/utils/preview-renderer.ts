@@ -20,7 +20,8 @@ export async function updateDocumentPreview(
     const source = useDocStore.getState();
     const path = source.currentPath;
     const normalizedPath = path.toLowerCase();
-    if (normalizedPath.endsWith('.pdf') || normalizedPath.endsWith('.board.md')) return false;
+    if (normalizedPath.endsWith('.pdf') ||
+        (normalizedPath.endsWith('.board.md') && !source.boardPreview)) return false;
 
     const request = ++latestRequest;
     const fromDisk = reload && !source.hasUnsavedChanges;

@@ -6,8 +6,9 @@ import type { FileItem } from '../types/wails-api';
 interface DocStore extends DocumentState {
     documentRevision: number;
     previewRevision: number;
+    boardPreview: boolean;
     // Actions
-    setCurrentPath: (path: string) => void;
+    setCurrentPath: (path: string, boardPreview?: boolean) => void;
     setFiles: (files: FileItem[]) => void;
     setSearchQuery: (query: string) => void;
     setHasUnsavedChanges: (hasChanges: boolean) => void;
@@ -27,10 +28,12 @@ export const useDocStore = createStore<DocStore>()(subscribeWithSelector((set) =
     previewHtml: '',
     documentRevision: 0,
     previewRevision: 0,
+    boardPreview: false,
 
     // Actions
-    setCurrentPath: (path) => set((state) => path === state.currentPath ? state : {
+    setCurrentPath: (path, boardPreview = false) => set((state) => path === state.currentPath && boardPreview === state.boardPreview ? state : {
         currentPath: path,
+        boardPreview,
         documentRevision: state.documentRevision + 1,
         previewHtml: '',
     }),

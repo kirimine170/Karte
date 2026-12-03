@@ -48,7 +48,7 @@ describe('Home', () => {
         expect(view.querySelector('#homeFolders')?.textContent).toBe('1 件のフォルダ');
         expect(view.querySelectorAll('#homeRecent li')).toHaveLength(6);
         view.querySelector<HTMLButtonElement>('#homeRecent button')!.click();
-        expect(openDocument).toHaveBeenCalledWith(files[0]!.path);
+        expect(openDocument).toHaveBeenCalledWith(files[0]!.path, expect.any(Function));
         expect(view.hidden).toBe(true);
     });
 

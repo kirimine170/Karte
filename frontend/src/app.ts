@@ -192,7 +192,7 @@ export class App {
         const rail = new Rail();
         this.components.rail = rail;
         rail.init();
-        this.components.home = new Home((path) => sidebar.openFile(path), (count) => rail.setUnread(count));
+        this.components.home = new Home((path, onMissing) => sidebar.openFile(path, undefined, onMissing), (count) => rail.setUnread(count));
         this.components.home.init();
 
         this.components.postLab = new PostLab(this.api);
@@ -479,6 +479,11 @@ export class App {
 
         if (docStore.currentPath.toLowerCase().endsWith('.pdf')) {
             useUIStore.getState().setStatusMessage('PDF閲覧中は保存できません', 2000);
+            return false;
+        }
+
+        if (docStore.files.some((file) => file.path === docStore.currentPath && file.readOnly === true)) {
+            useUIStore.getState().setStatusMessage('読み取り専用の文書です．', 2000);
             return false;
         }
 

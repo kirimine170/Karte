@@ -404,6 +404,11 @@ export class Topbar extends BaseComponent {
             return true;
         }
 
+        if (docStore.files.some((file) => file.path === docStore.currentPath && file.readOnly === true)) {
+            useUIStore.getState().setStatusMessage('読み取り専用の文書です．', 2000);
+            return false;
+        }
+
         try {
             eventLogger.log('Topbar', 'save-start', { path: docStore.currentPath });
             await this.api.SaveFile(docStore.currentPath, docStore.markdownContent);

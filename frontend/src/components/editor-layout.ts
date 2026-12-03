@@ -143,6 +143,7 @@ export class EditorLayout extends BaseComponent {
             this.unsubscribe.push(
                 this.addEventListener(this.editor, 'input', (e) => {
                     const target = e.target as HTMLTextAreaElement;
+                    if (target.readOnly) return;
                     const content = target.value;
                     eventLogger.log('EditorLayout', 'editor-input', { contentLength: content.length });
                     docStore.editMarkdown(content);
@@ -419,8 +420,8 @@ export class EditorLayout extends BaseComponent {
         // Doc Store - マークダウンコンテンツ
         this.unsubscribe.push(
             useDocStore.subscribe(
-                ({ currentPath, markdownContent, previewHtml, previewRevision }) =>
-                    ({ currentPath, markdownContent, previewHtml, previewRevision }),
+                ({ currentPath, markdownContent, previewHtml, previewRevision, files, boardPreview }) =>
+                    ({ currentPath, markdownContent, previewHtml, previewRevision, files, boardPreview }),
                 (state) => {
                     if (state.currentPath !== this.lastPath) {
                         this.lastPath = state.currentPath;
@@ -432,17 +433,17 @@ export class EditorLayout extends BaseComponent {
                         this.previewFrame?.abort();
                         const isPdf = state.currentPath.toLowerCase().endsWith('.pdf');
                         this.setPdfMode(isPdf);
-                        this.setBoardReadOnly(state.currentPath.toLowerCase().endsWith('.board.md'));
                         if (isPdf) {
                             this.updatePdfPreview(state.currentPath);
                         } else {
                             this.clearPdf();
                         }
                     }
+                    this.setEditorReadOnly(state.currentPath, state.files);
                     if (this.editor && this.editor.value !== state.markdownContent) {
                         this.editor.value = state.markdownContent;
                     }
-                    if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf') && !state.currentPath.toLowerCase().endsWith('.board.md')) {
+                    if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf')) {
                         this.renderPreview(state);
                         this.updateAudioPlayer(state.markdownContent);
                     } else if (!state.previewHtml) {
@@ -471,7 +472,7 @@ export class EditorLayout extends BaseComponent {
         this.lastPath = docStore.currentPath;
         const isPdf = docStore.currentPath.toLowerCase().endsWith('.pdf');
         this.setPdfMode(isPdf);
-        this.setBoardReadOnly(docStore.currentPath.toLowerCase().endsWith('.board.md'));
+        this.setEditorReadOnly(docStore.currentPath, docStore.files);
         if (isPdf && docStore.currentPath) {
             this.updatePdfPreview(docStore.currentPath);
         }
@@ -615,11 +616,11 @@ export class EditorLayout extends BaseComponent {
     }
 
     private renderPreview(state: Pick<ReturnType<typeof useDocStore.getState>,
-        'currentPath' | 'markdownContent' | 'previewHtml' | 'previewRevision'>): void {
+        'currentPath' | 'markdownContent' | 'previewHtml' | 'previewRevision' | 'boardPreview'>): void {
         const path = state.currentPath;
         const normalizedPath = path.toLowerCase();
         if (!this.preview?.contentDocument || !state.previewHtml || state.previewRevision <= this.renderedRevision ||
-            normalizedPath.endsWith('.pdf') || normalizedPath.endsWith('.board.md')) return;
+            normalizedPath.endsWith('.pdf') || (normalizedPath.endsWith('.board.md') && !state.boardPreview)) return;
 
         this.renderedRevision = state.previewRevision;
         const previousDoc = this.preview.contentDocument;
@@ -693,12 +694,14 @@ export class EditorLayout extends BaseComponent {
         iframeDoc.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-doc'), { signal });
     }
 
-    private setBoardReadOnly(isBoard: boolean): void {
+    private setEditorReadOnly(path: string, files: ReturnType<typeof useDocStore.getState>['files']): void {
         if (!this.editor) {
             return;
         }
-        this.editor.readOnly = isBoard;
-        this.editor.classList.toggle('board-source-readonly', isBoard);
+        const readOnly = /\.(board\.md|pdf)$/i.test(path)
+            || files.some((file) => file.path === path && file.readOnly === true);
+        this.editor.readOnly = readOnly;
+        this.editor.classList.toggle('board-source-readonly', readOnly);
     }
 
     private updateAudioPlayer(content: string): void {
@@ -1249,7 +1252,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     private insertCsvAtCursor(path: string): void {
-        if (!this.editor) {
+        if (!this.editor || this.editor.readOnly) {
             return;
         }
 
@@ -1266,7 +1269,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     private insertCsvAfterElement(path: string, element: Element): void {
-        if (!this.editor) {
+        if (!this.editor || this.editor.readOnly) {
             return;
         }
         const markdownContent = this.editor.value;
@@ -1284,7 +1287,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     private insertImageAtCursor(path: string, name: string): void {
-        if (!this.editor) {
+        if (!this.editor || this.editor.readOnly) {
             return;
         }
         const cursorPos = this.editor.selectionStart ?? this.editor.value.length;
@@ -1301,7 +1304,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     private async insertImageAfterElement(path: string, name: string, element: Element): Promise<void> {
-        if (!this.editor) {
+        if (!this.editor || this.editor.readOnly) {
             return;
         }
         const markdownContent = this.editor.value;
@@ -1664,6 +1667,7 @@ export class EditorLayout extends BaseComponent {
     }
 
     private async handleSave(): Promise<void> {
+        if (this.editor?.readOnly) return;
         const docStore = useDocStore.getState();
         if (!docStore.currentPath) {
             eventLogger.log('EditorLayout', 'save-error', { error: 'no-file-selected' });

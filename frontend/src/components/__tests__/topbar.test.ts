@@ -55,7 +55,7 @@ describe('Topbar', () => {
 
         document.body.innerHTML = `
             <div class="bar">
-                <button id="sidebarToggle">📁</button>
+                <button id="sidebarToggle" aria-label="ファイルを表示・非表示"></button>
                 <button id="galleryToggle">🖼️</button>
                 <button id="csvToggle">📊</button>
                 <button id="workspaceToggle">🖥️</button>

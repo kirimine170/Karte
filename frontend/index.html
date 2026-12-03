@@ -6,10 +6,10 @@
 <div class="app-container">
   <div class="bar">
     <div class="bar-left">
-      <div class="logo">Karte</div>
+      <div class="logo"><span data-icon="file-text" aria-hidden="true"></span>Karte</div>
     </div>
     <div class="bar-right">
-      <button class="btn" id="sidebarToggle" title="ファイルリストを表示/非表示">📁</button>
+      <button class="btn" id="sidebarToggle" title="ファイルを表示・非表示" aria-label="ファイルを表示・非表示"><span data-icon="folder" aria-hidden="true"></span></button>
       <details id="googleLogin" class="google-login" hidden>
         <summary class="btn">Google同期</summary>
         <section class="google-login-panel" aria-label="Google同期">
@@ -74,9 +74,9 @@
           </form>
         </section>
       </details>
-      <button class="btn" id="saveBtn" title="Ctrl/Cmd+S">保存</button>
-      <button class="btn" id="newBtn">新規</button>
-      <button class="btn" id="inboxBtn" aria-haspopup="dialog">受信箱 <span data-inbox-count aria-hidden="true" hidden></span></button>
+      <button class="btn" id="saveBtn" title="Ctrl/Cmd+S"><span data-icon="save" aria-hidden="true"></span>保存</button>
+      <button class="btn" id="newBtn"><span data-icon="plus" aria-hidden="true"></span>新規</button>
+      <button class="btn" id="inboxBtn" aria-haspopup="dialog"><span data-icon="inbox" aria-hidden="true"></span>受信箱 <span data-inbox-count aria-hidden="true" hidden></span></button>
       <div class="theme-control">
         <label for="theme">配色</label>
         <select id="theme">
@@ -96,8 +96,8 @@
           <button class="btn" id="exportPdfBtn">PDFを書き出す</button>
           <button class="btn" id="customCssBtn">プレビューのCSS</button>
           <span id="customCssStatus" class="custom-css-status"></span>
-          <button class="btn" id="galleryToggle">画像ギャラリー</button>
-          <button class="btn" id="csvToggle">CSV管理</button>
+          <button class="btn" id="galleryToggle"><span data-icon="image" data-icon-size="16" aria-hidden="true"></span>画像ギャラリー</button>
+          <button class="btn" id="csvToggle"><span data-icon="file-spreadsheet" data-icon-size="16" aria-hidden="true"></span>CSV管理</button>
           <button class="btn" id="workspaceToggle" title="グラフやコルクボードで使えます">作業領域を広げる</button>
         </div>
       </details>
@@ -124,27 +124,28 @@
             <h2 id="recentTitle">最近の文書</h2>
             <ul id="homeRecent"></ul>
             <p id="homeEmpty">文書はまだありません．</p>
+            <p class="home-status" data-home-status role="status"></p>
           </section>
           <button class="home-card home-inbox" type="button" data-home="inbox" aria-labelledby="homeInbox" aria-haspopup="dialog" aria-describedby="homeUnread">
             <span class="home-inbox-label">
               <span class="home-label" aria-hidden="true">INBOX</span>
-              <strong id="homeInbox">受信箱</strong>
+              <strong id="homeInbox"><span data-icon="inbox" data-icon-size="16" aria-hidden="true"></span>受信箱</strong>
             </span>
             <span id="homeUnread">未読 0 件</span>
           </button>
           <button class="home-card home-board" type="button" data-home="board" aria-labelledby="homeBoard" data-needs-tab="board">
             <span class="home-label" aria-hidden="true">BOARD</span>
-            <strong id="homeBoard">コルクボード</strong>
+            <strong id="homeBoard"><span data-icon="layout-grid" data-icon-size="16" aria-hidden="true"></span>コルクボード</strong>
             <span>資料を並べて見る．</span>
           </button>
           <button class="home-card home-accounting" type="button" data-home="accounting" aria-labelledby="homeAccounting" data-needs-tab="accounting">
             <span class="home-label" aria-hidden="true">LEDGER</span>
-            <strong id="homeAccounting">会計</strong>
+            <strong id="homeAccounting"><span data-icon="calculator" data-icon-size="16" aria-hidden="true"></span>会計</strong>
             <span>証憑，仕訳，元帳を開く．</span>
           </button>
           <button class="home-card home-shared" type="button" data-home="shared" aria-labelledby="homeShared" aria-describedby="homeFolders">
             <span class="home-label" aria-hidden="true">SHARED</span>
-            <strong id="homeShared">共有フォルダ</strong>
+            <strong id="homeShared"><span data-icon="folder-open" data-icon-size="16" aria-hidden="true"></span>共有フォルダ</strong>
             <span id="homeFolders">共有フォルダはありません．</span>
           </button>
         </div>
@@ -152,10 +153,11 @@
       <aside class="side">
         <div class="file-list-toolbar">
           <span>ファイル</span>
-          <button class="btn" id="fileListRefreshBtn" type="button" aria-controls="tree" title="追加・削除されたファイルを一覧に反映">一覧を更新</button>
+          <button class="btn" id="fileListRefreshBtn" type="button" aria-controls="tree" title="追加・削除されたファイルを一覧に反映"><span data-icon="refresh-cw" data-icon-size="16" aria-hidden="true"></span><span data-refresh-label>一覧を更新</span></button>
         </div>
         <div class="search">
-          <input id="q" placeholder="ファイル検索 (content/)" />
+          <span data-icon="search" data-icon-size="16" aria-hidden="true"></span>
+          <input id="q" type="search" aria-label="ファイル検索" placeholder="ファイル検索" />
         </div>
         <p id="fileListStatus" class="file-list-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
         <div class="tree" id="tree"></div>
@@ -178,7 +180,7 @@
               <div class="editor-footer" id="editorFooter" hidden>
                 <div class="editor-footer-row">
                   <button id="recordingBtnFooter" class="btn editor-footer-button">
-                    <span>🎤</span>
+                    <span data-icon="mic" data-icon-size="16" aria-hidden="true"></span>
                     <span>録音</span>
                   </button>
                   <div id="recordingIndicatorFooter" class="editor-footer-indicator">
@@ -242,19 +244,19 @@
             </div>
             <div class="preview-pane-body">
               <div id="previewDropTarget" class="preview-drop-target" aria-hidden="true"></div>
-              <iframe id="preview"></iframe>
+              <iframe id="preview" title="文書プレビュー"></iframe>
             </div>
           </div>
         </div>
-        <div class="pdf-pane" id="pdfPane" style="display: none;">
+        <div class="pdf-pane" id="pdfPane" tabindex="-1" aria-label="PDFプレビュー" style="display: none;">
           <div class="pdf-pane-header">
             <div class="pdf-header-left">
               <h3>PDF</h3>
               <span class="pdf-page-info" id="pdfPageInfo">-</span>
             </div>
             <div class="pdf-header-controls">
-              <button class="btn pdf-nav-btn" id="pdfPrevBtn" title="前のページ">←</button>
-              <button class="btn pdf-nav-btn" id="pdfNextBtn" title="次のページ">→</button>
+              <button class="btn pdf-nav-btn" id="pdfPrevBtn" title="前のページ" aria-label="前のページ"><span data-icon="arrow-left" data-icon-size="16" aria-hidden="true"></span></button>
+              <button class="btn pdf-nav-btn" id="pdfNextBtn" title="次のページ" aria-label="次のページ"><span data-icon="arrow-right" data-icon-size="16" aria-hidden="true"></span></button>
               <div class="pdf-select" id="pdfViewModeSelect">
                 <button class="pdf-select-trigger" id="pdfViewModeBtn" type="button" title="表示モード">単ページ</button>
                 <div class="pdf-select-menu" id="pdfViewModeMenu">
@@ -314,7 +316,7 @@
   <div id="imagePreviewModal" class="image-preview-modal" style="display: none;" aria-hidden="true">
     <div class="image-preview-overlay"></div>
     <div class="image-preview-content">
-      <button class="image-preview-close" id="imagePreviewClose" title="閉じる">×</button>
+      <button class="image-preview-close" id="imagePreviewClose" title="閉じる" aria-label="閉じる"><span data-icon="x" data-icon-size="16" aria-hidden="true"></span></button>
       <div class="image-preview-layout">
         <div class="image-metadata-section image-system-metadata-section">
           <div class="image-metadata-header">KMTD 権限メタデータ (YAML)</div>
