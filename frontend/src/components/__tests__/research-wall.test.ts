@@ -97,3 +97,22 @@ it('suppresses ASR even when the exported audio notes are empty', async () => {
     message('import',{filename:'audio.wav',data:'AA==',transcript:''});
     await vi.waitFor(()=>expect(api.ImportResearchResource).toHaveBeenCalledWith('audio.wav','AA==',true));
 });
+
+it('refreshes the wall when the same board is reloaded without unsaved edits', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    vi.mocked(api.LoadResearchResource).mockClear();
+    const updated = {...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive', updated: '2026-12-04'};
+    useBoardStore.getState().setBoard(updated);
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+});
+
+it('does not replace a dirty wall when the same board is reloaded', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    vi.mocked(api.LoadResearchResource).mockClear();
+    message('dirty', true);
+    const updated = {...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive'};
+    useBoardStore.getState().setBoard(updated);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.LoadResearchResource).not.toHaveBeenCalled();
+});

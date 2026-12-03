@@ -242,7 +242,7 @@ export class App {
             return;
         }
         const revision = useDocStore.getState().documentRevision;
-        if (this.openDocumentMovedOn(current, revision)) {
+        if (this.openDocumentMovedOn(current, revision) || this.boardHasUnsavedEdits(current)) {
             this.noticeDriveChangeIfEditing(current);
             return;
         }
@@ -256,8 +256,12 @@ export class App {
         return state.currentPath !== path || state.documentRevision !== revision || state.hasUnsavedChanges;
     }
 
+    private boardHasUnsavedEdits(path: string): boolean {
+        return path.toLowerCase().endsWith('.board.md') && Boolean(this.components.boardView?.hasUnsavedChanges());
+    }
+
     private noticeDriveChangeIfEditing(path: string): void {
-        if (useDocStore.getState().currentPath === path && useDocStore.getState().hasUnsavedChanges) {
+        if (useDocStore.getState().currentPath === path && (useDocStore.getState().hasUnsavedChanges || this.boardHasUnsavedEdits(path))) {
             useUIStore.getState().setStatusMessage(
                 'Google Drive側でこの文書が変わりました．未保存の編集はそのまま残しています．',
                 5000,
@@ -271,7 +275,7 @@ export class App {
         }
         if (path.toLowerCase().endsWith('.board.md')) {
             const board = await this.api.LoadBoard(path);
-            if (this.openDocumentMovedOn(path, revision)) {
+            if (this.openDocumentMovedOn(path, revision) || this.boardHasUnsavedEdits(path)) {
                 this.noticeDriveChangeIfEditing(path);
                 return;
             }

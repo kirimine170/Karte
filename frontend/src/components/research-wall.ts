@@ -39,6 +39,8 @@ export class ResearchWall {
             if (state.board.path !== this.sessionPath) {
                 this.sessionPath = state.board.path;
                 if (this.ready) void this.sendBoard(state.board);
+            } else if (this.ready && !this.dirty) {
+                void this.sendBoard(state.board);
             }
         }));
         this.unsubscribers.push(useModalStore.subscribe((state, prev) => {
