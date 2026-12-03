@@ -339,6 +339,8 @@ it('adds a shared folder and lets the user sync, pause, resume, and remove it', 
     expect(api.SetGoogleFolderEnabled).toHaveBeenCalledWith('team', true);
     listeners.get('google-folder-sync')?.('Google Driveに接続できません');
     await vi.waitFor(() => expect(panel.querySelector('[data-folder-error]')!.textContent).toContain('接続できません'));
+    listeners.get('google-folder-sync')?.('');
+    await vi.waitFor(() => expect(panel.querySelector('[data-folder-error]')!.textContent).toBe(''));
     await vi.waitFor(() => expect(button('[data-google-sign-out]').disabled).toBe(false));
     button('[aria-label="teamの一覧から外す"]').click();
     await vi.waitFor(() => expect(list.textContent).toBe(''));
