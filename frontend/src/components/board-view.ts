@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useBoardStore, useDocStore, useUIStore } from '../stores/index';
@@ -987,10 +988,10 @@ export class BoardView extends BaseComponent {
                         <button class="btn${this.boardMode === 'select' ? ' is-active' : ''}" data-action="select-mode">Select</button>
                         <button class="btn${this.boardMode === 'link' ? ' is-active' : ''}" data-action="add-edge">Link</button>
                         ${this.boardMode === 'link' ? '<button class="btn" data-action="cancel-link-mode">終了</button>' : ''}
-                        <button class="btn" data-action="pan-left">←</button>
-                        <button class="btn" data-action="pan-right">→</button>
-                        <button class="btn" data-action="pan-up">↑</button>
-                        <button class="btn" data-action="pan-down">↓</button>
+                        <button class="btn" data-action="pan-left" aria-label="左へ移動" title="左へ移動">${icon('arrow-left', 16)}</button>
+                        <button class="btn" data-action="pan-right" aria-label="右へ移動" title="右へ移動">${icon('arrow-right', 16)}</button>
+                        <button class="btn" data-action="pan-up" aria-label="上へ移動" title="上へ移動">${icon('arrow-up', 16)}</button>
+                        <button class="btn" data-action="pan-down" aria-label="下へ移動" title="下へ移動">${icon('arrow-down', 16)}</button>
                         <label class="board-zoom-label">Zoom
                             <input type="range" min="0.6" max="1.8" step="0.1" name="zoom" value="${scale}">
                         </label>

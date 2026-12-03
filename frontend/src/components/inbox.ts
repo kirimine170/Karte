@@ -211,7 +211,7 @@ export class Inbox {
                 node.dataset.item = row.id;
                 const sender = row.sender || '差出人不明';
                 node.append(
-                    element('span', row.unread ? `● 未読 · ${sender}` : sender),
+                    element('span', row.unread ? `未読 · ${sender}` : sender),
                     element('strong', row.subject),
                     element('time', dateText(row.at)),
                 );
