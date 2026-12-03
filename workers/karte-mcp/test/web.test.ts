@@ -244,12 +244,16 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   const dot = await request("/doc/?id=..", { headers });
   expect(dot.status).toBe(200);
   expect(await dot.text()).toContain("<h1>synthetic-..</h1>");
+  await db.DB.prepare("UPDATE docs SET updated_at = '2026-01-02T17:05:00Z' WHERE doc_id = 'internal'").run();
   const doc = await request("/doc/internal?q=synthetic", { headers });
   expect(doc.status).toBe(200);
   assertSecurity(doc);
   const article = await doc.text();
   expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
   expect(article).toContain('value="synthetic"');
+  expect(article).toContain("<dt>種類</dt><dd>メモ</dd>");
+  expect(article).toContain("<dt>公開範囲</dt><dd>内部向け</dd>");
+  expect(article).toContain('<time datetime="2026-01-02T17:05:00Z">2026/01/03 2:05</time>');
   expect(article).toContain("<h2>Heading</h2>");
   expect(article).toContain("&lt;script&gt;");
   expect(article).not.toContain("<script>");
@@ -282,7 +286,10 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
     assertSecurity(response);
     const html = await response.text();
     expect(html).toContain(`data-theme="${expected}"`);
-    expect(html).toContain(`<option value="${expected}" selected>`);
+    const labels = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
+    for (const [value, label] of Object.entries(labels)) {
+      expect(html).toContain(`<option value="${value}"${value === expected ? " selected" : ""}>${label}</option>`);
+    }
     expect(html).not.toContain("<script");
   }
 
