@@ -256,7 +256,7 @@ func (service *Service) scan(actor *Actor, inboxOnly bool) ([]indexedDocument, [
 			report("unreadable_document")
 			return nil
 		}
-		if canonical.IsRecordPath(relative, data, managed) {
+		if !inInbox && canonical.IsRecordPath(relative, data, managed) {
 			report("v2_record_excluded")
 			return nil
 		}
