@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -76,11 +77,11 @@ func (w *Writer) check(name string) error {
 }
 
 func (w *Writer) clean(name string) (string, error) {
-	name = filepath.FromSlash(name)
 	if err := w.check(name); err != nil {
 		return "", err
 	}
-	return name, nil
+	// Root methods take slash-separated names on every OS.
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))), nil
 }
 
 func (w *Writer) MkdirAll(name string, perm fs.FileMode) error {
@@ -142,7 +143,7 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 	if err != nil {
 		return err
 	}
-	parent := filepath.Dir(name)
+	parent := path.Dir(name)
 	if err := w.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -150,7 +151,7 @@ func (w *Writer) WriteCAS(name string, expected *string, data []byte, perm fs.Fi
 	if _, e := rand.Read(nonce); e != nil {
 		return e
 	}
-	temp := filepath.Join(parent, ".karte-write-"+hex.EncodeToString(nonce))
+	temp := path.Join(parent, ".karte-write-"+hex.EncodeToString(nonce))
 	f, err := w.root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
 		return err
@@ -207,7 +208,7 @@ func (w *Writer) Remove(name string) error {
 	if e != nil {
 		return e
 	}
-	return syncDirectory(w.root, filepath.Dir(name))
+	return syncDirectory(w.root, path.Dir(name))
 }
 
 // ReadLimit bounds untrusted mailbox reads before allocating their payload．

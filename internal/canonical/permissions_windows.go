@@ -79,7 +79,7 @@ func checkPrivateACL(path string, directory bool) error {
 // A replacement retains an existing DACL．New private files get a protected
 // current-user-only DACL before any bytes are written into the temporary file．
 func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) error {
-	targetPath := filepath.Join(root.Name(), target)
+	targetPath := filepath.Join(root.Name(), filepath.FromSlash(target))
 	var acl *windows.ACL
 	var owner *windows.SID
 	if _, err := root.Lstat(target); err == nil {
@@ -111,5 +111,5 @@ func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) er
 	} else {
 		return nil
 	}
-	return windows.SetNamedSecurityInfo(filepath.Join(root.Name(), temp), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, acl, nil)
+	return windows.SetNamedSecurityInfo(filepath.Join(root.Name(), filepath.FromSlash(temp)), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, acl, nil)
 }
