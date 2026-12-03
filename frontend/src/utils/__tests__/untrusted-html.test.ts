@@ -37,4 +37,19 @@ describe('sanitizeUntrustedPreviewHtml', () => {
         expect(sanitized).not.toContain('LoadFile');
         expect(sanitized).not.toContain('SaveFile');
     });
+
+    it('unwraps layout containers so typography inside them remains', () => {
+        const html = `<!doctype html><html><body>
+            <main><article><p>Message body</p></article></main>
+            <div class="marp-slide"><h1>Slide</h1><script>parent.go.main.App.LoadFile('x')</script></div>
+        </body></html>`;
+        const sanitized = sanitizeUntrustedPreviewHtml(html);
+        expect(sanitized).toContain('<p>Message body</p>');
+        expect(sanitized).toContain('<h1>Slide</h1>');
+        expect(sanitized).not.toContain('<main');
+        expect(sanitized).not.toContain('<article');
+        expect(sanitized).not.toContain('script');
+        expect(sanitized).not.toContain('parent.go');
+        expect(sanitized).not.toContain('LoadFile');
+    });
 });
