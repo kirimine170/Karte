@@ -20,4 +20,6 @@ func checkPrivateMode(path string, directory bool) error {
 	}
 	return nil
 }
-func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) error { return nil }
+func preparePermissions(root *os.Root, temp *os.File, target string, mode os.FileMode) error {
+	return nil
+}

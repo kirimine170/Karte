@@ -3,9 +3,9 @@
 package canonical
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -78,12 +78,18 @@ func checkPrivateACL(path string, directory bool) error {
 
 // A replacement retains an existing DACL．New private files get a protected
 // current-user-only DACL before any bytes are written into the temporary file．
-func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) error {
-	targetPath := filepath.Join(root.Name(), filepath.FromSlash(target))
+// Paths come from the open handles so a subtree Root.Name() is not required.
+func preparePermissions(root *os.Root, temp *os.File, target string, mode os.FileMode) error {
 	var acl *windows.ACL
 	var owner *windows.SID
-	if _, err := root.Lstat(target); err == nil {
-		sd, err := windows.GetNamedSecurityInfo(targetPath, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
+	existing, err := root.Open(target)
+	if err == nil {
+		defer existing.Close()
+		path, err := pathFromHandle(existing)
+		if err != nil {
+			return err
+		}
+		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.OWNER_SECURITY_INFORMATION)
 		if err != nil {
 			return err
 		}
@@ -95,7 +101,7 @@ func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) er
 		if err != nil {
 			return err
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !isAbsent(err) {
 		return err
 	} else if mode.Perm()&0077 == 0 {
 		var err error
@@ -111,5 +117,30 @@ func preparePermissions(root *os.Root, temp, target string, mode os.FileMode) er
 	} else {
 		return nil
 	}
-	return windows.SetNamedSecurityInfo(filepath.Join(root.Name(), filepath.FromSlash(temp)), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, acl, nil)
+	path, err := pathFromHandle(temp)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, acl, nil)
+}
+
+func isAbsent(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
+}
+
+func pathFromHandle(f *os.File) (string, error) {
+	h := windows.Handle(f.Fd())
+	n, err := windows.GetFinalPathNameByHandle(h, nil, 0, 0)
+	if n == 0 {
+		return "", err
+	}
+	buf := make([]uint16, n)
+	n, err = windows.GetFinalPathNameByHandle(h, &buf[0], n, 0)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 || int(n) > len(buf) {
+		return "", fmt.Errorf("file path unavailable")
+	}
+	return windows.UTF16ToString(buf[:n]), nil
 }
