@@ -1,5 +1,9 @@
+import { missingSettings, userOAuthErrors } from "../drive/user-oauth";
+
 // Only return text we control. API and database errors can contain credentials or file data.
 const safeMessages = new Set([
+  missingSettings,
+  ...Object.values(userOAuthErrors),
   "Drive request budget exhausted",
   "Drive download budget exhausted",
   "Invalid Google service account secret",

@@ -417,8 +417,9 @@ test("connectDrive keeps the service account unless user_oauth is set", () => {
     .toThrow(/DRIVE_AUTH must be service_account or user_oauth/);
 });
 
-test("user_oauth refreshes a user token and does not use the service account cache", async () => {
+test.each([false, true])("user_oauth caches a separate token (Drive credentials: %s)", async (dedicated) => {
   await env.DB.prepare("INSERT INTO drive_token VALUES (1, ?, ?)").bind("stale-service-account", Date.now() / 1000 + 3600).run();
+  let rejected = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     const request = new Request(url, init);
     const parsed = new URL(request.url);
@@ -426,24 +427,66 @@ test("user_oauth refreshes a user token and does not use the service account cac
       const params = new URLSearchParams(await request.text());
       expect(params.get("grant_type")).toBe("refresh_token");
       expect(params.get("refresh_token")).toBe("user-refresh");
-      expect(params.get("client_id")).toBe("client");
-      expect(params.get("client_secret")).toBe("secret");
+      expect(params.get("client_id")).toBe(dedicated ? "drive-client" : "client");
+      expect(params.get("client_secret")).toBe(dedicated ? "drive-secret" : "secret");
       return Response.json({ access_token: "user-access", expires_in: 3600 });
     }
     expect(request.headers.get("Authorization")).toBe("Bearer user-access");
     expect(parsed.searchParams.get("driveId")).toBe("synthetic-drive");
+    if (rejected) return new Response(null, { status: 401 });
     return Response.json({ files: [] });
   });
   vi.stubGlobal("fetch", fetcher);
   try {
-    const drive = connectDrive({
+    const userEnv = {
       ...env, DRIVE_ID: "synthetic-drive", DRIVE_AUTH: "user_oauth",
       GOOGLE_OAUTH_CLIENT_ID: "client", GOOGLE_OAUTH_CLIENT_SECRET: "secret",
       GOOGLE_DRIVE_REFRESH_TOKEN: "user-refresh",
-    }, new Budget());
-    expect(await drive.children("folder")).toEqual({ files: [] });
+      ...(dedicated && { GOOGLE_DRIVE_OAUTH_CLIENT_ID: "drive-client", GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: "drive-secret" }),
+    };
+    const connect = () => connectDrive(userEnv, new Budget());
+    expect(await connect().children("folder")).toEqual({ files: [] });
+    const row = await env.DB.prepare("SELECT * FROM drive_user_token").first();
+    expect(row).toMatchObject({ key: expect.stringMatching(/^[a-f0-9]{64}$/), access_token: "user-access" });
     expect(fetcher).toHaveBeenCalledTimes(2);
+    await connect().children("folder");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await env.DB.prepare("UPDATE drive_user_token SET expires_at = ?").bind(Math.floor(Date.now() / 1000) + 60).run();
+    const drive = connect();
+    await drive.children("folder");
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    rejected = true;
+    await expect(drive.children("folder")).rejects.toThrow("HTTP 401");
+    expect(await env.DB.prepare("SELECT * FROM drive_user_token").first()).toBeNull();
+    rejected = false;
+    await drive.children("folder");
+    expect(fetcher).toHaveBeenCalledTimes(8);
+    expect(await env.DB.prepare("SELECT access_token FROM drive_token").first("access_token")).toBe("stale-service-account");
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each([
+  ["invalid_grant", "更新トークンが失効したか取り消された"],
+  ["invalid_client", "クライアント ID か秘密が違う"],
+  ["unauthorized_client", "このクライアントには更新トークンを使う許可がない"],
+  ["unknown", "Google token endpoint returned HTTP 400"],
+])("user_oauth reports a safe sync error for %s", async (error, reason) => {
+  vi.stubGlobal("fetch", async () => Response.json({ error, error_description: "synthetic-sensitive" }, { status: 400 }));
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const budget = new Budget();
+    const drive = connectDrive({
+      ...env, DRIVE_AUTH: "user_oauth", GOOGLE_DRIVE_REFRESH_TOKEN: "refresh",
+      GOOGLE_DRIVE_OAUTH_CLIENT_ID: "drive-client", GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: "drive-secret",
+    }, budget);
+    await sync(env.DB, drive, "folder", budget);
+    const message = `Sync failed: ${reason}`;
+    expect(await state()).toMatchObject({ failures: 1, last_error: message });
+    expect(logged.mock.calls).toEqual([[message]]);
+  } finally {
+    logged.mockRestore();
     vi.unstubAllGlobals();
   }
 });
