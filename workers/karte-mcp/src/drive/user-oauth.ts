@@ -1,19 +1,35 @@
 import type { Env } from "../shared";
 import { Budget } from "./access";
-import { GoogleDrive, type TokenSource } from "./google-drive";
+import { GoogleDrive, type AccessToken, type TokenSource } from "./google-drive";
 
 const tokenURL = "https://oauth2.googleapis.com/token";
 
+export const userOAuthErrors = {
+  invalid_grant: "更新トークンが失効したか取り消された",
+  invalid_client: "クライアント ID か秘密が違う",
+  unauthorized_client: "このクライアントには更新トークンを使う許可がない",
+};
+
+export const missingSettings = "Drive のクライアント ID と秘密（GOOGLE_DRIVE_OAUTH_CLIENT_* または GOOGLE_OAUTH_CLIENT_*），GOOGLE_DRIVE_REFRESH_TOKEN が必要です";
+
 class UserRefreshTokens implements TokenSource {
+  private cacheKey?: string;
+
   constructor(private readonly env: Env, private readonly budget: Budget) {}
 
   async accessToken() {
     const refresh = this.env.GOOGLE_DRIVE_REFRESH_TOKEN?.trim() ?? "";
-    const clientId = this.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ?? "";
-    const clientSecret = this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() ?? "";
-    if (!refresh || !clientId || !clientSecret) {
-      throw new Error("user_oauth requires GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, and GOOGLE_DRIVE_REFRESH_TOKEN");
-    }
+    const clientId = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim() || this.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
+    const clientSecret = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim() || this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
+    if (!refresh || !clientId || !clientSecret) throw new Error(missingSettings);
+
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([clientId, refresh])));
+    const key = this.cacheKey = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    const cached = await this.env.DB.prepare("SELECT access_token, expires_at FROM drive_user_token WHERE key = ? AND expires_at > ?")
+      .bind(key, Math.floor(Date.now() / 1000) + 60).first<AccessToken>();
+    if (cached) return cached;
+
+    const issuedAt = Math.floor(Date.now() / 1000);
     const response = await this.budget.fetch(tokenURL, {
       method: "POST",
       body: new URLSearchParams({
@@ -24,15 +40,29 @@ class UserRefreshTokens implements TokenSource {
       }),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
-    if (!response.ok) throw new Error(`Google token endpoint returned HTTP ${response.status}`);
-    const token = await response.json<{ access_token: string }>();
-    if (typeof token.access_token !== "string" || !token.access_token) {
+    if (!response.ok) {
+      const body = await response.json<{ error?: unknown }>().catch(() => null);
+      const code = body?.error;
+      if (typeof code === "string" && Object.hasOwn(userOAuthErrors, code)) {
+        throw new Error(userOAuthErrors[code as keyof typeof userOAuthErrors]);
+      }
+      throw new Error(`Google token endpoint returned HTTP ${response.status}`);
+    }
+    const token = await response.json<{ access_token: string; expires_in: number }>();
+    if (typeof token?.access_token !== "string" || !token.access_token ||
+        !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) {
       throw new Error("Invalid Google token response");
     }
-    return token.access_token;
+    const expiresAt = issuedAt + token.expires_in;
+    await this.env.DB.prepare("INSERT OR REPLACE INTO drive_user_token (key, access_token, expires_at) VALUES (?, ?, ?)")
+      .bind(key, token.access_token, expiresAt).run();
+    return { access_token: token.access_token, expires_at: expiresAt };
   }
 
-  async clear() {}
+  async clear(accessToken: string) {
+    await this.env.DB.prepare("DELETE FROM drive_user_token WHERE key = ? AND access_token = ?")
+      .bind(this.cacheKey, accessToken).run();
+  }
 }
 
 export class UserOAuthDrive extends GoogleDrive {

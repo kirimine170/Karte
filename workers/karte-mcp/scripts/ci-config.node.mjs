@@ -128,3 +128,19 @@ for (const [name, value] of [
     assert.equal(existsSync(output), false);
   });
 }
+
+for (const mode of ["", "service_account", "user_oauth"]) {
+  test(`generates Drive auth for ${JSON.stringify(mode)}`, (t) => {
+    const { result, output } = generate(t, template, { ...ids, KARTE_DRIVE_AUTH: mode });
+    assert.equal(result.status, 0, result.stderr);
+    const { vars } = JSON.parse(readFileSync(output, "utf8"));
+    assert.equal(vars.DRIVE_AUTH, mode || undefined);
+  });
+}
+
+test("rejects an invalid Drive auth mode", (t) => {
+  const { result, output } = generate(t, template, { ...ids, KARTE_DRIVE_AUTH: " user_oauth" });
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.trim(), "Invalid KARTE_DRIVE_AUTH");
+  assert.equal(existsSync(output), false);
+});

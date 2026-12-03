@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/ci-config.node.mjs && vitest run",
+    "test": "node --test scripts/ci-config.node.mjs scripts/drive-oauth-setup.node.mjs && vitest run",
     "dev": "wrangler dev"
   },
   "devDependencies": {

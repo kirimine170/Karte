@@ -37,7 +37,7 @@ class ServiceAccountTokens implements TokenSource {
     const issued = Math.floor(Date.now() / 1000);
     const cached = await this.env.DB.prepare("SELECT access_token FROM drive_token WHERE expires_at > ?")
       .bind(issued + 60).first<string>("access_token");
-    if (cached) return cached;
+    if (cached) return { access_token: cached };
     let jwt: string;
     try {
       jwt = await assertion(JSON.parse(this.env.GOOGLE_SERVICE_ACCOUNT_JSON ?? ""), issued);
@@ -56,7 +56,7 @@ class ServiceAccountTokens implements TokenSource {
     }
     await this.env.DB.prepare("INSERT OR REPLACE INTO drive_token VALUES (1, ?, ?)")
       .bind(token.access_token, issued + token.expires_in).run();
-    return token.access_token;
+    return { access_token: token.access_token };
   }
 
   async clear() {

@@ -66,4 +66,14 @@ UPDATE_WORKER_GOLDEN=1 go test -run '^TestWorkerParity$' ./internal/contextcore/
 | `DRIVE_ROOT_FOLDER_ID` | 共有ドライブにある `M1-test` フォルダの ID。このフォルダが `content/` に当たります |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Drive 用サービスアカウントの JSON を入れる Worker secret |
 | `DRIVE_AUTH` | 未設定または `service_account` で今までどおりサービスアカウントを使う．`user_oauth` のときだけ，しずくの OAuth 更新トークンで同じ共有フォルダを触る |
-| `GOOGLE_DRIVE_REFRESH_TOKEN` | `DRIVE_AUTH=user_oauth` のときだけ使う Worker secret．本番ではまだ置かない |
+| `GOOGLE_DRIVE_REFRESH_TOKEN` | `DRIVE_AUTH=user_oauth` のときだけ使う Worker secret |
+| `GOOGLE_DRIVE_OAUTH_CLIENT_ID` | 更新トークンを出した Drive 用クライアントの ID．Worker secret |
+| `GOOGLE_DRIVE_OAUTH_CLIENT_SECRET` | 同じクライアントの秘密．Worker secret |
+| `KARTE_DRIVE_AUTH` | GitHub の環境変数．`service_account` または `user_oauth`．空なら設定を足さない |
+
+Drive 用のクライアント設定が空の項目は，Web ログイン用の `GOOGLE_OAUTH_CLIENT_ID` または `GOOGLE_OAUTH_CLIENT_SECRET` を使います．
+更新トークンは Worker secret に置きます．D1 の `drive_user_token` にアクセストークンを保存し，期限の60秒前まで使います．Drive が HTTP 401 を返したら，そのトークンを消し，次のリクエストで取り直します．
+
+`wrangler secret put` で登録した secret は，通常の `wrangler deploy` で残ります．`--keep-vars` はダッシュボードで設定した通常の変数を残すためのフラグなので，この手順では不要です．[Wrangler の説明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)
+
+初回の設定と切り替えは，[M2 手順書の8章](../../architecture/KARTE_MCP_CLOUDFLARE_M2_CHECKLIST.md#8-サービスアカウントからしずくのログインに切り替える)を見てください．`node scripts/drive-oauth-setup.mjs --dry-run` では，Google で認可してアカウントを確かめたあと，登録する secret の名前だけを表示します．

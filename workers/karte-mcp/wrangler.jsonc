@@ -10,7 +10,6 @@
   ],
   "triggers": { "crons": ["* * * * *"] },
   // GOOGLE_SERVICE_ACCOUNT_JSON is a Worker secret.
-// DRIVE_AUTH and GOOGLE_DRIVE_REFRESH_TOKEN stay unset in production so Drive keeps using the service account.
   "vars": {
     "DRIVE_ID": "REPLACE_WITH_DRIVE_ID",
     "DRIVE_ROOT_FOLDER_ID": "REPLACE_WITH_M1_TEST_FOLDER_ID",

@@ -5,13 +5,18 @@ const endpoint = "https://www.googleapis.com/drive/v3/";
 const fields = "id,name,mimeType,parents,trashed,md5Checksum,modifiedTime,size,version";
 const writeFields = fields + ",sha256Checksum";
 
+export interface AccessToken {
+  access_token: string;
+  expires_at?: number;
+}
+
 export interface TokenSource {
-  accessToken(): Promise<string>;
-  clear(): Promise<void>;
+  accessToken(): Promise<AccessToken>;
+  clear(accessToken: string): Promise<void>;
 }
 
 export class GoogleDrive implements DriveAccess {
-  private accessToken?: string;
+  private accessToken?: AccessToken;
 
   constructor(
     private readonly env: Env,
@@ -20,7 +25,10 @@ export class GoogleDrive implements DriveAccess {
   ) {}
 
   private async token() {
-    if (this.accessToken) return this.accessToken;
+    const cached = this.accessToken;
+    if (cached && (cached.expires_at === undefined || cached.expires_at > Math.floor(Date.now() / 1000) + 60)) {
+      return cached;
+    }
     return this.accessToken = await this.tokens.accessToken();
   }
 
@@ -31,13 +39,14 @@ export class GoogleDrive implements DriveAccess {
   private async request(base: string, path: string, params: Record<string, string>, init: RequestInit) {
     const query = new URLSearchParams({ supportsAllDrives: "true", ...params });
     const headers = new Headers(init.headers);
-    headers.set("Authorization", "Bearer " + await this.token());
+    const accessToken = await this.token();
+    headers.set("Authorization", "Bearer " + accessToken.access_token);
     const response = await this.budget.fetch(base + path + "?" + query, { ...init, headers });
     if (!response.ok) {
       await response.body?.cancel();
       if (response.status === 401) {
-        this.accessToken = undefined;
-        await this.tokens.clear();
+        if (this.accessToken === accessToken) this.accessToken = undefined;
+        await this.tokens.clear(accessToken.access_token);
       }
       throw new DriveError(response.status);
     }
