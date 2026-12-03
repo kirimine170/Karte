@@ -3,6 +3,10 @@
   "include": [
     "src/components/post-lab.ts",
     "src/components/inbox.ts",
+    "src/components/home.ts",
+    "src/components/rail.ts",
+    "src/components/__tests__/home-rail.test.ts",
+    "src/utils/__tests__/tab-availability.test.ts",
     "src/components/decision-log.ts",
     "src/components/research-wall.ts",
     "src/research-wall/entry.ts",

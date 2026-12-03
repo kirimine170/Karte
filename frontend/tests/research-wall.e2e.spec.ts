@@ -25,11 +25,12 @@ test.beforeEach(async ({ page }) => {
     }));
   }, { boardPath, boardTitle, analysis, source });
   await page.goto('/');
+  await page.locator('#homeRecent [data-path="content/README.md"]').click();
   await expect(page.locator('#editor')).toHaveValue(/mock file content/);
 });
 
 async function openBoard(page: Page, title = boardTitle) {
-  await page.getByRole('button', { name: 'コルクボード', exact: true }).click();
+  await page.locator('.rail [data-rail="board"]').click();
   const wall = page.frameLocator('.research-wall-frame');
   await wall.getByRole('button', { name: 'ボードを開く', exact: true }).click();
   await wall.locator('.native-resource').filter({ hasText: title }).click();

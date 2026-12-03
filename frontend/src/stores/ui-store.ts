@@ -41,6 +41,7 @@ function applyThemeToDocument(theme: Theme): void {
 
 interface UIStore extends UIState {
     // Actions
+    setHomeVisible: (visible: boolean) => void;
     setSidebarVisible: (visible: boolean) => void;
     setImageGalleryVisible: (visible: boolean) => void;
     setCsvGalleryVisible: (visible: boolean) => void;
@@ -58,6 +59,7 @@ applyThemeToDocument(initialTheme);
 
 export const useUIStore = createStore<UIStore>((set, get) => ({
     // Initial state
+    homeVisible: true,
     sidebarVisible: true,
     imageGalleryVisible: false,
     csvGalleryVisible: false,
@@ -69,6 +71,7 @@ export const useUIStore = createStore<UIStore>((set, get) => ({
     statusClearTimer: null,
 
     // Actions
+    setHomeVisible: (homeVisible) => set({ homeVisible }),
     setSidebarVisible: (visible) => set({ sidebarVisible: visible }),
     setImageGalleryVisible: (visible) => set({ imageGalleryVisible: visible }),
     setCsvGalleryVisible: (visible) => set({ csvGalleryVisible: visible }),

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
     await page.goto('/');
-    await page.locator('.tab[data-tab="accounting"]').click();
+    await page.locator('.rail [data-rail="accounting"]').click();
     await expect(page.locator('#accounting-tab .ac-save-indicator')).toContainText('保存済み');
 });
 
@@ -33,7 +33,7 @@ test('post a receipt-independent journal，persist，report，and reverse', asyn
     await page.locator('[data-side="credit"] [data-line-field="amount"]').fill('6400');
     await page.locator('[name="post"]').click();
     await page.reload();
-    await page.locator('.tab[data-tab="accounting"]').click();
+    await page.locator('.rail [data-rail="accounting"]').click();
     await expect(page.locator('.ac-metrics')).toContainText('￥1,600');
     await page.screenshot({ path: '/tmp/karte-accounting-overview.png', fullPage: true });
     await page.locator('[data-view="ledger"]').click();
@@ -65,7 +65,7 @@ test('receipt originals persist，reject duplicates，and link to a draft', asyn
     await page.locator('[name="save-draft"]').click();
     await expect(page.locator('.ac-receipt-item')).toContainText('仕訳下書きあり');
     await page.reload();
-    await page.locator('.tab[data-tab="accounting"]').click();
+    await page.locator('.rail [data-rail="accounting"]').click();
     await page.locator('[data-view="receipts"]').click();
     await page.locator('.ac-receipt-item').click();
     await expect(page.locator('.ac-receipt-preview img')).toBeVisible();
@@ -129,7 +129,7 @@ test('saved draft closes unchanged，delete cancel/confirm persists，posted rea
     await page.getByRole('button',{name:'確認・編集'}).click(); await page.getByRole('button',{name:'下書きを削除'}).click();
     await page.getByRole('button',{name:'キャンセル',exact:true}).click(); await expect(page.locator('[name="description"]')).toHaveValue('削除対象');
     await page.getByRole('button',{name:'下書きを削除'}).click(); await page.getByRole('button',{name:'削除する',exact:true}).click();
-    await expect(page.locator('.ac-notice')).toContainText('下書きを削除しました'); await page.reload(); await page.locator('.tab[data-tab="accounting"]').click();
+    await expect(page.locator('.ac-notice')).toContainText('下書きを削除しました'); await page.reload(); await page.locator('.rail [data-rail="accounting"]').click();
     await expect(page.locator('.ac-footer')).toContainText('下書き 0件'); await newDraft(page,'記帳済み表示'); await page.locator('[data-view="journal"]').click();
     await page.getByRole('button',{name:'確認・編集'}).click(); await page.locator('[name="post"]').click(); await page.getByRole('button',{name:'詳細',exact:true}).click();
     await expect(page.locator('[name="description"]')).toBeDisabled(); await expect(page.getByRole('button',{name:'下書きを削除'})).toHaveCount(0);
@@ -159,7 +159,7 @@ test('CSV bulk selection，individual/all/clear，cancel and atomic approval per
     await expect(page.locator('.ac-confirm-list > div')).toHaveCount(3); await page.getByRole('button',{name:'キャンセル',exact:true}).click(); await expect(page.locator('.ac-badge.draft')).toHaveCount(4);
     await page.locator('[data-action="bulk-post"]').click(); await page.getByRole('button',{name:'3件を承認して記帳'}).click();
     await expect(page.locator('.ac-notice')).toContainText('3件の下書きを承認して記帳'); await expect(page.locator('.ac-badge.posted')).toHaveCount(3); await expect(page.locator('.ac-badge.draft')).toHaveCount(1);
-    await page.reload(); await page.locator('.tab[data-tab="accounting"]').click(); await expect(page.locator('.ac-metric').nth(1)).toContainText('￥600'); await expect(page.locator('.ac-footer')).toContainText('下書き 1件 · 記帳済み 3件');
+    await page.reload(); await page.locator('.rail [data-rail="accounting"]').click(); await expect(page.locator('.ac-metric').nth(1)).toContainText('￥600'); await expect(page.locator('.ac-footer')).toContainText('下書き 1件 · 記帳済み 3件');
 });
 
 test('month/event/search prune hidden selections and only visible draft posts',async({page})=>{
@@ -173,7 +173,7 @@ test('month/event/search prune hidden selections and only visible draft posts',a
 
 test('stale bulk approval fails without partial posting and retries after reload',async({page,context})=>{
     await importFromButton(page,'import-csv',sampleCSV()); await page.locator('[data-action="select-csv"]').click(); await page.locator('[data-action="bulk-post"]').click();
-    const other=await context.newPage(); await other.goto('/'); await other.locator('.tab[data-tab="accounting"]').click(); await expect(other.locator('.ac-save-indicator')).toContainText('保存済み'); await newDraft(other,'別画面の更新');
+    const other=await context.newPage(); await other.goto('/'); await other.locator('.rail [data-rail="accounting"]').click(); await expect(other.locator('.ac-save-indicator')).toContainText('保存済み'); await newDraft(other,'別画面の更新');
     await page.getByRole('button',{name:'3件を承認して記帳'}).click(); await expect(page.locator('.ac-notice')).toContainText('再読み込み'); await expect(page.locator('.ac-badge.posted')).toHaveCount(0);
     await page.getByRole('button',{name:'再読み込み',exact:true}).click(); await expect(page.locator('.ac-badge.draft')).toHaveCount(4); await page.locator('[data-action="bulk-post"]').click(); await page.getByRole('button',{name:'3件を承認して記帳'}).click();
     await expect(page.locator('.ac-badge.posted')).toHaveCount(3); await expect(page.locator('.ac-badge.draft')).toHaveCount(1); await other.close();
@@ -225,10 +225,10 @@ test('switches between accounting，Instagram，and the research wall', async ({
     await expect(page.locator('#postlab-tab')).toBeVisible();
     await expect(page.locator('iframe.postlab-frame')).toHaveAttribute('title', 'Instagram 投稿シミュレータ');
     await expect(page.locator('#accounting-tab')).toBeHidden();
-    await page.getByRole('button', { name: 'コルクボード', exact: true }).click();
+    await page.locator('.tabs [data-tab="board"]').click();
     await expect(page.locator('#board-tab')).toBeVisible();
     await expect(page.frameLocator('.research-wall-frame').locator('#viewport')).toBeVisible();
-    await page.getByRole('button', { name: '会計', exact: true }).click();
+    await page.locator('.tabs [data-tab="accounting"]').click();
     await expect(page.locator('#accounting-tab .ac-shell')).toBeVisible();
     await expect(page.locator('#contentArea')).toHaveClass(/accounting-mode/);
     await expect(page.locator('#contentArea')).not.toHaveClass(/postlab-mode/);
