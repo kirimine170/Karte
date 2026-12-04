@@ -139,7 +139,9 @@ func (s Service) GetGraphData() (*GraphData, error) {
 			// Ensure doc_id exists (lazy assignment)
 			// Never assign doc_id inside a synced Drive mirror: that would edit shared files behind the user's back.
 			contentWithDocID, docID, err := fileContent, "", error(nil)
-			if !strings.HasPrefix(filePath, "content/shared/") {
+			if strings.HasPrefix(filePath, "content/shared/") {
+				docID = fm.ExtractDocID(fileContent)
+			} else {
 				contentWithDocID, docID, err = s.EnsureDocID(fileContent)
 			}
 			if err != nil {

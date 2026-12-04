@@ -149,8 +149,22 @@ func TestGraphDoesNotAssignDocIDInSharedMirror(t *testing.T) {
 	}
 	writeFixture(t, s.DataDir, "content/shared/team/note.md", "plain\n")
 	writeFixture(t, s.DataDir, "content/personal.md", "plain\n")
-	if _, err := s.GetGraphData(); err != nil {
+	writeFixture(t, s.DataDir, "content/shared/team/known.md", "---\ndoc_id: existing\n---\nbody\n")
+	result, err := s.GetGraphData()
+	if err != nil {
 		t.Fatal(err)
+	}
+	found := false
+	for _, node := range result.Nodes {
+		if node.ID == "doc:/shared/team/known.md" {
+			found = true
+			if node.DocID != "existing" {
+				t.Fatalf("shared doc_id was dropped: %+v", node)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("shared document missing from graph")
 	}
 	shared, _ := os.ReadFile(filepath.Join(s.DataDir, "content/shared/team/note.md"))
 	personal, _ := os.ReadFile(filepath.Join(s.DataDir, "content/personal.md"))

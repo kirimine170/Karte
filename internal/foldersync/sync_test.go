@@ -460,3 +460,15 @@ func TestDocsFlattenedFrontMatterIsNotApplied(t *testing.T) {
 		t.Fatalf("flag stayed after a healthy edit: %+v", targets)
 	}
 }
+
+func TestOverlapIgnoresOtherAccounts(t *testing.T) {
+	_, _, drive, _ := fixture(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := Add(ctx, root, "old", "https://drive.google.com/drive/folders/agents", "first", drive); err != nil {
+		t.Fatal(err)
+	}
+	if err := Add(ctx, root, "new", "https://drive.google.com/drive/folders/root", "second", drive); err != nil {
+		t.Fatalf("a folder of another account must not block adding: %v", err)
+	}
+}

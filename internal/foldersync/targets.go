@@ -102,7 +102,14 @@ func Add(ctx context.Context, root, name, input, account string, drive *Drive) e
 	if err != nil {
 		return err
 	}
-	if err := CheckOverlap(ctx, drive, id, existing); err != nil {
+	var sameAccount []Target
+	for _, other := range existing {
+		// Another account's folders cannot be read with this login, and are checked when that account returns.
+		if other.Account == account {
+			sameAccount = append(sameAccount, other)
+		}
+	}
+	if err := CheckOverlap(ctx, drive, id, sameAccount); err != nil {
 		return err
 	}
 	return editTargets(root, func(w *canonical.Writer, targets *[]Target) error {

@@ -100,7 +100,7 @@ func (a *App) syncFolder(ctx context.Context, target foldersync.Target) error {
 			if other.Name == target.Name {
 				break
 			}
-			if other.Enabled {
+			if other.Enabled && other.Account == account {
 				earlier = append(earlier, other)
 			}
 		}
