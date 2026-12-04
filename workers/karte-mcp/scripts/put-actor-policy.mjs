@@ -4,7 +4,8 @@ import { validGrant } from "../src/policy-schema.mjs";
 
 const usage = "Usage: node scripts/put-actor-policy.mjs <agent> <grant.json> [--apply]";
 const [, , agent, path, option, ...extra] = process.argv;
-if (!validAgent(agent) || !path || extra.length || (option && option !== "--apply")) {
+if ((!validAgent(agent) && !/^agent:gemini:ktg-[0-9]{4}(?![\s\S])/.test(agent ?? "")) ||
+    !path || extra.length || (option && option !== "--apply")) {
   console.error(usage);
   process.exit(1);
 }

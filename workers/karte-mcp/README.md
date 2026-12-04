@@ -36,13 +36,27 @@ node scripts/put-oauth-member.mjs reader@example.test KT-0001 --apply
 node scripts/put-oauth-member.mjs reader@example.test --remove --apply
 ```
 
-`--remove` で既存トークンの書き込み権限を取り消せます．書き込み時の `member_id` は割り当てた ID と一致させます．名簿は `KT-0001` と `KTM-0001` の形式に対応します．Muse の固定トークンで使うメンバー ID は，トークン発行時の `--member` で指定します．
+`--remove` で ChatGPT の既存トークンの書き込み権限を取り消せます．Muse の固定トークンで使うメンバー ID は，トークン発行時の `--member` で指定します．
+
+## Mac 版 Gemini からつなぐ
+
+1. Gemini の「Customise → Connectors → Custom」で `https://karte.hacksick.com/mcp` を入力し，「Copy redirect URL」で Gemini が表示するコールバックを控えます．
+2. D1 のマイグレーションを適用した後で，OAuth の許可一覧に入っている Google Workspace アカウントと `KTG-0001` から始まるメンバー ID を指定して登録します．出力先は Git の管理外に置きます．
+
+   ```sh
+   node scripts/register-gemini-oauth.mjs reader@example.test KTG-0001 "$GEMINI_REDIRECT_URL" /private/tmp/karte-gemini-credentials.json --apply
+   node scripts/put-actor-policy.mjs agent:gemini:ktg-0001 /path/to/read-only-grant.json --apply
+   ```
+
+3. Gemini の詳細設定で出力されたクライアント ID とシークレットを入力し，Karte の同意画面で手順 2 の Google Workspace アカウントを選びます．登録後は出力ファイルを削除できます．
+
+読み取りの範囲には `agent:gemini:ktg-0001` の policy が使われます．書き込むには，同じ policy に `write` と `agents` プロジェクトを許可し，OAuth の同意で `karte.read karte.write` を要求します．書き込み時は `KTG-0001` を指定します．接続を取り消す場合は `DELETE FROM oauth_clients WHERE gemini_member_id = 'KTG-0001';` でそのクライアントと発行済みトークンを無効にできます．
 
 ## MCP の通信
 
 `initialize` は `2025-11-25`，`2025-06-18`，`2025-03-26` に対応します．別のバージョンが提示された場合は `2025-11-25` を返すので，クライアントは対応していればそれを以降のリクエストに使います．
 
-ブラウザー経由の `/mcp` は同一オリジンと `https://chatgpt.com`，`https://muse.ai`，`https://agent.meta.ai` を許可します．リクエストの認証には Bearer トークンが必要です．Cloudflare の本番設定では `karte.hacksick.com` の `POST /mcp` と `OPTIONS /mcp` に限定して Browser Integrity Check を無効にしています．
+ブラウザー経由の `/mcp` は同一オリジンと `https://chatgpt.com`，`https://muse.ai`，`https://agent.meta.ai`，`https://gemini.google.com` を許可します．リクエストの認証には Bearer トークンが必要です．Cloudflare の本番設定では `karte.hacksick.com` の `POST /mcp` と `OPTIONS /mcp` に限定して Browser Integrity Check を無効にしています．
 
 接続を取り消すときは、許可一覧から対象のメールアドレスを外して再公開し、`karte-docs` の D1 で次の SQL を実行します。例のアドレスは対象のアドレスに置き換えてください。発行済みのコード、アクセストークン、更新トークンがまとめて無効になります。
 

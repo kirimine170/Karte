@@ -763,7 +763,7 @@ test("lists both write tools for a grant with write capability", async () => {
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
   expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
-    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT(?:M)?-[0-9]{4}$" } } },
+    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT[MG]?-[0-9]{4}$" } } },
     annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));
 });
