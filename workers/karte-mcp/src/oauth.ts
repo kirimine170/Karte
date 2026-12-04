@@ -124,7 +124,7 @@ function validParams(params: URLSearchParams) {
 
 function requestedScopes(value: string | null) {
   const requested = new Set((value ?? "").split(" ").filter(Boolean));
-  if ([...requested].some(item => !scopes.includes(item))) return;
+  if ([...requested].some(item => !scopes.includes(item)) || (requested.has(writeScope) && !requested.has(readScope))) return;
   return { write: requested.has(writeScope) };
 }
 
@@ -212,11 +212,13 @@ export async function oauthCallback(request: Request, env: Env, url: URL) {
       ? await env.DB.prepare("SELECT member_id FROM oauth_write_members WHERE email = ?").bind(identity.email).first<string>("member_id")
       : null;
     if (pending.write && !member) return finish({ error: "access_denied" });
-    await env.DB.prepare(`INSERT INTO oauth_grants
+    const granted = await env.DB.prepare(`INSERT INTO oauth_grants
       (client_id, email, resource, redirect_uri, challenge, code_hash, code_expires, write_member)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      WHERE ?8 IS NULL OR EXISTS (SELECT 1 FROM oauth_write_members WHERE email = ?2 AND member_id = ?8)`)
       .bind(pending.client, identity.email, config.resource, pending.redirectUri, pending.challenge,
         await sha256(code), seconds() + 300, member).run();
+    if (!granted.meta.changes) return finish({ error: "access_denied" });
   } catch {
     return finish({ error: "server_error" });
   }
@@ -280,19 +282,22 @@ async function token(request: Request, db: D1Database, config: Config) {
   const now = seconds();
   const current = `${owner} AND ${column} = ?3 AND ${expiry} > ?4`;
   const issue = db.prepare(`UPDATE oauth_grants
-    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8, write_member = ?9
-    WHERE ${current} ${isCode ? "AND code_used = 0" : ""}`)
+    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8,
+      write_member = (SELECT member_id FROM oauth_write_members
+        WHERE email = oauth_grants.email AND member_id = oauth_grants.write_member AND member_id = ?9)
+    WHERE ${current} ${isCode ? "AND code_used = 0" : ""}
+    RETURNING write_member`)
     .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge, member);
   const revoke = db.prepare(`UPDATE oauth_grants
     SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
     WHERE ${owner} AND ${isCode ? "code_hash = ?3 AND code_used = 1" : usedRefresh}`).bind(...binding);
   let update;
   if (isCode) {
-    update = await issue.run();
+    update = await issue.run<{ write_member: string | null }>();
     if (!update.meta.changes) await revoke.run();
   } else {
     // Check for replay before recording this rotation, all in the same transaction.
-    const [, , rotated] = await db.batch([
+    const [, , rotated] = await db.batch<{ write_member: string | null }>([
       revoke,
       db.prepare(`INSERT INTO oauth_used_refresh (hash, grant_id)
         SELECT refresh_hash, id FROM oauth_grants WHERE ${current}`).bind(...binding, now),
@@ -304,7 +309,7 @@ async function token(request: Request, db: D1Database, config: Config) {
     return failure("invalid_grant");
   }
   return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh,
-    scope: member ? scopes.join(" ") : readScope });
+    scope: update.results[0]?.write_member ? scopes.join(" ") : readScope });
 }
 
 export async function oauth(request: Request, env: Env, url: URL) {

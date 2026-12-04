@@ -42,4 +42,3 @@ export function validGrant(grant) {
   return !allowed.some(tag => denied.includes(tag)) &&
     (grant.capabilities == null || (list(grant.capabilities, item => capabilities.includes(item)) && unique(grant.capabilities)));
 }
-

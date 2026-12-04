@@ -29,7 +29,7 @@ Worker を直接設定する場合は `MCP_OAUTH` と `MCP_OAUTH_ALLOWED_EMAILS`
 
 ChatGPT の開発者モードでアプリを追加し、URL に `https://karte.hacksick.com/mcp` を入力して OAuth を選びます。公開のクライアント登録は Worker 全体で毎分60件までです。制限に達すると `429` と `Retry-After` が返ります。
 
-OAuth 接続で日報やメモを書けるようにする場合は，先に名簿のメンバー ID を，Google が確認したメールアドレスに結びます．接続時に `karte.write` を指定して，再度同意すると書き込みが有効になります．変更した割り当てを使う場合も再認可します．
+OAuth 接続で日報やメモを書けるようにする場合は，先に名簿のメンバー ID を，Google が確認したメールアドレスに結びます．接続時に `karte.read karte.write` を指定して，再度同意すると書き込みが有効になります．変更した割り当てを使う場合も再認可します．
 
 ```sh
 node scripts/put-oauth-member.mjs reader@example.test KT-0001 --apply
