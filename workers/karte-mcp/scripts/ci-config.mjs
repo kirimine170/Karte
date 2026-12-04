@@ -66,6 +66,10 @@ function generateConfig() {
   generated.vars.WEB_HOST = domain ?? "";
   generated.vars.WEB_ALLOWED_EMAILS = allowedList("KARTE_WEB_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_DOMAINS = allowedList("KARTE_WEB_ALLOWED_DOMAINS", validHostname);
+  const oauth = process.env.KARTE_MCP_OAUTH || "off";
+  if (oauth !== "on" && oauth !== "off") throw new Error("Invalid KARTE_MCP_OAUTH");
+  generated.vars.MCP_OAUTH = oauth;
+  generated.vars.MCP_OAUTH_ALLOWED_EMAILS = allowedList("KARTE_MCP_OAUTH_ALLOWED_EMAILS", validEmail);
   writeFileSync("wrangler.ci.jsonc", JSON.stringify(generated, null, 2) + "\n");
 }
 

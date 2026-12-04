@@ -1,13 +1,15 @@
 import { read, search } from "./documents";
+import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
-import { decode, encode, now, object, sha256, type Env } from "./shared";
+import { encode, now, object, requestText, sha256, type Env } from "./shared";
 import { tools, validateArguments } from "./tools";
 
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
 const currentVersion = "2025-06-18";
 const earlierVersion = "2025-03-26";
-const maxBytes = 1024 * 1024;
+
+const oauthGrant: Grant = { sensitivity_ceiling: "confidential", projects: ["*"], capabilities: ["search", "read"] };
 
 async function authenticate(db: D1Database, authorization: string) {
   // The final character must have zero padding bits for a canonical 32-byte token.
@@ -30,40 +32,21 @@ function plain(status: number, message: string, headers?: Record<string, string>
   } });
 }
 
-async function requestText(request: Request) {
-  const reader = request.body?.getReader();
-  const bytes = new Uint8Array(maxBytes);
-  let size = 0;
-  if (reader) {
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (size + value.length > maxBytes) {
-          await reader.cancel();
-          throw new Error("body limit");
-        }
-        bytes.set(value, size);
-        size += value.length;
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  }
-  return decode(bytes.subarray(0, size));
-}
-
 export async function mcp(request: Request, env: Env): Promise<Response> {
   if (new URL(request.url).pathname !== "/mcp") return plain(404, "404 page not found");
   if (request.headers.has("Origin")) return plain(403, "Origin is not allowed");
   if (request.method !== "POST") return plain(405, "Method not allowed", { Allow: "POST" });
   try {
-    const identity = await authenticate(env.DB, request.headers.get("Authorization") ?? "");
-    if (!identity) return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
+    const config = oauthConfig(env, request);
+    const unauthorized = () => plain(401, "Unauthorized", { "WWW-Authenticate": bearerChallenge(config) });
+    const authorization = request.headers.get("Authorization") ?? "";
+    const user = config && await oauthIdentity(env.DB, config, authorization);
+    const identity = user ?? await authenticate(env.DB, authorization);
+    if (!identity) return unauthorized();
     const { agent, member } = identity;
-    const raw = await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
-    const grant = raw ? actorGrant(JSON.parse(raw), agent) : undefined;
-    if (!grant) return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
+    const raw = user ? null : await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
+    const grant = user ? oauthGrant : raw ? actorGrant(JSON.parse(raw), agent) : undefined;
+    if (!grant) return unauthorized();
     const version = request.headers.get("MCP-Protocol-Version");
     if (version && version !== currentVersion && version !== earlierVersion) {
       return plain(400, "Unsupported MCP protocol version");
@@ -199,7 +182,7 @@ export async function audit(db: D1Database, agent: string, operation: Operation 
   code: string | null, path?: string, hash?: string, memberID?: string, selfDeclared: number | null = null) {
   const [correlation, actorHash] = await Promise.all([sha256(crypto.randomUUID()), sha256(agent)]);
   const event = await sha256([correlation, "tool", actorHash, operation, status, count, code ?? ""].join("\0"));
-  const actorID = agent.startsWith("web:") || baseAgent(agent) !== agent ? agent : null;
+  const actorID = agent.startsWith("web:") || agent.startsWith("user:") || baseAgent(agent) !== agent ? agent : null;
   const values = [event, correlation, actorID, actorHash, operation, status, count, code, now()];
   if (operation === "write") {
     await db.prepare(`INSERT INTO write_audit_events

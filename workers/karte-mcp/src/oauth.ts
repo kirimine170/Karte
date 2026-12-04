@@ -1,0 +1,312 @@
+import { base64url } from "jose";
+import { encode, object, requestText, sha256, strings, type Env } from "./shared";
+import { cookie, googleConfig, googleIdentity, list, login, mcpCookie, random, seal, seconds, unseal } from "./web/auth";
+
+const resourcePath = "/.well-known/oauth-protected-resource";
+const serverPath = "/.well-known/oauth-authorization-server";
+const authorizePath = "/oauth/authorize";
+const startPath = authorizePath + "/start";
+const tokenPath = "/oauth/token";
+const registerPath = "/oauth/register";
+const scope = "karte.read";
+const grantTypes = ["authorization_code", "refresh_token"];
+const redirects = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)$/;
+const secretPattern = /^[\w-]{43}$/;
+const confirmAge = 300;
+const accessAge = 3600;
+const refreshAge = 30 * 86400;
+const noStore = { "Cache-Control": "no-store" };
+const browserHeaders = { ...noStore, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
+
+export function oauthConfig(env: Env, request: Request, url = new URL(request.url)) {
+  if (env.MCP_OAUTH !== "on" || /(?:^|\.)workers\.dev\.?$/.test(url.hostname)) return;
+  const google = googleConfig(env, request, url);
+  const emails = list(env.MCP_OAUTH_ALLOWED_EMAILS);
+  if (google && emails.size) return { google, emails, issuer: url.origin, resource: url.origin + "/mcp" };
+}
+
+type Config = NonNullable<ReturnType<typeof oauthConfig>>;
+
+export const bearerChallenge = (config?: Config) =>
+  config ? `Bearer resource_metadata="${config.issuer}${resourcePath}"` : "Bearer";
+
+export async function oauthIdentity(db: D1Database, config: Config, authorization: string) {
+  const token = /^Bearer (kmo_[\w-]{43})$/i.exec(authorization)?.[1];
+  if (!token?.startsWith("kmo_")) return;
+  const hash = await sha256(token);
+  const row = await db.prepare(`SELECT email FROM oauth_grants
+    WHERE access_hash = ? AND access_expires > ? AND resource = ?`)
+    .bind(hash, seconds(), config.resource).first<{ email: string }>();
+  if (row && config.emails.has(row.email)) return { agent: "user:" + row.email, member: null };
+}
+
+function json(data: object, status = 200) {
+  return Response.json(data, { status, headers: noStore });
+}
+
+function failure(error: string) {
+  return json({ error }, 400);
+}
+
+function browserError(status = 400) {
+  return new Response("Karte に接続できませんでした。", {
+    status, headers: { ...browserHeaders, "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
+
+function redirect(location: string, value?: string) {
+  const headers = new Headers({ ...browserHeaders, Location: location });
+  if (value) headers.set("Set-Cookie", value);
+  return new Response(null, { status: 302, headers });
+}
+
+type Pending = { client: string; redirectUri: string; state: string | null; challenge: string; resource: string };
+
+function authorizationResponse(config: Config, uri: string, state: string | null, result: Record<string, string>, value?: string) {
+  const target = new URL(uri);
+  for (const [name, param] of Object.entries(result)) target.searchParams.set(name, param);
+  if (state !== null) target.searchParams.set("state", state);
+  target.searchParams.set("iss", config.issuer);
+  return redirect(target.href, value);
+}
+
+async function register(request: Request, db: D1Database) {
+  let data: unknown;
+  try {
+    if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type") ?? "")) return failure("invalid_client_metadata");
+    data = JSON.parse(await requestText(request, 8192));
+  } catch {
+    return failure("invalid_client_metadata");
+  }
+  if (!object(data)) return failure("invalid_client_metadata");
+  const uris = data.redirect_uris;
+  if (!strings(uris) || !uris.length || uris.length > 4 || !uris.every(uri => redirects.test(uri))) {
+    return failure("invalid_redirect_uri");
+  }
+  const name = data.client_name;
+  if (name !== undefined && (typeof name !== "string" || name.length > 128)) return failure("invalid_client_metadata");
+  const method = data.token_endpoint_auth_method;
+  if (method !== undefined && method !== "none" && method !== "client_secret_post" && method !== "client_secret_basic") {
+    return failure("invalid_client_metadata");
+  }
+  const grants = data.grant_types === undefined ? ["authorization_code"] : data.grant_types;
+  const responses = data.response_types ?? ["code"];
+  if (!strings(grants) || !grants.includes("authorization_code") ||
+      grants.some(grant => !grantTypes.includes(grant)) ||
+      !strings(responses) || responses.length !== 1 || responses[0] !== "code") return failure("invalid_client_metadata");
+  const client = random();
+  await db.prepare("INSERT INTO oauth_clients VALUES (?, ?)").bind(client, JSON.stringify(uris)).run();
+  return json({
+    client_id: client, redirect_uris: uris, client_name: name, token_endpoint_auth_method: "none",
+    grant_types: grantTypes, response_types: ["code"],
+  }, 201);
+}
+
+function validParams(params: URLSearchParams) {
+  const keys = [...params.keys()];
+  return keys.length === new Set(keys).size;
+}
+
+function validScope(value: string | null) {
+  return value === null || value.split(" ").every(item => !item || item === scope);
+}
+
+async function form(request: Request) {
+  if (!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(request.headers.get("Content-Type") ?? "")) return;
+  try {
+    const params = new URLSearchParams(await requestText(request, 8192));
+    if (validParams(params)) return params;
+  } catch {
+    return;
+  }
+}
+
+async function authorize(url: URL, db: D1Database, config: Config) {
+  const params = url.searchParams;
+  const client = params.get("client_id") ?? "";
+  const uri = params.get("redirect_uri") ?? "";
+  if (!validParams(params) || !secretPattern.test(client) || !redirects.test(uri)) return browserError();
+  const stored = await db.prepare("SELECT redirect_uris FROM oauth_clients WHERE client_id = ?").bind(client)
+    .first<string>("redirect_uris");
+  if (!stored || !(JSON.parse(stored) as string[]).includes(uri)) return browserError();
+  const state = params.get("state");
+  if (state && encode(JSON.stringify(state)).length > 1024) return browserError();
+  const error = (value: string) => authorizationResponse(config, uri, state, { error: value });
+  if (params.get("response_type") !== "code") return error("unsupported_response_type");
+  const challenge = params.get("code_challenge") ?? "";
+  if ((params.get("resource") ?? config.resource) !== config.resource || params.get("code_challenge_method") !== "S256" ||
+      !/^[\w-]{42}[AEIMQUYcgkosw048]$/.test(challenge)) return error("invalid_request");
+  if (!validScope(params.get("scope"))) return error("invalid_scope");
+  const pending: Pending = { client, redirectUri: uri, state, challenge, resource: config.resource };
+  const confirm = random();
+  const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
+  return new Response(`<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karte への接続</title>
+<main>
+  <p>ChatGPT から Karte を読めるようにします。続けるには Google でログインしてください。</p>
+  <form method="post" action="${startPath}">
+    <input type="hidden" name="confirm" value="${confirm}">
+    <button type="submit">Google でログイン</button>
+  </form>
+</main>
+</html>`, {
+    headers: {
+      ...browserHeaders, "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com",
+      "Set-Cookie": cookie(mcpCookie, value, confirmAge),
+    },
+  });
+}
+
+async function authorizeStart(request: Request, config: Config) {
+  const origin = request.headers.get("Origin");
+  // A no-referrer form can send an opaque origin. The signed cookie and form value still have to match.
+  if (origin !== null && origin !== "null" && origin !== config.issuer) return browserError(403);
+  const params = await form(request);
+  const signed = (await unseal(request, mcpCookie, config.google, ["confirm"]))?.claims;
+  if (!signed || params?.get("confirm") !== signed.confirm) return browserError(403);
+  const pending = signed.pending as Pending;
+  if (pending.resource !== config.resource) return browserError();
+  const start = await login(config.google, pending);
+  return redirect(start.location, start.cookie);
+}
+
+export async function oauthCallback(request: Request, env: Env, url: URL) {
+  const config = oauthConfig(env, request, url);
+  if (!config || request.method !== "GET") return;
+  const signed = (await unseal(request, mcpCookie, config.google, ["mcp"]))?.claims;
+  if (!signed || signed.state !== url.searchParams.get("state")) return;
+  const pending = signed.pending as Pending;
+  if (pending.resource !== config.resource) return browserError();
+  const finish = (result: Record<string, string>) =>
+    authorizationResponse(config, pending.redirectUri, pending.state, result, cookie(mcpCookie));
+  const identity = await googleIdentity(url, config.google, signed).catch(() => undefined);
+  if (!identity?.hosted || !config.emails.has(identity.email)) return finish({ error: "access_denied" });
+  // The Google code can only be exchanged once. This code is independently bound to the MCP client.
+  const code = random();
+  try {
+    await env.DB.prepare(`INSERT INTO oauth_grants
+      (client_id, email, resource, redirect_uri, challenge, code_hash, code_expires)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(pending.client, identity.email, config.resource, pending.redirectUri, pending.challenge,
+        await sha256(code), seconds() + 300).run();
+  } catch {
+    return finish({ error: "server_error" });
+  }
+  return finish({ code });
+}
+
+function tokenClient(request: Request, params: URLSearchParams) {
+  const client = params.get("client_id");
+  const authorization = request.headers.get("Authorization");
+  if (authorization === null) return client;
+  const basic = /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(authorization);
+  if (!basic) return;
+  try {
+    const decoded = /^([\w-]{43}):$/.exec(atob(basic[1]));
+    if (decoded && (client === null || client === decoded[1])) return decoded[1];
+  } catch {
+    return;
+  }
+}
+
+async function token(request: Request, db: D1Database, config: Config) {
+  const params = await form(request);
+  if (!params || params.get("client_secret")) return failure("invalid_request");
+  if ((params.get("resource") ?? config.resource) !== config.resource) return failure("invalid_target");
+  const client = tokenClient(request, params);
+  if (!client || !secretPattern.test(client)) return failure("invalid_client");
+
+  const type = params.get("grant_type");
+  const isCode = type === "authorization_code";
+  if (!isCode && type !== "refresh_token") return failure("unsupported_grant_type");
+  if (!validScope(params.get("scope"))) return failure("invalid_scope");
+  const secret = params.get(isCode ? "code" : "refresh_token") ?? "";
+  if (!secretPattern.test(secret)) return failure("invalid_grant");
+  const hash = await sha256(secret);
+  const column = isCode ? "code_hash" : "refresh_hash";
+  const expiry = isCode ? "code_expires" : "refresh_expires";
+  const usedRefresh = "id = (SELECT grant_id FROM oauth_used_refresh WHERE hash = ?3)";
+  const binding = [client, config.resource, hash];
+  const owner = "client_id = ?1 AND resource = ?2";
+  const grant = await db.prepare(`SELECT email, redirect_uri, challenge FROM oauth_grants
+    WHERE ${owner} AND (${column} = ?3 ${isCode ? "" : `OR ${usedRefresh}`})`)
+    .bind(...binding).first<{ email: string; redirect_uri: string; challenge: string }>();
+  if (!grant || !config.emails.has(grant.email)) return failure("invalid_grant");
+  if (isCode) {
+    const verifier = params.get("code_verifier") ?? "";
+    if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || params.get("redirect_uri") !== grant.redirect_uri) {
+      return failure("invalid_grant");
+    }
+    const challenge = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(verifier))));
+    const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: BufferSource, b: BufferSource): boolean };
+    if (!subtle.timingSafeEqual(encode(challenge), encode(grant.challenge))) return failure("invalid_grant");
+  }
+  const access = "kmo_" + random();
+  const refresh = random();
+  const [accessHash, refreshHash] = await Promise.all([sha256(access), sha256(refresh)]);
+  const now = seconds();
+  const current = `${owner} AND ${column} = ?3 AND ${expiry} > ?4`;
+  const issue = db.prepare(`UPDATE oauth_grants
+    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8
+    WHERE ${current} ${isCode ? "AND code_used = 0" : ""}`)
+    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge);
+  const revoke = db.prepare(`UPDATE oauth_grants
+    SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
+    WHERE ${owner} AND ${isCode ? "code_hash = ?3 AND code_used = 1" : usedRefresh}`).bind(...binding);
+  let update;
+  if (isCode) {
+    update = await issue.run();
+    if (!update.meta.changes) await revoke.run();
+  } else {
+    // Check for replay before recording this rotation, all in the same transaction.
+    const [, , rotated] = await db.batch([
+      revoke,
+      db.prepare(`INSERT INTO oauth_used_refresh (hash, grant_id)
+        SELECT refresh_hash, id FROM oauth_grants WHERE ${current}`).bind(...binding, now),
+      issue,
+    ]);
+    update = rotated;
+  }
+  if (!update.meta.changes) {
+    return failure("invalid_grant");
+  }
+  return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh, scope });
+}
+
+export async function oauth(request: Request, env: Env, url: URL) {
+  const path = url.pathname;
+  const get = [resourcePath, resourcePath + "/mcp", serverPath, authorizePath].includes(path);
+  if (!get && path !== tokenPath && path !== registerPath && path !== startPath) return;
+  const config = oauthConfig(env, request, url);
+  if (!config) return;
+  const method = get ? "GET" : "POST";
+  if (request.method !== method) return new Response(null, { status: 405, headers: { ...noStore, Allow: method } });
+  try {
+    if (path === authorizePath) return await authorize(url, env.DB, config);
+    if (path === startPath) return await authorizeStart(request, config);
+    if (path === tokenPath) return await token(request, env.DB, config);
+    if (path === registerPath) return await register(request, env.DB);
+    if (path === serverPath) return json({
+      issuer: config.issuer,
+      authorization_endpoint: config.issuer + authorizePath,
+      token_endpoint: config.issuer + tokenPath,
+      registration_endpoint: config.issuer + registerPath,
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      response_types_supported: ["code"],
+      grant_types_supported: grantTypes,
+      scopes_supported: [scope],
+      authorization_response_iss_parameter_supported: true,
+    });
+    return json({
+      resource: config.resource, authorization_servers: [config.issuer],
+      scopes_supported: [scope], bearer_methods_supported: ["header"],
+    });
+  } catch {
+    return get || path === startPath ? browserError(500) : json({ error: "server_error" }, 500);
+  }
+}

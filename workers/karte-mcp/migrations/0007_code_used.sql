@@ -1,0 +1,1 @@
+ALTER TABLE oauth_grants ADD COLUMN code_used INTEGER NOT NULL DEFAULT 0;
