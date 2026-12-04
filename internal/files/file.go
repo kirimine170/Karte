@@ -104,6 +104,10 @@ func (s Service) LoadFile(path string) (string, error) {
 			return fmt.Errorf("unmanaged_v2_record")
 		}
 		contentStr = string(data)
+		if IsSharedMirror(relative) {
+			// Opening a shared file must not rewrite it, or the next sync would upload that edit to Drive.
+			return nil
+		}
 		normalized, _, err := s.EnsureDocID(contentStr)
 		if err != nil {
 			return err
@@ -359,4 +363,9 @@ func (s Service) ResolveConflict(path, strategy string) error {
 
 	s.logInfo(fmt.Sprintf("Resolved conflict for %s using strategy: %s", path, strategy))
 	return nil
+}
+
+// IsSharedMirror reports whether a data-dir relative path is inside a synced Google Drive mirror.
+func IsSharedMirror(relative string) bool {
+	return strings.HasPrefix(filepath.ToSlash(relative), "content/shared/")
 }
