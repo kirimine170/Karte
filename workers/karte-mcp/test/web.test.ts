@@ -352,6 +352,7 @@ const oauthRoutes = [
 ];
 const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 const callbackUri = "https://chatgpt.com/connector/oauth/synthetic-id";
+const geminiUri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-synthetic";
 const verifier = "a".repeat(43);
 const clientState = "synthetic+state";
 
@@ -392,7 +393,7 @@ async function confirmation(params: Record<string, string>) {
   const html = await response.text();
   expect(html).toContain(params.scope?.includes("karte.write")
     ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
-    : "ChatGPT に Karte の読み取りを許可します");
+    : `${params.redirect_uri === geminiUri ? "Gemini" : "ChatGPT"} に Karte の読み取りを許可します`);
   expect(html).toContain(`method="post" action="${startPath}"`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
@@ -452,7 +453,7 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
     issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token",
     registration_endpoint: origin + "/oauth/register", response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["karte.read", "karte.write"],
+    token_endpoint_auth_methods_supported: ["none", "client_secret_post"], scopes_supported: ["karte.read", "karte.write"],
     authorization_response_iss_parameter_supported: true,
   });
   const unauthorized = await oauthMcp("invalid");
@@ -577,6 +578,56 @@ test("OAuth write consent is linked to one member and is revoked when the link c
   expect(refreshed.status).toBe(200);
   expect(await refreshed.json()).toMatchObject({ scope: "karte.read" });
   expect(await db.DB.prepare("SELECT write_member FROM oauth_grants").first("write_member")).toBeNull();
+});
+
+test("links a dedicated Gemini account with an exact redirect, client secret, and stable refresh token", async () => {
+  const client_id = "c".repeat(43);
+  const client_secret = "s".repeat(43);
+  await db.DB.prepare(`INSERT INTO oauth_clients
+    (client_id, redirect_uris, gemini_email, gemini_member_id, client_secret_sha256) VALUES (?, ?, ?, ?, ?)`)
+    .bind(client_id, JSON.stringify([geminiUri]), email, "KTG-0001", await sha256(client_secret)).run();
+  expect((await registerClient([geminiUri])).status).toBe(400);
+  const params = { ...await authParams(), client_id, redirect_uri: geminiUri };
+  for (const redirect_uri of [geminiUri + "-different", redirectUri]) {
+    const denied = await authorize({ ...params, redirect_uri });
+    expect(denied.status).toBe(400);
+    expect(denied.headers.get("Location")).toBeNull();
+  }
+  const other = await finishOAuth(await startOAuth(params), { email: "other@example.test" });
+  expect(other.searchParams.get("error")).toBe("access_denied");
+  const linked = await finishOAuth(await startOAuth(params));
+  const code = {
+    client_id, grant_type: "authorization_code", code: linked.searchParams.get("code")!,
+    code_verifier: verifier, redirect_uri: geminiUri,
+  };
+  for (const secret of ["", "x".repeat(43)]) {
+    expect(await (await exchange({ ...code, client_secret: secret })).json()).toEqual({ error: "invalid_client" });
+  }
+  const issued = await (await exchange({ ...code, client_secret })).json<{ access_token: string; refresh_token: string; scope: string }>();
+  expect(issued.scope).toBe("karte.read");
+  expect((await oauthMcp(issued.access_token)).status).toBe(401);
+  await db.DB.prepare("INSERT INTO config (key, value) VALUES ('policy', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify({ protocol_version: "1.0", actors: {
+      "agent:gemini:ktg-0001": { sensitivity_ceiling: "public", projects: ["showcase", "agents"], capabilities: ["search", "read", "write"] },
+    } })).run();
+  const tools = await (await oauthMcp(issued.access_token)).json<{ result: { tools: { name: string }[] } }>();
+  expect(tools.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  const refresh = { client_id, client_secret, grant_type: "refresh_token", refresh_token: issued.refresh_token };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const renewed = await (await exchange(refresh)).json<{ refresh_token: string }>();
+    expect(renewed.refresh_token).toBe(issued.refresh_token);
+  }
+  const write = await finishOAuth(await startOAuth({ ...params, scope: "karte.read karte.write" }));
+  const writeToken = await (await exchange({ ...code, code: write.searchParams.get("code")!, client_secret }))
+    .json<{ access_token: string; scope: string }>();
+  expect(writeToken.scope).toBe("karte.read karte.write");
+  const mismatch = await oauthMcp(writeToken.access_token, "tools/call", {
+    name: "karte_write_note", arguments: { member_id: "KTM-0001", slug: "test", content: "synthetic", sensitivity: "public" },
+  });
+  expect(await mismatch.text()).toContain("member_mismatch");
+  await db.DB.prepare("DELETE FROM oauth_clients WHERE client_id = ?").bind(client_id).run();
+  expect((await oauthMcp(writeToken.access_token)).status).toBe(401);
+  expect((await exchange(refresh)).status).toBe(400);
 });
 
 test("accepts the default resource and supported scopes, and binds confirmation to the request", async () => {

@@ -8,7 +8,7 @@ import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
 const currentVersion = "2025-11-25";
 const supportedVersions = new Set([currentVersion, "2025-06-18", "2025-03-26"]);
-const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai"]);
+const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai", "https://gemini.google.com"]);
 
 const oauthGrant: Grant = { sensitivity_ceiling: "confidential", projects: ["*"], capabilities: ["search", "read"] };
 const oauthWriteGrant: Grant = { ...oauthGrant, capabilities: ["search", "read", "write"] };
@@ -61,9 +61,11 @@ async function post(request: Request, env: Env): Promise<Response> {
     const identity = user ?? await authenticate(env.DB, authorization);
     if (!identity) return unauthorized();
     const { agent, member } = identity;
-    const raw = user ? null : await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
-    const grant = user ? (user.member ? oauthWriteGrant : oauthGrant) : raw ? actorGrant(JSON.parse(raw), agent) : undefined;
+    const raw = !user || user.gemini ? await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value") : null;
+    let grant = user && !user.gemini ? (user.member ? oauthWriteGrant : oauthGrant) :
+      raw ? actorGrant(JSON.parse(raw), agent) : undefined;
     if (!grant) return unauthorized();
+    if (user?.gemini && !member) grant = { ...grant, capabilities: grant.capabilities?.filter(capability => capability !== "write") };
     const version = request.headers.get("MCP-Protocol-Version");
     const media = request.headers.get("Content-Type") ?? "";
     if (!/^application\/json\s*(?:;\s*[\w!#$%&'*+.^`|~-]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w!#$%&'*+.^`|~-]+)\s*)*;?$/i.test(media)) {
