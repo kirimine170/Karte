@@ -1,14 +1,21 @@
 import { Budget } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { mcp } from "./mcp";
+import { oauth, oauthCallback } from "./oauth";
 import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
 import { sync } from "./sync/sync";
 import { web } from "./web";
 
 export default {
-  fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    const response = await oauth(request, env, url);
+    if (response) return response;
+    if (url.pathname === "/auth/callback") {
+      const callback = await oauthCallback(request, env, url);
+      if (callback) return callback;
+    }
     if (url.pathname === "/" || ["/doc/", "/auth/", "/assets/"].some(prefix => url.pathname.startsWith(prefix))) {
       return web(request, env, url);
     }

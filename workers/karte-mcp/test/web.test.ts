@@ -4,7 +4,7 @@ import { base64url, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import worker from "../src/index";
 import { decode, encode, sha256, type Env } from "../src/shared";
-import { loginCookie, sessionCookie } from "../src/web/auth";
+import { loginCookie, mcpCookie, sessionCookie } from "../src/web/auth";
 
 const db = bindings as Env & { DOC_MIGRATIONS: D1Migration[]; AUDIT_MIGRATIONS: D1Migration[] };
 const host = "karte.example.test";
@@ -52,10 +52,19 @@ async function start() {
 
 async function complete(overrides: JWTPayload = {}, config = env, state?: string, badSignature = false) {
   const flow = await start();
+  const outbound = await mockGoogle(flow.google, overrides, badSignature);
+  const query = new URLSearchParams({ code: "synthetic-code", state: state ?? flow.google.searchParams.get("state")! });
+  const response = await request("/auth/callback?" + query, { headers: { Cookie: flow.login } }, config);
+  if (state === undefined) expect(outbound.mock.calls.some(([url]) => url === "https://oauth2.googleapis.com/token")).toBe(true);
+  else expect(outbound).not.toHaveBeenCalled();
+  return { response, cookie: getCookie(response, sessionCookie) };
+}
+
+async function mockGoogle(google: URL, overrides: JWTPayload = {}, badSignature = false) {
   const signingKey = badSignature ? (await generateKeyPair("RS256")).privateKey : keys.privateKey;
   const idToken = await new SignJWT({
     iss: "https://accounts.google.com", aud: clientId, exp: Math.floor(Date.now() / 1000) + 3600,
-    nonce: flow.google.searchParams.get("nonce"), email, email_verified: true, hd: "example.test", ...overrides,
+    nonce: google.searchParams.get("nonce"), email, email_verified: true, hd: "example.test", ...overrides,
   }).setProtectedHeader({ alg: "RS256", kid: "synthetic" }).sign(signingKey);
   const outbound = vi.fn(async (url: string, init?: RequestInit) => {
     if (String(url) === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [jwk] });
@@ -69,15 +78,11 @@ async function complete(overrides: JWTPayload = {}, config = env, state?: string
       redirect_uri: origin + "/auth/callback", code: "synthetic-code",
     });
     const challenge = await crypto.subtle.digest("SHA-256", encode(params.get("code_verifier")!));
-    expect(base64url.encode(new Uint8Array(challenge))).toBe(flow.google.searchParams.get("code_challenge"));
+    expect(base64url.encode(new Uint8Array(challenge))).toBe(google.searchParams.get("code_challenge"));
     return Response.json({ id_token: idToken });
   });
   vi.stubGlobal("fetch", outbound);
-  const query = new URLSearchParams({ code: "synthetic-code", state: state ?? flow.google.searchParams.get("state")! });
-  const response = await request("/auth/callback?" + query, { headers: { Cookie: flow.login } }, config);
-  if (state === undefined) expect(outbound.mock.calls.some(([url]) => url === "https://oauth2.googleapis.com/token")).toBe(true);
-  else expect(outbound).not.toHaveBeenCalled();
-  return { response, cookie: getCookie(response, sessionCookie) };
+  return outbound;
 }
 
 function assertSecurity(response: Response) {
@@ -107,13 +112,14 @@ test("disables all web routes until the settings are present and keeps MCP separ
   await db.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [actor]: { sensitivity_ceiling: "internal", projects: ["*"] } } })).run();
   const disabled = { ...env, WEB_SESSION_SECRET: "" };
-  const ping = (headers: Record<string, string>) => request("/mcp", {
+  const ping = (headers: Record<string, string>, config: Env = disabled) => request("/mcp", {
     method: "POST", headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
-  }, disabled);
+  }, config);
   expect((await ping({ Cookie: sessionCookie + "=synthetic" })).status).toBe(401);
   expect(await (await ping({ Authorization: "Bearer " + actor + "." + token })).json())
     .toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+  expect((await ping({ Authorization: "Bearer " + actor + "." + token }, oauthEnv)).status).toBe(200);
 });
 
 test("checks the host before serving web routes and sends visitors to Google through the login route", async () => {
@@ -129,6 +135,7 @@ test("checks the host before serving web routes and sends visitors to Google thr
   }
   const flow = await start();
   assertSecurity(flow.response);
+  expect(flow.google.searchParams.has("prompt")).toBe(false);
   expect(flow.google.origin + flow.google.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
   expect(Object.fromEntries(flow.google.searchParams)).toMatchObject({
     scope: "openid email profile", redirect_uri: origin + "/auth/callback", response_type: "code",
@@ -331,4 +338,335 @@ test("hides indexed inbox messages from the web list, search and read", async ()
   }
   expect((await request("/doc/private-message", { headers })).status)
     .toBe((await request("/doc/missing-message", { headers })).status);
+});
+
+const oauthEnv = {
+  ...env, MCP_OAUTH: "on", MCP_OAUTH_ALLOWED_EMAILS: email, WEB_ALLOWED_DOMAINS: "",
+};
+const resource = origin + "/mcp";
+const metadata = "/.well-known/oauth-protected-resource";
+const serverMetadata = "/.well-known/oauth-authorization-server";
+const oauthRoutes = [
+  [metadata, "GET"], [metadata + "/mcp", "GET"], [serverMetadata, "GET"],
+  ["/oauth/authorize", "GET"], ["/oauth/authorize/start", "POST"], ["/oauth/token", "POST"], ["/oauth/register", "POST"],
+];
+const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+const callbackUri = "https://chatgpt.com/connector/oauth/synthetic-id";
+const verifier = "a".repeat(43);
+const clientState = "synthetic+state";
+
+function oauthRequest(path: string, init?: RequestInit, config = oauthEnv) {
+  return request(path, init, config);
+}
+
+function registerClient(redirects = [redirectUri, callbackUri], extra = {}) {
+  return oauthRequest("/oauth/register", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ redirect_uris: redirects, client_name: "Synthetic client", ...extra }),
+  });
+}
+
+async function authParams(uri = redirectUri) {
+  const registered = await registerClient();
+  expect(registered.status).toBe(201);
+  const { client_id } = await registered.json<{ client_id: string }>();
+  const challenge = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(verifier))));
+  return {
+    client_id, redirect_uri: uri, response_type: "code", resource, state: clientState,
+    code_challenge: challenge, code_challenge_method: "S256", scope: "karte.read",
+  };
+}
+
+function authorize(params: Record<string, string>) {
+  return oauthRequest("/oauth/authorize?" + new URLSearchParams(params));
+}
+
+const startPath = "/oauth/authorize/start";
+
+async function confirmation(params: Record<string, string>) {
+  const response = await authorize(params);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Location")).toBeNull();
+  expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
+  expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  const html = await response.text();
+  expect(html).toContain("ChatGPT から Karte を読めるようにします。続けるには Google でログインしてください。");
+  expect(html).toContain(`method="post" action="${startPath}"`);
+  const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
+  expect(confirm).toBeTruthy();
+  return { confirm: confirm!, signed: getCookie(response, mcpCookie) };
+}
+
+function submitConfirmation(confirm: string, signed: string, from = origin) {
+  return oauthRequest(startPath, {
+    method: "POST", headers: { Cookie: signed, Origin: from }, body: new URLSearchParams({ confirm }),
+  });
+}
+
+async function startOAuth(params: Record<string, string>) {
+  const { confirm, signed } = await confirmation(params);
+  const response = await submitConfirmation(confirm, signed, "null");
+  expect(response.status).toBe(302);
+  const google = new URL(response.headers.get("Location")!);
+  expect(google.origin).toBe("https://accounts.google.com");
+  expect(google.searchParams.get("prompt")).toBe("select_account consent");
+  expect(google.searchParams.get("client_id")).toBe(clientId);
+  expect(google.searchParams.get("redirect_uri")).toBe(origin + "/auth/callback");
+  return { google, signed: getCookie(response, mcpCookie) };
+}
+
+async function finishOAuth(flow: Awaited<ReturnType<typeof startOAuth>>, overrides: JWTPayload = {}) {
+  const outbound = await mockGoogle(flow.google, overrides);
+  const params = new URLSearchParams({ code: "synthetic-code", state: flow.google.searchParams.get("state")! });
+  const response = await oauthRequest("/auth/callback?" + params, { headers: { Cookie: flow.signed } });
+  expect(outbound.mock.calls.some(([url]) => url === "https://oauth2.googleapis.com/token")).toBe(true);
+  expect(response.status).toBe(302);
+  expect(getCookie(response, sessionCookie)).toBe("");
+  const target = new URL(response.headers.get("Location")!);
+  expect(target.searchParams.get("state")).toBe(clientState);
+  expect(target.searchParams.get("iss")).toBe(origin);
+  return target;
+}
+
+function exchange(params: Record<string, string>, authorization?: string) {
+  const headers = authorization ? { Authorization: authorization } : undefined;
+  return oauthRequest("/oauth/token", { method: "POST", headers, body: new URLSearchParams(params) });
+}
+
+function oauthMcp(token: string, method = "tools/list", params?: object, config = oauthEnv) {
+  return oauthRequest("/mcp", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  }, config);
+}
+
+test("publishes OAuth discovery only on the configured HTTPS host when enabled", async () => {
+  for (const path of [metadata, metadata + "/mcp"]) {
+    expect(await (await oauthRequest(path)).json()).toMatchObject({
+      resource, authorization_servers: [origin], scopes_supported: ["karte.read"],
+    });
+  }
+  expect(await (await oauthRequest(serverMetadata)).json()).toEqual({
+    issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token",
+    registration_endpoint: origin + "/oauth/register", response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["karte.read"],
+    authorization_response_iss_parameter_supported: true,
+  });
+  const unauthorized = await oauthMcp("invalid");
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get("WWW-Authenticate")).toBe(`Bearer resource_metadata="${origin}${metadata}"`);
+  for (const override of [
+    { MCP_OAUTH: "off" }, { MCP_OAUTH_ALLOWED_EMAILS: " , " }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
+    { WEB_HOST: "other.example.test" },
+  ]) {
+    const config = { ...oauthEnv, ...override };
+    for (const [path, method] of oauthRoutes) {
+      const response = await oauthRequest(path, { method }, config);
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe("404 page not found\n");
+    }
+    const unauthorized = await oauthMcp("invalid", undefined, undefined, config);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("WWW-Authenticate")).toBe("Bearer");
+  }
+  expect((await oauthRequest("http://" + host + metadata)).status).toBe(404);
+  expect((await oauthRequest("/mcp")).status).toBe(405);
+  expect((await oauthRequest("/mcp", { method: "POST", headers: { Origin: origin } })).status).toBe(403);
+});
+
+test("keeps the workers.dev host disabled even when configured as WEB_HOST", async () => {
+  const workerHost = "karte.account.workers.dev";
+  const config = { ...oauthEnv, WEB_HOST: workerHost };
+  for (const [path, method] of oauthRoutes) {
+    expect((await oauthRequest("https://" + workerHost + path, { method }, config)).status).toBe(404);
+  }
+  const unauthorized = await oauthRequest("https://" + workerHost + "/mcp", { method: "POST" }, config);
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get("WWW-Authenticate")).toBe("Bearer");
+});
+
+test("uses the web login callback when MCP OAuth is off", async () => {
+  const config = { ...oauthEnv, MCP_OAUTH: "off", WEB_ALLOWED_DOMAINS: "example.test" };
+  const result = await complete({}, config);
+  expect(result.response.status).toBe(302);
+  expect(result.response.headers.get("Location")).toBe("/");
+  expect(result.cookie).toContain(sessionCookie + "=");
+});
+
+test("registers public clients despite requested secret authentication or extra metadata", async () => {
+  for (const method of [undefined, "none", "client_secret_post", "client_secret_basic"]) {
+    const response = await registerClient([redirectUri], {
+      token_endpoint_auth_method: method, grant_types: ["authorization_code"], extra: { ignored: true },
+    });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ token_endpoint_auth_method: "none" });
+  }
+  for (const extra of [
+    { token_endpoint_auth_method: "private_key_jwt" }, { grant_types: [] }, { grant_types: ["refresh_token"] },
+    { grant_types: ["authorization_code", "client_credentials"] },
+  ]) {
+    expect(await (await registerClient([redirectUri], extra)).json()).toEqual({ error: "invalid_client_metadata" });
+  }
+});
+
+test("limits registration and validates the registered redirect before authorization", async () => {
+  for (const uri of [
+    "https://chatgpt.com.evil.test/connector/oauth/id", "http://chatgpt.com/connector/oauth/id",
+    "https://chatgpt.com/connector/oauth/id?next=evil", "https://chatgpt.com/connector/oauth/../id",
+  ]) {
+    expect(await (await registerClient([uri])).json()).toEqual({ error: "invalid_redirect_uri" });
+  }
+  expect((await registerClient(Array(5).fill(redirectUri))).status).toBe(400);
+  expect((await registerClient([redirectUri], { client_name: "x".repeat(129) })).status).toBe(400);
+  expect((await registerClient([redirectUri], { unknown: "x".repeat(8192) })).status).toBe(400);
+  const params = await authParams(callbackUri);
+  for (const invalid of [{ client_id: "b".repeat(43) }, { redirect_uri: callbackUri + "-other" }]) {
+    const response = await authorize({ ...params, ...invalid });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Location")).toBeNull();
+  }
+  for (const invalid of [{ code_challenge_method: "" }, { code_challenge_method: "plain" }, { resource: origin }]) {
+    const response = await authorize({ ...params, ...invalid });
+    expect(response.status).toBe(302);
+    const target = new URL(response.headers.get("Location")!);
+    expect(target.href.split("?")[0]).toBe(callbackUri);
+    expect(Object.fromEntries(target.searchParams)).toEqual({ state: clientState, iss: origin, error: "invalid_request" });
+  }
+  await startOAuth(params);
+});
+
+test("accepts the default resource and supported scopes, and binds confirmation to the request", async () => {
+  const { resource: _resource, scope: _scope, ...params } = await authParams();
+  const first = await confirmation(params);
+  const second = await confirmation({ ...params, state: "other", scope: " karte.read  karte.read " });
+  await confirmation({ ...params, scope: "" });
+  const rejected = await authorize({ ...params, scope: "karte.read unknown" });
+  expect(new URL(rejected.headers.get("Location")!).searchParams.get("error")).toBe("invalid_scope");
+  for (const response of [
+    await submitConfirmation(first.confirm, ""),
+    await submitConfirmation(first.confirm, first.signed + "x"),
+    await submitConfirmation(first.confirm, second.signed),
+    await submitConfirmation(first.confirm, first.signed, "https://other.example.test"),
+  ]) {
+    expect(response.status).toBe(403);
+    expect(response.headers.get("Location")).toBeNull();
+  }
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
+  expect((await submitConfirmation(first.confirm, first.signed)).status).toBe(403);
+});
+
+test("binds the Google callback to the browser and requires an approved hosted email", async () => {
+  const params = await authParams();
+  const flow = await startOAuth(params);
+  const query = new URLSearchParams({ code: "synthetic-code", state: flow.google.searchParams.get("state")! });
+  expect((await oauthRequest("/auth/callback?" + query)).status).toBe(404);
+  for (const identity of [
+    { email: "other@example.test" }, { hd: "other.example.test" }, { email_verified: false },
+  ]) {
+    const target = await finishOAuth(flow, identity);
+    expect(target.href.split("?")[0]).toBe(redirectUri);
+    expect(target.searchParams.get("error")).toBe("access_denied");
+    expect(target.searchParams.has("code")).toBe(false);
+  }
+});
+
+test("exchanges a code once, rotates refresh tokens and enforces the MCP read grant", async () => {
+  const params = await authParams();
+  const target = await finishOAuth(await startOAuth(params));
+  expect(target.href.split("?")[0]).toBe(redirectUri);
+  const code = target.searchParams.get("code")!;
+  expect(code).toBeTruthy();
+  const grant = {
+    grant_type: "authorization_code", code, client_id: params.client_id, redirect_uri: redirectUri, code_verifier: verifier,
+  };
+  for (const invalid of [
+    { code_verifier: "b".repeat(43) }, { redirect_uri: callbackUri }, { client_id: "b".repeat(43) },
+  ]) {
+    expect(await (await exchange({ ...grant, ...invalid })).json()).toEqual({ error: "invalid_grant" });
+  }
+  expect(await (await exchange({ ...grant, resource: origin })).json()).toEqual({ error: "invalid_target" });
+  await db.DB.prepare("UPDATE oauth_grants SET code_expires = 0").run();
+  expect(await (await exchange(grant)).json()).toEqual({ error: "invalid_grant" });
+  await db.DB.prepare("UPDATE oauth_grants SET code_expires = unixepoch() + 60").run();
+  const { client_id, ...withoutClient } = grant;
+  const basic = "Basic " + btoa(client_id + ":");
+  for (const authorization of ["Basic " + btoa(client_id + ":secret"), "Basic /", "Bearer other"]) {
+    expect(await (await exchange(grant, authorization)).json()).toEqual({ error: "invalid_client" });
+  }
+  expect(await (await exchange({ ...grant, client_id: "b".repeat(43) }, basic)).json()).toEqual({ error: "invalid_client" });
+  expect(await (await exchange({ ...grant, client_secret: "secret" })).json()).toEqual({ error: "invalid_request" });
+  expect(await (await exchange({ ...grant, scope: "unknown" })).json()).toEqual({ error: "invalid_scope" });
+  const response = await exchange(withoutClient, basic);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  const issued = await response.json<{ access_token: string; refresh_token: string; expires_in: number }>();
+  expect(issued.expires_in).toBe(3600);
+  expect(await db.DB.prepare("SELECT code_hash, access_hash, refresh_hash FROM oauth_grants").first()).toEqual({
+    code_hash: await sha256(code), access_hash: await sha256(issued.access_token), refresh_hash: await sha256(issued.refresh_token),
+  });
+  const access = issued.access_token;
+  const listed = await (await oauthMcp(access)).json<{ result: { tools: { name: string }[] } }>();
+  expect(listed.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  for (const id of ["confidential", "restricted"]) {
+    await db.DB.batch([
+      db.DB.prepare(`INSERT INTO docs (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at,
+        sha256, md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+        VALUES (?1, 'content/' || ?1 || '.md', ?1, ?2, 'example', 'note', ?1, '[]', '2026-01-02', 'hash', 'md5', 100, 'synthetic',
+        ?2, '[]', '[]', 'example', 'note', '2026-01-02', 0)`).bind(id, "synthetic-" + id),
+      db.DB.prepare("INSERT INTO search_bodies VALUES (?, 'synthetic')").bind(id),
+    ]);
+  }
+  const search = await oauthMcp(access, "tools/call", {
+    name: "karte_search", arguments: { query: "synthetic", sensitivity: "restricted" },
+  });
+  const searchBody = await search.json<{ result: { content: { text: string }[] } }>();
+  expect(JSON.parse(searchBody.result.content[0].text).results.map((row: { doc_id: string }) => row.doc_id))
+    .toEqual(["confidential"]);
+  expect(await db.AUDIT.prepare("SELECT actor_id FROM audit_events WHERE operation = 'search'").first("actor_id"))
+    .toBe("user:" + email);
+  const write = await oauthMcp(access, "tools/call", {
+    name: "karte_write_note", arguments: { member_id: "KT-0001", slug: "test", content: "synthetic" },
+  });
+  expect(await write.json()).toMatchObject({ result: { isError: true } });
+  expect((await oauthMcp(access, undefined, undefined, { ...oauthEnv, MCP_OAUTH_ALLOWED_EMAILS: "other@example.test" })).status)
+    .toBe(401);
+  expect((await oauthMcp(issued.refresh_token)).status).toBe(401);
+
+  const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: issued.refresh_token };
+  expect(await (await exchange({ ...refresh, scope: "karte.read unknown" })).json()).toEqual({ error: "invalid_scope" });
+  const rotated = await exchange({ ...refresh, scope: "karte.read karte.read", client_secret: "" });
+  expect(rotated.status).toBe(200);
+  const replacement = await rotated.json<{ access_token: string; refresh_token: string }>();
+  expect(replacement.refresh_token).not.toBe(issued.refresh_token);
+  expect(await (await exchange(refresh)).json()).toEqual({ error: "invalid_grant" });
+  expect((await oauthMcp(access)).status).toBe(401);
+  expect((await oauthMcp(replacement.access_token)).status).toBe(200);
+  const replacementGrant = { ...refresh, refresh_token: replacement.refresh_token, scope: "" };
+  const next = await exchange(replacementGrant);
+  expect(next.status).toBe(200);
+  const latest = await next.json<{ access_token: string; refresh_token: string }>();
+  expect(await (await exchange({ ...grant, code_verifier: "b".repeat(43) })).json()).toEqual({ error: "invalid_grant" });
+  expect((await oauthMcp(latest.access_token)).status).toBe(200);
+  expect(await (await exchange(grant)).json()).toEqual({ error: "invalid_grant" });
+  expect((await oauthMcp(latest.access_token)).status).toBe(401);
+  expect(await (await exchange({ ...refresh, refresh_token: latest.refresh_token })).json())
+    .toEqual({ error: "invalid_grant" });
+
+  const fresh = await finishOAuth(await startOAuth(params));
+  const freshGrant = { ...grant, code: fresh.searchParams.get("code")! };
+  const attempts = await Promise.all([exchange(freshGrant), exchange(freshGrant)]);
+  expect(attempts.map(({ status }) => status).sort()).toEqual([200, 400]);
+  const concurrent = await attempts.find(({ status }) => status === 200)!.json<typeof latest>();
+  expect((await oauthMcp(concurrent.access_token)).status).toBe(401);
+  expect(await (await exchange({ ...refresh, refresh_token: concurrent.refresh_token })).json())
+    .toEqual({ error: "invalid_grant" });
+
+  const expiringCode = await finishOAuth(await startOAuth(params));
+  const expiring = await (await exchange({ ...grant, code: expiringCode.searchParams.get("code")! })).json<typeof latest>();
+  expect((await oauthMcp(expiring.access_token)).status).toBe(200);
+  await db.DB.prepare("UPDATE oauth_grants SET access_expires = 0, refresh_expires = 0").run();
+  expect((await oauthMcp(expiring.access_token)).status).toBe(401);
+  expect(await (await exchange({ ...refresh, refresh_token: expiring.refresh_token })).json())
+    .toEqual({ error: "invalid_grant" });
 });

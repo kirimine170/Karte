@@ -12,6 +12,8 @@ export interface Env {
   DRIVE_AUTH?: string;
   WEB_SESSION_SECRET?: string;
   WEB_HOST?: string;
+  MCP_OAUTH?: string;
+  MCP_OAUTH_ALLOWED_EMAILS?: string;
   WEB_ALLOWED_EMAILS?: string;
   WEB_ALLOWED_DOMAINS?: string;
 }
@@ -35,4 +37,27 @@ export function object(value: unknown): value is Record<string, unknown> {
 
 export function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string");
+}
+
+export async function requestText(request: Request, maxBytes = 1024 * 1024) {
+  const reader = request.body?.getReader();
+  const bytes = new Uint8Array(maxBytes);
+  let size = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (size + value.length > maxBytes) {
+          await reader.cancel();
+          throw new Error("body limit");
+        }
+        bytes.set(value, size);
+        size += value.length;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  return decode(bytes.subarray(0, size));
 }

@@ -48,6 +48,8 @@ test("replaces the D1 and Drive placeholders", (t) => {
     { "karte-docs": ids.KARTE_DOCS_D1_ID, "karte-audit": ids.KARTE_AUDIT_D1_ID },
   );
   assert.equal(config.vars.WEB_HOST, "");
+  assert.equal(config.vars.MCP_OAUTH, "off");
+  assert.equal(config.vars.MCP_OAUTH_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_DOMAINS, "");
   assert.equal(config.vars.DRIVE_ID, ids.KARTE_DRIVE_ID);
@@ -104,16 +106,22 @@ for (const domain of ["https://karte.example.com", "karte.example.com/mcp", "*.e
 test("normalizes the web allowlists", (t) => {
   const { result, output } = generate(t, template, {
     ...ids,
+    KARTE_MCP_OAUTH: "on",
+    KARTE_MCP_OAUTH_ALLOWED_EMAILS: " Owner@Example.COM , owner@example.com ",
     KARTE_WEB_ALLOWED_EMAILS: " Reader+Test@Example.COM , writer@example.org, reader+test@example.com ",
     KARTE_WEB_ALLOWED_DOMAINS: " EXAMPLE.COM , example.org ",
   });
   assert.equal(result.status, 0, result.stderr);
   const { vars } = JSON.parse(readFileSync(output, "utf8"));
+  assert.equal(vars.MCP_OAUTH, "on");
+  assert.equal(vars.MCP_OAUTH_ALLOWED_EMAILS, "owner@example.com");
   assert.equal(vars.WEB_ALLOWED_EMAILS, "reader+test@example.com,writer@example.org");
   assert.equal(vars.WEB_ALLOWED_DOMAINS, "example.com,example.org");
 });
 
 for (const [name, value] of [
+  ["KARTE_MCP_OAUTH", "true"],
+  ["KARTE_MCP_OAUTH_ALLOWED_EMAILS", "@example.com"],
   ["KARTE_WEB_ALLOWED_EMAILS", "@example.com"],
   ["KARTE_WEB_ALLOWED_EMAILS", "reader@example.com,"],
   ["KARTE_WEB_ALLOWED_EMAILS", "reader@example.com@other.example"],

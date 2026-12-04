@@ -21,6 +21,20 @@ Worker の書き込み引数は `member_id` です。Go 版の日報では `memb
 
 MCP と同じ Worker に置くことで，同じ D1 と検索を使い，今の CI でまとめて公開できます．設定は [Google ログインの手順](../../architecture/KARTE_WEB_GOOGLE_LOGIN.md) を参照してください．
 
+## ChatGPT からつなぐ
+
+GitHub の公開用環境 `karte-mcp-production` で `KARTE_MCP_OAUTH=on` と `KARTE_MCP_OAUTH_ALLOWED_EMAILS` を設定します。許可する Google Workspace のメールアドレスをカンマ区切りで指定してください。Google がメールアドレスと所属ドメインを確認できた人だけが、機密（`confidential`）までの文書を検索・閲覧できます。一覧が空なら接続は無効です。
+
+Worker を直接設定する場合は `MCP_OAUTH` と `MCP_OAUTH_ALLOWED_EMAILS` を使います。公開先は `KARTE_CUSTOM_DOMAIN=karte.hacksick.com`（Worker の `WEB_HOST`）です。ブラウザ版の `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`WEB_SESSION_SECRET` と、登録済みの `https://karte.hacksick.com/auth/callback` をそのまま使います。公開処理で `karte-docs` の D1 にマイグレーションが適用されます。
+
+ChatGPT の開発者モードでアプリを追加し、URL に `https://karte.hacksick.com/mcp` を入力して OAuth を選びます。
+
+接続を取り消すときは、許可一覧から対象のメールアドレスを外して再公開し、`karte-docs` の D1 で次の SQL を実行します。例のアドレスは対象のアドレスに置き換えてください。発行済みのコード、アクセストークン、更新トークンがまとめて無効になります。
+
+```sql
+DELETE FROM oauth_grants WHERE email = 'reader@example.test';
+```
+
 ## ローカルで試す
 
 Node.js の LTS を使い、このディレクトリで実行します。テストはローカルの D1 と偽の Drive を使います。
