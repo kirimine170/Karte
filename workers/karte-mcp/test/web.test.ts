@@ -639,7 +639,6 @@ test("exchanges a code once, rotates refresh tokens and enforces the MCP read gr
   expect(rotated.status).toBe(200);
   const replacement = await rotated.json<{ access_token: string; refresh_token: string }>();
   expect(replacement.refresh_token).not.toBe(issued.refresh_token);
-  expect(await (await exchange(refresh)).json()).toEqual({ error: "invalid_grant" });
   expect((await oauthMcp(access)).status).toBe(401);
   expect((await oauthMcp(replacement.access_token)).status).toBe(200);
   const replacementGrant = { ...refresh, refresh_token: replacement.refresh_token, scope: "" };
@@ -668,5 +667,38 @@ test("exchanges a code once, rotates refresh tokens and enforces the MCP read gr
   await db.DB.prepare("UPDATE oauth_grants SET access_expires = 0, refresh_expires = 0").run();
   expect((await oauthMcp(expiring.access_token)).status).toBe(401);
   expect(await (await exchange({ ...refresh, refresh_token: expiring.refresh_token })).json())
+    .toEqual({ error: "invalid_grant" });
+});
+
+test.each([false, true])("revokes a grant when a used refresh token is replayed (concurrent: %s)", async (concurrent) => {
+  const params = await authParams();
+  const target = await finishOAuth(await startOAuth(params));
+  const issued = await exchange({
+    grant_type: "authorization_code", code: target.searchParams.get("code")!,
+    client_id: params.client_id, redirect_uri: redirectUri, code_verifier: verifier,
+  });
+  expect(issued.status).toBe(200);
+  type Tokens = { access_token: string; refresh_token: string };
+  const original = await issued.json<Tokens>();
+  const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: original.refresh_token };
+  let rotated: Response;
+  let replay: Response;
+  if (concurrent) {
+    const attempts = await Promise.all([exchange(refresh), exchange(refresh)]);
+    [rotated, replay] = attempts.sort((a, b) => a.status - b.status);
+  } else {
+    rotated = await exchange(refresh);
+    expect(rotated.status).toBe(200);
+    const replacement = await rotated.clone().json<Tokens>();
+    expect(await (await exchange({ ...refresh, client_id: "b".repeat(43) })).json()).toEqual({ error: "invalid_grant" });
+    expect((await oauthMcp(replacement.access_token)).status).toBe(200);
+    replay = await exchange(refresh);
+  }
+  expect(rotated.status).toBe(200);
+  expect(replay.status).toBe(400);
+  expect(await replay.json()).toEqual({ error: "invalid_grant" });
+  const replacement = await rotated.json<Tokens>();
+  expect((await oauthMcp(replacement.access_token)).status).toBe(401);
+  expect(await (await exchange({ ...refresh, refresh_token: replacement.refresh_token })).json())
     .toEqual({ error: "invalid_grant" });
 });

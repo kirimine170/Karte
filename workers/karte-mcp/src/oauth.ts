@@ -229,9 +229,11 @@ async function token(request: Request, db: D1Database, config: Config) {
   const hash = await sha256(secret);
   const column = isCode ? "code_hash" : "refresh_hash";
   const expiry = isCode ? "code_expires" : "refresh_expires";
+  const usedRefresh = "id = (SELECT grant_id FROM oauth_used_refresh WHERE hash = ?3)";
   const binding = [client, config.resource, hash];
-  const match = `client_id = ? AND resource = ? AND ${column} = ?`;
-  const grant = await db.prepare(`SELECT email, redirect_uri, challenge FROM oauth_grants WHERE ${match}`)
+  const owner = "client_id = ?1 AND resource = ?2";
+  const grant = await db.prepare(`SELECT email, redirect_uri, challenge FROM oauth_grants
+    WHERE ${owner} AND (${column} = ?3 ${isCode ? "" : `OR ${usedRefresh}`})`)
     .bind(...binding).first<{ email: string; redirect_uri: string; challenge: string }>();
   if (!grant || !config.emails.has(grant.email)) return failure("invalid_grant");
   if (isCode) {
@@ -247,18 +249,29 @@ async function token(request: Request, db: D1Database, config: Config) {
   const refresh = random();
   const [accessHash, refreshHash] = await Promise.all([sha256(access), sha256(refresh)]);
   const now = seconds();
-  // The conditional update consumes the code or refresh token and issues its replacement atomically.
-  const update = await db.prepare(`UPDATE oauth_grants
-    SET code_used = 1, access_hash = ?, access_expires = ?, refresh_hash = ?, refresh_expires = ?
-    WHERE ${match} AND ${expiry} > ? ${isCode ? "AND code_used = 0" : ""}`)
-    .bind(accessHash, now + accessAge, refreshHash, now + refreshAge, ...binding, now).run();
+  const current = `${owner} AND ${column} = ?3 AND ${expiry} > ?4`;
+  const issue = db.prepare(`UPDATE oauth_grants
+    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8
+    WHERE ${current} ${isCode ? "AND code_used = 0" : ""}`)
+    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge);
+  const revoke = db.prepare(`UPDATE oauth_grants
+    SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
+    WHERE ${owner} AND ${isCode ? "code_hash = ?3 AND code_used = 1" : usedRefresh}`).bind(...binding);
+  let update;
+  if (isCode) {
+    update = await issue.run();
+    if (!update.meta.changes) await revoke.run();
+  } else {
+    // Check for replay before recording this rotation, all in the same transaction.
+    const [, , rotated] = await db.batch([
+      revoke,
+      db.prepare(`INSERT INTO oauth_used_refresh (hash, grant_id)
+        SELECT refresh_hash, id FROM oauth_grants WHERE ${current}`).bind(...binding, now),
+      issue,
+    ]);
+    update = rotated;
+  }
   if (!update.meta.changes) {
-    if (isCode) {
-      // Keep the code hash to revoke this grant, including any rotated tokens, on replay.
-      await db.prepare(`UPDATE oauth_grants
-        SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
-        WHERE ${match} AND code_used = 1`).bind(...binding).run();
-    }
     return failure("invalid_grant");
   }
   return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh, scope });
