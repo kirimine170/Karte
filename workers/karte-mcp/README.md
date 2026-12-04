@@ -52,6 +52,17 @@ node scripts/put-oauth-member.mjs reader@example.test --remove --apply
 
 読み取りの範囲には `agent:gemini:ktg-0001` の policy が使われます．書き込むには，同じ policy に `write` と `agents` プロジェクトを許可し，OAuth の同意で `karte.read karte.write` を要求します．書き込み時は `KTG-0001` を指定します．接続を取り消す場合は `DELETE FROM oauth_clients WHERE gemini_member_id = 'KTG-0001';` でそのクライアントと発行済みトークンを無効にできます．
 
+## Gemini CLI からつなぐ
+
+Gemini CLI の `mcpServers` に `httpUrl: "https://karte.hacksick.com/mcp"` と `Authorization: Bearer <Karteのトークン>` のヘッダーを設定します．KarteのトークンとGeminiのモデル認証情報は，それぞれローカルの認証情報として扱います．
+
+```sh
+node scripts/put-actor-policy.mjs agent:gemini:cli /path/to/read-only-grant.json --apply
+node scripts/issue-token.mjs agent:gemini:cli --member KTG-0001 --apply
+```
+
+Gemini CLIの固定トークンは `KTG-0001` のようなメンバーIDに結び付けて発行します．書き込みを許可する場合は，名簿への登録と `agents` プロジェクトへの書き込みを含むpolicyが必要です．モデルの無料枠を使う場合は，その認証方式のデータ利用条件も確認してください．
+
 ## MCP の通信
 
 `initialize` は `2025-11-25`，`2025-06-18`，`2025-03-26` に対応します．別のバージョンが提示された場合は `2025-11-25` を返すので，クライアントは対応していればそれを以降のリクエストに使います．
