@@ -28,8 +28,8 @@ async function authenticate(db: D1Database, authorization: string) {
   if (subtle.timingSafeEqual(encode(await sha256(secret)), encode(row.sha256))) return { agent, member: row.member_id };
 }
 
-function plain(status: number, message: string, headers?: Record<string, string>) {
-  return new Response(message + "\n", { status, headers: {
+function plain(status: number, message: string | null, headers?: Record<string, string>) {
+  return new Response(message === null ? null : message + "\n", { status, headers: {
     "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", ...headers,
   } });
 }
@@ -52,11 +52,17 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
 }
 
 async function post(request: Request, env: Env): Promise<Response> {
-  if (request.method !== "POST") return plain(405, "Method not allowed", { Allow: "POST" });
   try {
     const config = oauthConfig(env, request);
-    const unauthorized = () => plain(401, "Unauthorized", { "WWW-Authenticate": bearerChallenge(config) });
+    const unauthorized = () => plain(401, request.method === "HEAD" ? null : "Unauthorized", {
+      "WWW-Authenticate": bearerChallenge(config),
+    });
     const authorization = request.headers.get("Authorization") ?? "";
+    if (request.method !== "POST") {
+      // Some clients probe the endpoint for the OAuth challenge before issuing an MCP POST.
+      if (config && !authorization && (request.method === "GET" || request.method === "HEAD")) return unauthorized();
+      return plain(405, request.method === "HEAD" ? null : "Method not allowed", { Allow: "POST" });
+    }
     const user = config && await oauthIdentity(env.DB, config, authorization);
     const identity = user ?? await authenticate(env.DB, authorization);
     if (!identity) return unauthorized();

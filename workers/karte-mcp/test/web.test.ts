@@ -458,7 +458,16 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
   });
   const unauthorized = await oauthMcp("invalid");
   expect(unauthorized.status).toBe(401);
-  expect(unauthorized.headers.get("WWW-Authenticate")).toBe(`Bearer resource_metadata="${origin}${metadata}"`);
+  const challenge = `Bearer resource_metadata="${origin}${metadata}", scope="karte.read"`;
+  expect(unauthorized.headers.get("WWW-Authenticate")).toBe(challenge);
+  for (const method of ["GET", "HEAD"]) {
+    const probe = await oauthRequest("/mcp", { method, headers: { Origin: "https://gemini.google.com" } });
+    expect(probe.status).toBe(401);
+    expect(probe.headers.get("WWW-Authenticate")).toBe(challenge);
+    expect(probe.headers.get("Access-Control-Expose-Headers")).toBe("WWW-Authenticate");
+    if (method === "HEAD") expect(await probe.text()).toBe("");
+    expect((await oauthRequest("/mcp", { method, headers: { Authorization: "Bearer synthetic" } })).status).toBe(405);
+  }
   for (const override of [
     { MCP_OAUTH: "off" }, { MCP_OAUTH_ALLOWED_EMAILS: " , " }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
     { WEB_HOST: "other.example.test" },
@@ -474,7 +483,6 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
     expect(unauthorized.headers.get("WWW-Authenticate")).toBe("Bearer");
   }
   expect((await oauthRequest("http://" + host + metadata)).status).toBe(404);
-  expect((await oauthRequest("/mcp")).status).toBe(405);
   expect((await oauthRequest("/mcp", { method: "POST", headers: { Origin: origin } })).status).toBe(401);
 });
 
