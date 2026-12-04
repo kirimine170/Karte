@@ -33,7 +33,7 @@ export function oauthConfig(env: Env, request: Request, url = new URL(request.ur
 type Config = NonNullable<ReturnType<typeof oauthConfig>>;
 
 export const bearerChallenge = (config?: Config) =>
-  config ? `Bearer resource_metadata="${config.issuer}${resourcePath}"` : "Bearer";
+  config ? `Bearer resource_metadata="${config.issuer}${resourcePath}", scope="${readScope}"` : "Bearer";
 
 type Client = { redirect_uris: string; gemini_email: string | null; gemini_member_id: string | null; client_secret_sha256: string | null };
 
