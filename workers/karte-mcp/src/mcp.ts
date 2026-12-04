@@ -1,6 +1,7 @@
 import { read, search } from "./documents";
 import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
+import { geminiMemberPattern } from "./policy-schema.mjs";
 import { encode, now, object, requestText, sha256, type Env } from "./shared";
 import { tools, validateArguments } from "./tools";
 
@@ -22,7 +23,8 @@ async function authenticate(db: D1Database, authorization: string) {
   const agent = parts[1];
   const row = await db.prepare("SELECT sha256, revoked_at, member_id FROM agent_tokens WHERE agent = ?").bind(agent)
     .first<{ sha256: string; revoked_at: string | null; member_id: string | null }>();
-  if (!row || row.revoked_at !== null) return;
+  if (!row || row.revoked_at !== null ||
+      (agent.startsWith("agent:gemini:") && !geminiMemberPattern.test(row.member_id ?? ""))) return;
   const secret = Uint8Array.from(atob(token.replace(/-/g, "+").replace(/_/g, "/") + "="), char => char.charCodeAt(0));
   const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual(a: BufferSource, b: BufferSource): boolean };
   if (subtle.timingSafeEqual(encode(await sha256(secret)), encode(row.sha256))) return { agent, member: row.member_id };

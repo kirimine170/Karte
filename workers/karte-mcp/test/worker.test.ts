@@ -628,11 +628,10 @@ const writeReport = "karte_write_report";
 const writeNote = "karte_write_note";
 const report = { member_id: member, date: "2028-02-29", content: "# 合成日報\n\nREPORT_TEST_812\n", tags: [" 合成　資料 ", "Daily"] };
 
-async function writer(linked: string | null = member, overrides = {}) {
+async function writer(linked: string | null = member, overrides = {}, actor = linked === null ? "agent:grok:shared" : agent) {
   const grant = { sensitivity_ceiling: "internal", projects: ["*"], capabilities: ["read", "search", "write"], ...overrides };
   await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
-    .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
-  const actor = linked === null ? "agent:grok:shared" : agent;
+    .bind(JSON.stringify({ protocol_version: "1.0", actors: { [actor]: grant } })).run();
   if (linked === null) {
     await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'").bind(JSON.stringify(grokPolicy)).run();
   }
@@ -698,6 +697,35 @@ async function mockDrive(drive: FakeDrive) {
   vi.stubGlobal("fetch", fetcher);
   return fetcher;
 }
+
+test("requires a KTG assignment for Gemini CLI tokens and audits an authenticated note", async () => {
+  const actor = "agent:gemini:cli";
+  await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'").bind(JSON.stringify({
+    protocol_version: "1.0", actors: { [actor]: { sensitivity_ceiling: "internal", projects: ["agents"], capabilities: ["write"] } },
+  })).run();
+  const token = await issue(actor, null);
+  for (const invalid of [null, "KTM-0001"]) {
+    await env.DB.prepare("UPDATE agent_tokens SET member_id = ? WHERE agent = ?").bind(invalid, actor).run();
+    expect((await send(rpc("tools/list", {}), token)).status).toBe(401);
+  }
+  await env.DB.prepare("DELETE FROM agent_tokens WHERE agent = ?").bind(actor).run();
+  const ktg = "KTG-0001";
+  const call = await writer(ktg, {}, actor);
+  const drive = new FakeDrive();
+  await mockDrive(drive);
+  try {
+    const note = { member_id: ktg, slug: "gemini-cli-test", content: "Gemini CLI synthetic note" };
+    const path = "content/agents/KTG-0001/notes/gemini-cli-test.md";
+    expect(await call(writeNote, { ...note, member_id: member })).toMatchObject({
+      failed: true, value: { status: "denied", code: "member_mismatch" },
+    });
+    expect(await call(writeNote, note)).toMatchObject({ failed: false, value: { action: "created", relative_path: path } });
+    expect(await env.AUDIT.prepare("SELECT actor_id, member_id, self_declared, path FROM write_audit_events WHERE status = 'ok'").first())
+      .toEqual({ actor_id: actor, member_id: ktg, self_declared: 0, path });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("creates and indexes a report, audits its hash, and requires the current base for updates", async () => {
   const call = await writer();

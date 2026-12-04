@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { agentPattern } from "../src/policy-schema.mjs";
 
-export const validAgent = value => /^agent:(?:grok|muse|chatgpt)(?::[a-z0-9][a-z0-9_]{0,31})?$/.test(value ?? "");
+export const validAgent = value => agentPattern.test(value ?? "");
 export const quote = value => "'" + value.replaceAll("'", "''") + "'";
 
 export function execute(sql, option, usage) {

@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { execute, quote } from "./admin.mjs";
-import { geminiRedirectPattern } from "../src/policy-schema.mjs";
+import { geminiMemberPattern, geminiRedirectPattern } from "../src/policy-schema.mjs";
 
 const usage = "Usage: node scripts/register-gemini-oauth.mjs <Google email> <KTG-0001> <redirect URL> <credentials output path> --apply";
 const [, , email, member, redirect, output, option, ...extra] = process.argv;
-if (!/^[^\s@]+@[^\s@]+\.[^\s@]+(?![\s\S])/.test(email ?? "") || !/^KTG-[0-9]{4}(?![\s\S])/.test(member ?? "") ||
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+(?![\s\S])/.test(email ?? "") || !geminiMemberPattern.test(member ?? "") ||
     !geminiRedirectPattern.test(redirect ?? "") || !output || option !== "--apply" || extra.length) {
   console.error(usage);
   process.exit(1);

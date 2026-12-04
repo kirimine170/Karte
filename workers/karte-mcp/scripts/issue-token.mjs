@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 import { execute, quote, validAgent } from "./admin.mjs";
+import { geminiMemberPattern } from "../src/policy-schema.mjs";
 
 const usage = "Usage: node scripts/issue-token.mjs <agent> [--member KT-0004] [--apply]";
 let parsed;
@@ -14,7 +15,7 @@ try {
   process.exit(1);
 }
 const { positionals: [agent, ...extra], values: { member, apply } } = parsed;
-if (!validAgent(agent) || extra.length || (member !== undefined &&
+if (!validAgent(agent) || extra.length || (agent?.startsWith("agent:gemini:") && !geminiMemberPattern.test(member ?? "")) || (member !== undefined &&
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$(?![\s\S])/.test(member))) {
   console.error(usage);
   process.exit(1);
