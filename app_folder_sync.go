@@ -93,6 +93,30 @@ func (a *App) syncFolder(ctx context.Context, target foldersync.Target) error {
 	if err != nil {
 		return err
 	}
+	if all, listErr := foldersync.List(a.dataDir); listErr == nil {
+		// Only the first of two overlapping folders syncs, so the same Drive files are never mirrored twice.
+		var earlier []foldersync.Target
+		for _, other := range all {
+			if other.Name == target.Name {
+				break
+			}
+			if other.Enabled {
+				earlier = append(earlier, other)
+			}
+		}
+		overlap := foldersync.CheckOverlap(ctx, drive, target.FolderID, earlier)
+		var overlapErr *foldersync.OverlapError
+		if errors.As(overlap, &overlapErr) {
+			message := "同期を止めました：" + overlapErr.Error()
+			if saveErr := foldersync.SetError(a.dataDir, target.Name, message); saveErr != nil {
+				return errors.Join(overlapErr, saveErr)
+			}
+			return errors.New(message)
+		}
+		if overlap != nil {
+			return overlap
+		}
+	}
 	changed, err := foldersync.Sync(ctx, a.dataDir, target, account, drive)
 	if len(changed) > 0 {
 		a.emitEvent("file-changed", changed)

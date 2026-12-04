@@ -308,7 +308,7 @@ it('adds a shared folder and lets the user sync, pause, resume, and remove it', 
             folders = [{ name: 'team', folder_id: 'folder', enabled: true, conflicts: 0 }];
         }),
         SyncGoogleFolder: vi.fn(async () => {
-            folders = [{ ...folders[0], conflicts: 2, last_sync: '2026-12-01T09:00:00Z' }];
+            folders = [{ ...folders[0], conflicts: 2, conflict_files: ['a.md'], last_sync: '2026-12-01T09:00:00Z' }];
         }),
         SetGoogleFolderEnabled: vi.fn(async (_name: string, enabled: boolean) => {
             folders = [{ ...folders[0], enabled }];
@@ -330,6 +330,7 @@ it('adds a shared folder and lets the user sync, pause, resume, and remove it', 
     button('[aria-label="teamの今すぐ同期"]').click();
     await vi.waitFor(() => expect(list.textContent).toContain('競合 2件'));
     expect(api.SyncGoogleFolder).toHaveBeenCalledWith('team');
+    expect(list.textContent).toContain('競合したファイル：a.md ほか');
 
     button('[aria-label="teamの同期を止める"]').click();
     await vi.waitFor(() => expect(list.textContent).toContain('同期 オフ'));

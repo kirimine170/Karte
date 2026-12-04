@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"karte/internal/decisionlog"
@@ -138,5 +139,22 @@ func writeFixture(t *testing.T, root, relative, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGraphDoesNotAssignDocIDInSharedMirror(t *testing.T) {
+	s := testService(t)
+	s.EnsureDocID = func(content string) (string, string, error) {
+		return "---\ndoc_id: generated\n---\n" + content, "generated", nil
+	}
+	writeFixture(t, s.DataDir, "content/shared/team/note.md", "plain\n")
+	writeFixture(t, s.DataDir, "content/personal.md", "plain\n")
+	if _, err := s.GetGraphData(); err != nil {
+		t.Fatal(err)
+	}
+	shared, _ := os.ReadFile(filepath.Join(s.DataDir, "content/shared/team/note.md"))
+	personal, _ := os.ReadFile(filepath.Join(s.DataDir, "content/personal.md"))
+	if string(shared) != "plain\n" || !strings.Contains(string(personal), "doc_id: generated") {
+		t.Fatalf("shared=%q personal=%q", shared, personal)
 	}
 }

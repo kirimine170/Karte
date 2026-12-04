@@ -308,3 +308,26 @@ func (d *Drive) trash(ctx context.Context, file remoteFile, etag string) error {
 	_, _, err := d.request(ctx, http.MethodPatch, d.files+"/"+file.ID, url.Values{"fields": {"id"}}, bytes.NewBufferString(`{"trashed":true}`), "application/json", etag)
 	return err
 }
+
+// lineage lists a folder, its parents up to the root, and its shared drive.
+func (d *Drive) lineage(ctx context.Context, id string) ([]string, error) {
+	seen := map[string]bool{}
+	var chain []string
+	for current := id; current != "" && !seen[current] && len(chain) < 64; {
+		seen[current] = true
+		chain = append(chain, current)
+		file, _, err := d.metadata(ctx, current)
+		if err != nil {
+			return nil, err
+		}
+		if file.DriveID != "" && !seen[file.DriveID] {
+			seen[file.DriveID] = true
+			chain = append(chain, file.DriveID)
+		}
+		current = ""
+		if len(file.Parents) > 0 && file.Parents[0] != file.DriveID {
+			current = file.Parents[0]
+		}
+	}
+	return chain, nil
+}

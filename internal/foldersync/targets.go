@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,9 @@ type Target struct {
 	Enabled   bool       `json:"enabled"`
 	LastSync  *time.Time `json:"last_sync,omitempty"`
 	Conflicts int        `json:"conflicts"`
-	Error     string     `json:"error,omitempty"`
+	// ConflictFiles lists up to a few paths so the panel can say which files differ.
+	ConflictFiles []string `json:"conflict_files,omitempty"`
+	Error         string   `json:"error,omitempty"`
 }
 
 type baseline struct {
@@ -95,6 +98,13 @@ func Add(ctx context.Context, root, name, input, account string, drive *Drive) e
 	if _, err := drive.folder(ctx, id); err != nil {
 		return err
 	}
+	existing, err := List(root)
+	if err != nil {
+		return err
+	}
+	if err := CheckOverlap(ctx, drive, id, existing); err != nil {
+		return err
+	}
 	return editTargets(root, func(w *canonical.Writer, targets *[]Target) error {
 		for _, target := range *targets {
 			if strings.EqualFold(target.Name, name) || target.FolderID == id {
@@ -123,7 +133,7 @@ func Add(ctx context.Context, root, name, input, account string, drive *Drive) e
 		} else if errors.Is(err, os.ErrNotExist) && len(s.Files) != 0 {
 			return errors.New("前に同期したローカルのフォルダが見つかりません。別の名前を選んでください")
 		}
-		target.Conflicts = countConflicts(s)
+		target.Conflicts, target.ConflictFiles = countConflicts(s), conflictFiles(s)
 		if err := w.MkdirAll(mirrorPath(name), 0755); err != nil {
 			return err
 		}
@@ -203,6 +213,20 @@ func writeJSON(w *canonical.Writer, name string, value any) error {
 	return w.Write(name, raw, 0600)
 }
 
+func conflictFiles(s state) []string {
+	var names []string
+	for name, file := range s.Files {
+		if file.Conflict {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	if len(names) > 5 {
+		names = names[:5]
+	}
+	return names
+}
+
 func countConflicts(s state) int {
 	count := 0
 	for _, file := range s.Files {
@@ -212,3 +236,41 @@ func countConflicts(s state) int {
 	}
 	return count
 }
+
+// CheckOverlap refuses a folder that contains, or sits inside, another target.
+// Two targets over the same Drive files would mirror them twice and report false conflicts.
+func CheckOverlap(ctx context.Context, d *Drive, id string, others []Target) error {
+	if len(others) == 0 {
+		return nil
+	}
+	mine, err := d.lineage(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, other := range others {
+		if other.FolderID == id {
+			return &OverlapError{fmt.Sprintf("「%s」と同じフォルダです。別のフォルダを選んでください", other.Name)}
+		}
+		theirs, err := d.lineage(ctx, other.FolderID)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(mine, other.FolderID) || slices.Contains(theirs, id) {
+			return &OverlapError{fmt.Sprintf("「%s」と重なるフォルダです（片方がもう片方の中にあります）。重ならないフォルダを選ぶか、先に「%s」を一覧から外してください", other.Name, other.Name)}
+		}
+	}
+	return nil
+}
+
+// SetError records a message on a target without changing anything else.
+func SetError(root, name, message string) error {
+	return editTarget(root, name, func(target *Target) error {
+		target.Error = message
+		return nil
+	})
+}
+
+// OverlapError means the folder shares Drive files with another target.
+type OverlapError struct{ Message string }
+
+func (e *OverlapError) Error() string { return e.Message }

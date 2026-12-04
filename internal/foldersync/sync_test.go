@@ -3,6 +3,7 @@ package foldersync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -399,5 +400,63 @@ func TestFirstImportRetriesTransientError(t *testing.T) {
 	expectLocal(t, root, notePath, "first")
 	if f.failures != 0 {
 		t.Fatalf("unused failures: %d", f.failures)
+	}
+}
+
+func TestAddRefusesOverlappingFolders(t *testing.T) {
+	_, f, drive, _ := fixture(t)
+	ctx := context.Background()
+	f.put("solo", "Solo", folderMIME, "", "", "1")
+	root := t.TempDir()
+	add := func(name, id string) error {
+		return Add(ctx, root, name, "https://drive.google.com/drive/folders/"+id, "account", drive)
+	}
+	if err := add("child", "agents"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"agents", "root", "notes"} {
+		var overlap *OverlapError
+		if err := add("other-"+id, id); !errors.As(err, &overlap) {
+			t.Fatalf("%s was accepted or failed differently: %v", id, err)
+		}
+	}
+	if err := add("separate", "solo"); err != nil {
+		t.Fatalf("a separate folder must be allowed: %v", err)
+	}
+	targets, err := List(root)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("targets = %+v, %v", targets, err)
+	}
+}
+
+func TestDocsFlattenedFrontMatterIsNotApplied(t *testing.T) {
+	root, f, drive, target := fixture(t)
+	ctx := context.Background()
+	good := "---\ndoc_id: note-1\ntitle: a\n---\nbody\n"
+	f.put("note", "a.md", "text/markdown", "notes", good, "1")
+	if _, err := Sync(ctx, root, target, "account", drive); err != nil {
+		t.Fatal(err)
+	}
+	f.put("note", "a.md", "text/markdown", "notes", "--- doc_id: note-1 title: a --- body\nline from Docs\n", "2")
+	changed, err := Sync(ctx, root, target, "account", drive)
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	expectLocal(t, root, notePath, good)
+	targets, err := List(root)
+	if err != nil || targets[0].Conflicts != 1 || len(targets[0].ConflictFiles) != 1 || f.writes != 0 {
+		t.Fatalf("not flagged: %+v, %v", targets, err)
+	}
+	archive := filepath.Join(configDir, "conflicts", "team", canonical.Hash([]byte("agents/KT-0004/notes/a.md")), canonical.Hash([]byte("--- doc_id: note-1 title: a --- body\nline from Docs\n")), "a.md")
+	expectLocal(t, root, archive, "--- doc_id: note-1 title: a --- body\nline from Docs\n")
+
+	healthy := "---\ndoc_id: note-1\ntitle: a\n---\nbody\nfrom Drive\n"
+	f.put("note", "a.md", "text/markdown", "notes", healthy, "3")
+	if _, err := Sync(ctx, root, targets[0], "account", drive); err != nil {
+		t.Fatal(err)
+	}
+	expectLocal(t, root, notePath, healthy)
+	if targets, _ = List(root); targets[0].Conflicts != 0 {
+		t.Fatalf("flag stayed after a healthy edit: %+v", targets)
 	}
 }

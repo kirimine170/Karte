@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 	"karte/internal/canonical"
+	fm "karte/internal/frontmatter"
 )
 
 type tree struct {
@@ -128,7 +129,7 @@ func Sync(ctx context.Context, root string, target Target, account string, d *Dr
 		if saved.Account != account || saved.FolderID != target.FolderID || !saved.Enabled {
 			return errors.New("同期中に共有フォルダの設定が変わりました")
 		}
-		saved.LastSync, saved.Conflicts, saved.Error = target.LastSync, target.Conflicts, target.Error
+		saved.LastSync, saved.Conflicts, saved.ConflictFiles, saved.Error = target.LastSync, target.Conflicts, target.ConflictFiles, target.Error
 		return nil
 	})
 	return changed, errors.Join(err, saveErr)
@@ -210,7 +211,7 @@ func syncTarget(ctx context.Context, root string, target *Target, d *Drive) ([]s
 			changed = append(changed, path.Join(mirrorPath(target.Name), name))
 		}
 	}
-	target.Conflicts = countConflicts(s)
+	target.Conflicts, target.ConflictFiles = countConflicts(s), conflictFiles(s)
 	saveErr := canonical.WithWriter(root, func(w *canonical.Writer) error {
 		return writeJSON(w, statePath(target.Name), s)
 	})
@@ -339,6 +340,16 @@ func (t *tree) reconcile(ctx context.Context, d *Drive, root, slug, name string,
 		if err := loadRemote(); err != nil {
 			return old, false, err
 		}
+		if localExists && lostFrontMatter(name, local, remote) {
+			// An editor such as Google Docs can flatten the header. Keep the local file
+			// and the Drive copy side by side instead of replacing a good header.
+			copyDir := path.Join(configDir, "conflicts", slug, canonical.Hash([]byte(name)), remoteHash)
+			err := canonical.WithWriter(root, func(w *canonical.Writer) error {
+				return w.Write(path.Join(copyDir, path.Base(name)), remote, 0600)
+			})
+			old.Conflict = true
+			return old, false, err
+		}
 		var expected *string
 		if localExists {
 			expected = &localHash
@@ -387,4 +398,19 @@ func freeName(ctx context.Context, d *Drive, parent remoteFile, name string) err
 		}
 		return nil
 	})
+}
+
+// lostFrontMatter reports a Markdown file whose header was broken or replaced on the Drive side.
+// Google Docs can flatten the header into one paragraph when it saves a .md file.
+func lostFrontMatter(name string, local, remote []byte) bool {
+	lower := strings.ToLower(name)
+	if !strings.HasSuffix(lower, ".md") && !strings.HasSuffix(lower, ".markdown") {
+		return false
+	}
+	before, _ := fm.ParseFrontMatter(string(local))
+	if before == nil {
+		return false
+	}
+	after, _ := fm.ParseFrontMatter(string(remote))
+	return after == nil || (before.DocID != "" && after.DocID != before.DocID)
 }
