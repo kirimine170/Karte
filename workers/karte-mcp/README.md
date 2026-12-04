@@ -27,7 +27,22 @@ GitHub の公開用環境 `karte-mcp-production` で `KARTE_MCP_OAUTH=on` と `K
 
 Worker を直接設定する場合は `MCP_OAUTH` と `MCP_OAUTH_ALLOWED_EMAILS` を使います。公開先は `KARTE_CUSTOM_DOMAIN=karte.hacksick.com`（Worker の `WEB_HOST`）です。ブラウザ版の `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`WEB_SESSION_SECRET` と、登録済みの `https://karte.hacksick.com/auth/callback` をそのまま使います。公開処理で `karte-docs` の D1 にマイグレーションが適用されます。
 
-ChatGPT の開発者モードでアプリを追加し、URL に `https://karte.hacksick.com/mcp` を入力して OAuth を選びます。
+ChatGPT の開発者モードでアプリを追加し、URL に `https://karte.hacksick.com/mcp` を入力して OAuth を選びます。公開のクライアント登録は Worker 全体で毎分60件までです。制限に達すると `429` と `Retry-After` が返ります。
+
+OAuth 接続で日報やメモを書けるようにする場合は，先に名簿のメンバー ID を，Google が確認したメールアドレスに結びます．接続時に `karte.write` を指定して，再度同意すると書き込みが有効になります．変更した割り当てを使う場合も再認可します．
+
+```sh
+node scripts/put-oauth-member.mjs reader@example.test KT-0001 --apply
+node scripts/put-oauth-member.mjs reader@example.test --remove --apply
+```
+
+`--remove` で既存トークンの書き込み権限を取り消せます．書き込み時の `member_id` は割り当てた ID と一致させます．名簿は `KT-0001` と `KTM-0001` の形式に対応します．Muse の固定トークンで使うメンバー ID は，トークン発行時の `--member` で指定します．
+
+## MCP の通信
+
+`initialize` は `2025-11-25`，`2025-06-18`，`2025-03-26` に対応します．別のバージョンが提示された場合は `2025-11-25` を返すので，クライアントは対応していればそれを以降のリクエストに使います．
+
+ブラウザー経由の `/mcp` は同一オリジンと `https://chatgpt.com`，`https://muse.ai`，`https://agent.meta.ai` を許可します．リクエストの認証には Bearer トークンが必要です．Cloudflare の本番設定では `karte.hacksick.com` の `POST /mcp` と `OPTIONS /mcp` に限定して Browser Integrity Check を無効にしています．
 
 接続を取り消すときは、許可一覧から対象のメールアドレスを外して再公開し、`karte-docs` の D1 で次の SQL を実行します。例のアドレスは対象のアドレスに置き換えてください。発行済みのコード、アクセストークン、更新トークンがまとめて無効になります。
 
@@ -51,6 +66,8 @@ npx wrangler dev
 初期 policy ではすべての agent を拒否します。合成 policy の SQL は `node scripts/put-policy.mjs test/fixtures/workspace/.mdsys/context/v1/policy.json` で作れます。名簿の SQL は `node scripts/put-members.mjs KT-0001 KT-0002` で作れます。発行、取り消し、policy と名簿の設定スクリプトは既定で SQL を表示します。ローカルで使う場合は、表示された SQL を `npx wrangler d1 execute DB --local --command '<SQL>'` に渡します。
 
 `node scripts/issue-token.mjs agent:grok:synthetic` はトークンを一度表示し、SQL にはハッシュだけを含めます。再発行すると以前のトークンは使えなくなります。`node scripts/revoke-token.mjs agent:grok:synthetic` は取り消しの SQL を出します。`--apply` を付けると設定済みのリモート D1 に SQL を適用します。
+
+一つのアクターの権限を追加・更新する場合は，`node scripts/put-actor-policy.mjs agent:muse:smoke grant.json --apply` を使います．`grant.json` にはそのアクターの設定だけを入れます．たとえば `{"sensitivity_ceiling":"public","projects":["other"],"capabilities":["search","read"]}` です．同じポリシーのほかのアクターや設定を保持します．
 
 同期の続きや失敗は `DB` で確認できます。
 

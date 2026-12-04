@@ -26,9 +26,7 @@ export async function sha256(value: string | BufferSource) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-export const lower = (value: string) => value.replace(/Σ/g, "σ").replace(/İ/g, "i").toLowerCase();
-export const normalize = (value: string) => lower(trim(value));
+export { lower, normalize, trim } from "./text-normalization.mjs";
 export const now = () => new Date().toISOString();
 
 export function object(value: unknown): value is Record<string, unknown> {

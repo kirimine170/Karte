@@ -1,9 +1,9 @@
 import { object, trim } from "./shared";
+import { memberPattern } from "./policy-schema.mjs";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
 export const bodyLimit = 256 * 1024;
-const memberPattern = "^KT-[0-9]{4}$";
 const writeFields: Record<string, Field> = {
   member_id: { type: "string", pattern: memberPattern, description: "Member ID. Must match the token if it is linked to a member." },
   title: { type: "string" },

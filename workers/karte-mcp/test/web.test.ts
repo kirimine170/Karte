@@ -390,7 +390,9 @@ async function confirmation(params: Record<string, string>) {
   expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   const html = await response.text();
-  expect(html).toContain("ChatGPT から Karte を読めるようにします。続けるには Google でログインしてください。");
+  expect(html).toContain(params.scope?.includes("karte.write")
+    ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
+    : "ChatGPT に Karte の読み取りを許可します");
   expect(html).toContain(`method="post" action="${startPath}"`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
@@ -450,7 +452,7 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
     issuer: origin, authorization_endpoint: origin + "/oauth/authorize", token_endpoint: origin + "/oauth/token",
     registration_endpoint: origin + "/oauth/register", response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["karte.read"],
+    token_endpoint_auth_methods_supported: ["none"], scopes_supported: ["karte.read", "karte.write"],
     authorization_response_iss_parameter_supported: true,
   });
   const unauthorized = await oauthMcp("invalid");
@@ -472,7 +474,7 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
   }
   expect((await oauthRequest("http://" + host + metadata)).status).toBe(404);
   expect((await oauthRequest("/mcp")).status).toBe(405);
-  expect((await oauthRequest("/mcp", { method: "POST", headers: { Origin: origin } })).status).toBe(403);
+  expect((await oauthRequest("/mcp", { method: "POST", headers: { Origin: origin } })).status).toBe(401);
 });
 
 test("keeps the workers.dev host disabled even when configured as WEB_HOST", async () => {
@@ -510,6 +512,17 @@ test("registers public clients despite requested secret authentication or extra 
   }
 });
 
+test("registration is rate-limited and recovers in a later window", async () => {
+  await db.DB.prepare("INSERT INTO oauth_registration_limit VALUES (1, unixepoch() / 60 + 1, 60)").run();
+  const throttled = await registerClient();
+  expect(throttled.status).toBe(429);
+  expect(Number(throttled.headers.get("Retry-After"))).toBeGreaterThan(0);
+  expect(await db.DB.prepare("SELECT count(*) AS total FROM oauth_clients").first("total")).toBe(0);
+  await db.DB.prepare("UPDATE oauth_registration_limit SET window = unixepoch() / 60 - 1").run();
+  expect((await registerClient()).status).toBe(201);
+  expect(await db.DB.prepare("SELECT registrations FROM oauth_registration_limit").first("registrations")).toBe(1);
+});
+
 test("limits registration and validates the registered redirect before authorization", async () => {
   for (const uri of [
     "https://chatgpt.com.evil.test/connector/oauth/id", "http://chatgpt.com/connector/oauth/id",
@@ -534,6 +547,36 @@ test("limits registration and validates the registered redirect before authoriza
     expect(Object.fromEntries(target.searchParams)).toEqual({ state: clientState, iss: origin, error: "invalid_request" });
   }
   await startOAuth(params);
+});
+
+test("OAuth write consent is linked to one member and is revoked when the link changes", async () => {
+  const params = { ...await authParams(), scope: "karte.read karte.write" };
+  const unmapped = await finishOAuth(await startOAuth(params));
+  expect(unmapped.searchParams.get("error")).toBe("access_denied");
+  await db.DB.prepare("INSERT INTO oauth_write_members VALUES (?, 'KTM-0001')").bind(email).run();
+  const target = await finishOAuth(await startOAuth(params));
+  const code = target.searchParams.get("code")!;
+  expect(code).toBeTruthy();
+  const response = await exchange({
+    grant_type: "authorization_code", code, client_id: params.client_id, redirect_uri: redirectUri, code_verifier: verifier,
+  });
+  expect(response.status).toBe(200);
+  const issued = await response.json<{ access_token: string; refresh_token: string; scope: string }>();
+  expect(issued.scope).toBe("karte.read karte.write");
+  const listed = await (await oauthMcp(issued.access_token)).json<{ result: { tools: { name: string }[] } }>();
+  expect(listed.result.tools.map(tool => tool.name)).toContain("karte_write_note");
+  const mismatch = await oauthMcp(issued.access_token, "tools/call", {
+    name: "karte_write_note", arguments: { member_id: "KT-0001", slug: "test", content: "synthetic" },
+  });
+  expect(await mismatch.text()).toContain("member_mismatch");
+  await db.DB.prepare("UPDATE oauth_write_members SET member_id = 'KT-0001' WHERE email = ?").bind(email).run();
+  const downgraded = await (await oauthMcp(issued.access_token)).json<{ result: { tools: { name: string }[] } }>();
+  expect(downgraded.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: issued.refresh_token };
+  const refreshed = await exchange(refresh);
+  expect(refreshed.status).toBe(200);
+  expect(await refreshed.json()).toMatchObject({ scope: "karte.read" });
+  expect(await db.DB.prepare("SELECT write_member FROM oauth_grants").first("write_member")).toBeNull();
 });
 
 test("accepts the default resource and supported scopes, and binds confirmation to the request", async () => {

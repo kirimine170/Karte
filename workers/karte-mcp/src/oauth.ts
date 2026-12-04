@@ -8,7 +8,11 @@ const authorizePath = "/oauth/authorize";
 const startPath = authorizePath + "/start";
 const tokenPath = "/oauth/token";
 const registerPath = "/oauth/register";
-const scope = "karte.read";
+const readScope = "karte.read";
+const writeScope = "karte.write";
+const scopes = [readScope, writeScope];
+const registrationLimit = 60;
+const registrationWindow = 60;
 const grantTypes = ["authorization_code", "refresh_token"];
 const redirects = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)$/;
 const secretPattern = /^[\w-]{43}$/;
@@ -34,10 +38,11 @@ export async function oauthIdentity(db: D1Database, config: Config, authorizatio
   const token = /^Bearer (kmo_[\w-]{43})$/i.exec(authorization)?.[1];
   if (!token?.startsWith("kmo_")) return;
   const hash = await sha256(token);
-  const row = await db.prepare(`SELECT email FROM oauth_grants
-    WHERE access_hash = ? AND access_expires > ? AND resource = ?`)
-    .bind(hash, seconds(), config.resource).first<{ email: string }>();
-  if (row && config.emails.has(row.email)) return { agent: "user:" + row.email, member: null };
+  const row = await db.prepare(`SELECT g.email, m.member_id AS member
+    FROM oauth_grants g LEFT JOIN oauth_write_members m ON m.email = g.email AND m.member_id = g.write_member
+    WHERE g.access_hash = ? AND g.access_expires > ? AND g.resource = ?`)
+    .bind(hash, seconds(), config.resource).first<{ email: string; member: string | null }>();
+  if (row && config.emails.has(row.email)) return { agent: "user:" + row.email, member: row.member };
 }
 
 function json(data: object, status = 200) {
@@ -60,7 +65,7 @@ function redirect(location: string, value?: string) {
   return new Response(null, { status: 302, headers });
 }
 
-type Pending = { client: string; redirectUri: string; state: string | null; challenge: string; resource: string };
+type Pending = { client: string; redirectUri: string; state: string | null; challenge: string; resource: string; write: boolean };
 
 function authorizationResponse(config: Config, uri: string, state: string | null, result: Record<string, string>, value?: string) {
   const target = new URL(uri);
@@ -94,6 +99,16 @@ async function register(request: Request, db: D1Database) {
   if (!strings(grants) || !grants.includes("authorization_code") ||
       grants.some(grant => !grantTypes.includes(grant)) ||
       !strings(responses) || responses.length !== 1 || responses[0] !== "code") return failure("invalid_client_metadata");
+  const now = seconds();
+  const window = Math.floor(now / registrationWindow);
+  const slot = await db.prepare(`INSERT INTO oauth_registration_limit VALUES (1, ?1, 1)
+    ON CONFLICT(id) DO UPDATE SET window = excluded.window,
+      registrations = CASE WHEN window = excluded.window THEN registrations + 1 ELSE 1 END
+    WHERE window < excluded.window OR (window = excluded.window AND registrations < ?2)
+    RETURNING registrations`).bind(window, registrationLimit).first<number>("registrations");
+  if (slot === null) return Response.json({ error: "temporarily_unavailable" }, { status: 429, headers: {
+    ...noStore, "Retry-After": String(registrationWindow - now % registrationWindow),
+  } });
   const client = random();
   await db.prepare("INSERT INTO oauth_clients VALUES (?, ?)").bind(client, JSON.stringify(uris)).run();
   return json({
@@ -107,8 +122,10 @@ function validParams(params: URLSearchParams) {
   return keys.length === new Set(keys).size;
 }
 
-function validScope(value: string | null) {
-  return value === null || value.split(" ").every(item => !item || item === scope);
+function requestedScopes(value: string | null) {
+  const requested = new Set((value ?? "").split(" ").filter(Boolean));
+  if ([...requested].some(item => !scopes.includes(item))) return;
+  return { write: requested.has(writeScope) };
 }
 
 async function form(request: Request) {
@@ -136,8 +153,9 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   const challenge = params.get("code_challenge") ?? "";
   if ((params.get("resource") ?? config.resource) !== config.resource || params.get("code_challenge_method") !== "S256" ||
       !/^[\w-]{42}[AEIMQUYcgkosw048]$/.test(challenge)) return error("invalid_request");
-  if (!validScope(params.get("scope"))) return error("invalid_scope");
-  const pending: Pending = { client, redirectUri: uri, state, challenge, resource: config.resource };
+  const requested = requestedScopes(params.get("scope"));
+  if (!requested) return error("invalid_scope");
+  const pending: Pending = { client, redirectUri: uri, state, challenge, resource: config.resource, write: requested.write };
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
   return new Response(`<!doctype html>
@@ -146,7 +164,9 @@ async function authorize(url: URL, db: D1Database, config: Config) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karte への接続</title>
 <main>
-  <p>ChatGPT から Karte を読めるようにします。続けるには Google でログインしてください。</p>
+  <p>${pending.write
+    ? "ChatGPT に Karte の読み取りと，このGoogleアカウントに割り当てられたメンバーとして日報・メモを書くことを許可します．"
+    : "ChatGPT に Karte の読み取りを許可します．"}続けるには Google でログインしてください．</p>
   <form method="post" action="${startPath}">
     <input type="hidden" name="confirm" value="${confirm}">
     <button type="submit">Google でログイン</button>
@@ -188,11 +208,15 @@ export async function oauthCallback(request: Request, env: Env, url: URL) {
   // The Google code can only be exchanged once. This code is independently bound to the MCP client.
   const code = random();
   try {
+    const member = pending.write
+      ? await env.DB.prepare("SELECT member_id FROM oauth_write_members WHERE email = ?").bind(identity.email).first<string>("member_id")
+      : null;
+    if (pending.write && !member) return finish({ error: "access_denied" });
     await env.DB.prepare(`INSERT INTO oauth_grants
-      (client_id, email, resource, redirect_uri, challenge, code_hash, code_expires)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      (client_id, email, resource, redirect_uri, challenge, code_hash, code_expires, write_member)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(pending.client, identity.email, config.resource, pending.redirectUri, pending.challenge,
-        await sha256(code), seconds() + 300).run();
+        await sha256(code), seconds() + 300, member).run();
   } catch {
     return finish({ error: "server_error" });
   }
@@ -223,7 +247,8 @@ async function token(request: Request, db: D1Database, config: Config) {
   const type = params.get("grant_type");
   const isCode = type === "authorization_code";
   if (!isCode && type !== "refresh_token") return failure("unsupported_grant_type");
-  if (!validScope(params.get("scope"))) return failure("invalid_scope");
+  const requested = requestedScopes(params.get("scope"));
+  if (!requested) return failure("invalid_scope");
   const secret = params.get(isCode ? "code" : "refresh_token") ?? "";
   if (!secretPattern.test(secret)) return failure("invalid_grant");
   const hash = await sha256(secret);
@@ -232,10 +257,14 @@ async function token(request: Request, db: D1Database, config: Config) {
   const usedRefresh = "id = (SELECT grant_id FROM oauth_used_refresh WHERE hash = ?3)";
   const binding = [client, config.resource, hash];
   const owner = "client_id = ?1 AND resource = ?2";
-  const grant = await db.prepare(`SELECT email, redirect_uri, challenge FROM oauth_grants
+  const grant = await db.prepare(`SELECT email, redirect_uri, challenge,
+      (SELECT member_id FROM oauth_write_members WHERE email = oauth_grants.email AND member_id = write_member) AS member
+    FROM oauth_grants
     WHERE ${owner} AND (${column} = ?3 ${isCode ? "" : `OR ${usedRefresh}`})`)
-    .bind(...binding).first<{ email: string; redirect_uri: string; challenge: string }>();
+    .bind(...binding).first<{ email: string; redirect_uri: string; challenge: string; member: string | null }>();
   if (!grant || !config.emails.has(grant.email)) return failure("invalid_grant");
+  if (requested.write && !grant.member) return failure("invalid_scope");
+  const member = params.has("scope") && !requested.write ? null : grant.member;
   if (isCode) {
     const verifier = params.get("code_verifier") ?? "";
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || params.get("redirect_uri") !== grant.redirect_uri) {
@@ -251,9 +280,9 @@ async function token(request: Request, db: D1Database, config: Config) {
   const now = seconds();
   const current = `${owner} AND ${column} = ?3 AND ${expiry} > ?4`;
   const issue = db.prepare(`UPDATE oauth_grants
-    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8
+    SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8, write_member = ?9
     WHERE ${current} ${isCode ? "AND code_used = 0" : ""}`)
-    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge);
+    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge, member);
   const revoke = db.prepare(`UPDATE oauth_grants
     SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
     WHERE ${owner} AND ${isCode ? "code_hash = ?3 AND code_used = 1" : usedRefresh}`).bind(...binding);
@@ -274,7 +303,8 @@ async function token(request: Request, db: D1Database, config: Config) {
   if (!update.meta.changes) {
     return failure("invalid_grant");
   }
-  return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh, scope });
+  return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh,
+    scope: member ? scopes.join(" ") : readScope });
 }
 
 export async function oauth(request: Request, env: Env, url: URL) {
@@ -299,12 +329,12 @@ export async function oauth(request: Request, env: Env, url: URL) {
       token_endpoint_auth_methods_supported: ["none"],
       response_types_supported: ["code"],
       grant_types_supported: grantTypes,
-      scopes_supported: [scope],
+      scopes_supported: scopes,
       authorization_response_iss_parameter_supported: true,
     });
     return json({
       resource: config.resource, authorization_servers: [config.issuer],
-      scopes_supported: [scope], bearer_methods_supported: ["header"],
+      scopes_supported: [readScope], bearer_methods_supported: ["header"],
     });
   } catch {
     return get || path === startPath ? browserError(500) : json({ error: "server_error" }, 500);

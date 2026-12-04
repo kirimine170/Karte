@@ -6,10 +6,12 @@ import { tools, validateArguments } from "./tools";
 
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
-const currentVersion = "2025-06-18";
-const earlierVersion = "2025-03-26";
+const currentVersion = "2025-11-25";
+const supportedVersions = new Set([currentVersion, "2025-06-18", "2025-03-26"]);
+const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai"]);
 
 const oauthGrant: Grant = { sensitivity_ceiling: "confidential", projects: ["*"], capabilities: ["search", "read"] };
+const oauthWriteGrant: Grant = { ...oauthGrant, capabilities: ["search", "read", "write"] };
 
 async function authenticate(db: D1Database, authorization: string) {
   // The final character must have zero padding bits for a canonical 32-byte token.
@@ -33,8 +35,23 @@ function plain(status: number, message: string, headers?: Record<string, string>
 }
 
 export async function mcp(request: Request, env: Env): Promise<Response> {
-  if (new URL(request.url).pathname !== "/mcp") return plain(404, "404 page not found");
-  if (request.headers.has("Origin")) return plain(403, "Origin is not allowed");
+  const url = new URL(request.url);
+  if (url.pathname !== "/mcp") return plain(404, "404 page not found");
+  const origin = request.headers.get("Origin");
+  if (origin === null) return post(request, env);
+  if (origin !== url.origin && !browserOrigins.has(origin)) return plain(403, "Origin is not allowed");
+  const response = request.method === "OPTIONS"
+    ? new Response(null, { status: 204, headers: {
+      "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
+    } })
+    : await post(request, env);
+  response.headers.set("Access-Control-Allow-Origin", origin);
+  response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+  response.headers.append("Vary", "Origin");
+  return response;
+}
+
+async function post(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") return plain(405, "Method not allowed", { Allow: "POST" });
   try {
     const config = oauthConfig(env, request);
@@ -45,12 +62,9 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
     if (!identity) return unauthorized();
     const { agent, member } = identity;
     const raw = user ? null : await env.DB.prepare("SELECT value FROM config WHERE key = 'policy'").first<string>("value");
-    const grant = user ? oauthGrant : raw ? actorGrant(JSON.parse(raw), agent) : undefined;
+    const grant = user ? (user.member ? oauthWriteGrant : oauthGrant) : raw ? actorGrant(JSON.parse(raw), agent) : undefined;
     if (!grant) return unauthorized();
     const version = request.headers.get("MCP-Protocol-Version");
-    if (version && version !== currentVersion && version !== earlierVersion) {
-      return plain(400, "Unsupported MCP protocol version");
-    }
     const media = request.headers.get("Content-Type") ?? "";
     if (!/^application\/json\s*(?:;\s*[\w!#$%&'*+.^`|~-]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w!#$%&'*+.^`|~-]+)\s*)*;?$/i.test(media)) {
       return plain(415, "Expected application/json");
@@ -61,13 +75,13 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
     } catch {
       return plain(400, "Invalid request body");
     }
-    return await dispatch(input, env, agent, member, grant);
+    return await dispatch(input, env, agent, member, grant, version);
   } catch {
     return plain(500, "MCP processing failed");
   }
 }
 
-async function dispatch(input: string, env: Env, agent: string, member: string | null, grant: Grant) {
+async function dispatch(input: string, env: Env, agent: string, member: string | null, grant: Grant, version: string | null) {
   const headers = { "Cache-Control": "no-store" };
   let id: unknown = null;
   const reply = (data: object) => Response.json({ jsonrpc: "2.0", id, ...data }, { headers });
@@ -82,6 +96,9 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
       (req.method != null && typeof req.method !== "string")) return error(-32700, "parse error");
   id = req.id ?? null;
   if (req.jsonrpc !== "2.0") return error(-32600, "invalid request: jsonrpc must be 2.0");
+  if (req.method !== "initialize" && version !== null && !supportedVersions.has(version)) {
+    return plain(400, "Unsupported MCP protocol version", { "MCP-Protocol-Version": currentVersion });
+  }
   if (!Object.hasOwn(req, "id") || req.method === "notifications/initialized") {
     return new Response(null, { status: 202, headers });
   }
@@ -92,7 +109,8 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
         return error(-32602, "invalid initialize params");
       }
       return reply({ result: {
-        protocolVersion: params.protocolVersion === earlierVersion ? earlierVersion : currentVersion,
+        protocolVersion: typeof params.protocolVersion === "string" && supportedVersions.has(params.protocolVersion)
+          ? params.protocolVersion : currentVersion,
         serverInfo: { name: "karte-context", version: "0.1.0" },
         capabilities: { tools: { listChanged: false } },
         instructions: "Search and read authorized Workspace Markdown. Write reports and notes when authorized.",
