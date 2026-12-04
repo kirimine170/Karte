@@ -1,9 +1,7 @@
-import { normalize, object, strings, trim } from "./shared";
+import { normalize, object, trim } from "./shared";
+import { levels, list, projectPattern, validGrant } from "./policy-schema.mjs";
 
-export const agentPattern = /^agent:(?:grok|muse|chatgpt)(?::[a-z0-9][a-z0-9_]{0,31})?$/;
-export const projectPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const levels = ["public", "internal", "confidential", "restricted"];
-const capabilities = ["search", "read", "propose", "record", "write", "review", "export", "learn"];
+export { agentPattern, levels, projectPattern } from "./policy-schema.mjs";
 
 export const baseAgent = (agent: string) => agent.split(":").slice(0, 2).join(":");
 
@@ -16,14 +14,6 @@ export interface Grant {
   capabilities?: string[];
 }
 
-function list(value: unknown, valid: (item: string) => boolean, max = 64): value is string[] {
-  return strings(value) && value.length <= max && value.every(valid);
-}
-
-function unique(values: string[]) {
-  return new Set(values).size === values.length;
-}
-
 export function actorGrant(value: unknown, agent: string): Grant | undefined {
   if (!object(value) || value.protocol_version !== "1.0" ||
       Object.keys(value).some(key => !["protocol_version", "master_projects", "actors"].includes(key)) ||
@@ -34,25 +24,6 @@ export function actorGrant(value: unknown, agent: string): Grant | undefined {
     if (!trim(key) || !validGrant(grant)) return;
   }
   return (value.actors[agent] ?? value.actors[baseAgent(agent)]) as Grant | undefined;
-}
-
-function validGrant(grant: unknown): grant is Grant {
-  if (!object(grant) || !levels.includes(grant.sensitivity_ceiling as string) ||
-      !list(grant.projects, value => value === "*" || projectPattern.test(value)) || !grant.projects.length ||
-      Object.keys(grant).some(key => !["sensitivity_ceiling", "projects", "allowed_tags", "denied_tags", "provenance_types", "capabilities"].includes(key))) return false;
-  for (const key of ["allowed_tags", "denied_tags", "provenance_types"] as const) {
-    const values = grant[key];
-    if (values == null) continue;
-    if (!list(values, item => {
-      const value = normalize(item);
-      return key === "provenance_types" ? value === "*" || projectPattern.test(value) :
-        !!value && [...value].length <= 128 && !/[\r\n\0]/.test(value);
-    }) || !unique(values.map(normalize))) return false;
-  }
-  const allowed = (grant.allowed_tags as string[] | null)?.map(normalize) ?? [];
-  const denied = (grant.denied_tags as string[] | null)?.map(normalize) ?? [];
-  return !allowed.some(tag => denied.includes(tag)) &&
-    (grant.capabilities == null || (list(grant.capabilities, item => capabilities.includes(item)) && unique(grant.capabilities)));
 }
 
 export function resolve(grant: Grant, operation: string, projects: string[], tags: string[], sensitivity: string) {

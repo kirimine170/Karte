@@ -158,6 +158,16 @@ test("checks Origin and authenticates before protocol or content type", async ()
   const token = await issue();
   expect((await send(rpc("ping"), token)).status).toBe(200);
   expect((await send(rpc("ping"), token, { Origin: "https://any.example" })).status).toBe(403);
+  for (const origin of ["https://muse.ai", "https://agent.meta.ai", "https://chatgpt.com"]) {
+    const headers = { Origin: origin };
+    const preflight = await SELF.fetch("https://worker.test/mcp", { method: "OPTIONS", headers });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+    const rejected = await send(rpc("ping"), undefined, headers);
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+    expect((await send(rpc("ping"), token, headers)).status).toBe(200);
+  }
   expect((await mcp(new Request("https://worker.test/mcp", {
     method: "POST", headers: { Origin: "" },
   }), env)).status).toBe(403);
@@ -178,7 +188,15 @@ test("negotiates versions, lists authorized tools and accepts notifications", as
     { "MCP-Protocol-Version": "2025-03-26" })).json<{ result: { protocolVersion: string } }>();
   expect(init.result.protocolVersion).toBe("2025-03-26");
   const latest = await (await send(rpc("initialize"), token)).json<{ result: { protocolVersion: string } }>();
-  expect(latest.result.protocolVersion).toBe("2025-06-18");
+  expect(latest.result.protocolVersion).toBe("2025-11-25");
+  for (const version of ["2025-06-18", "2025-11-25", "2099-01-01"]) {
+    const negotiated = await send(rpc("initialize", { protocolVersion: version }), token,
+      { "MCP-Protocol-Version": version });
+    expect(await negotiated.json()).toMatchObject({
+      result: { protocolVersion: version === "2099-01-01" ? "2025-11-25" : version },
+    });
+  }
+  expect((await send(rpc("ping"), token, { "MCP-Protocol-Version": "2025-11-25" })).status).toBe(200);
   const listing = await (await send(rpc("tools/list"), token)).json<{ result: { tools: unknown[] } }>();
   expect(listing.result.tools).toMatchObject([
     { name: "karte_search", inputSchema: { required: ["query"], additionalProperties: false } },
@@ -745,7 +763,7 @@ test("lists both write tools for a grant with write capability", async () => {
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
   expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
-    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT-[0-9]{4}$" } } },
+    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT(?:M)?-[0-9]{4}$" } } },
     annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));
 });
