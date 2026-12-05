@@ -5,17 +5,23 @@ import type { DriveFile } from "../drive/access";
 
 export const reservedID = /^decision-[a-f0-9]{64}$/;
 
+export const yamlHeader = (header: string) => header.replace(/(\w+):(".*?")/g, "$1: $2");
+
 export function frontmatter(source: string) {
-  const match = /^---[\t\n\f\r ]*\n([\s\S]*?)\n---[\t\n\f\r ]*(?:\n|$)/.exec(source);
+  const match = /^---[\t\n\f\r ]*\n([\s\S]*?)\n---[\t\f\r ]*(?:\n|$)/.exec(source);
   if (!match) return;
   try {
-    const data: unknown = parse(match[1].replace(/(\w+):(".*?")/g, "$1: $2"), {
+    const data: unknown = parse(yamlHeader(match[1]), {
       merge: true,
       customTags: ["timestamp"],
       logLevel: "silent",
       maxAliasCount: 25,
     });
-    if (object(data)) return { data, body: source.slice(match[0].length) };
+    if (object(data)) {
+      // Edits need the exact body. Keep the existing blank line handling for the index.
+      const rawBody = source.slice(match[0].length);
+      return { data, header: match[1], rawBody, body: rawBody.replace(/^[\t\n\f\r ]*(?:\n|$)/, "") };
+    }
   } catch {
     return;
   }

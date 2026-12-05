@@ -4,13 +4,19 @@ import { memberPattern } from "./policy-schema.mjs";
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
 export const writeRules = [
-  "本文には今の状態を書き、更新では全文を書き直してください。",
+  "本文には今の状態を書き、全体を更新するときは全文を書き直してください。",
+  "小さな直しには karte_edit を使ってください。",
   "「決まったこと」と「まだ決まっていないこと」は見出しで分け、短く平易な言葉で書いてください。",
   "古い内容は消し、日付つきの節を末尾に足さないでください。",
   "変更の理由や経緯は本文に足さず、change_summary に書いてください。更新には現在の base_sha256 と change_summary が必要です。",
 ].join("\n");
 
 export const bodyLimit = 256 * 1024;
+const dateField = { type: "string", format: "date" } as const;
+export const slugPattern = "^[a-z0-9][a-z0-9-]{0,63}$";
+export const editToolName = "karte_edit";
+const editOptions = ["replace_section", "replace_text"] as const;
+
 const writeFields: Record<string, Field> = {
   member_id: { type: "string", pattern: memberPattern, description: "Member ID. Must match the token if it is linked to a member." },
   title: { type: "string" },
@@ -65,7 +71,7 @@ export const tools: { name: string; annotations: typeof annotations; description
       type: "object", additionalProperties: false, required: ["date", "content", "member_id"],
       properties: {
         ...writeFields,
-        date: { type: "string", format: "date" },
+        date: dateField,
       },
     },
   },
@@ -75,12 +81,43 @@ export const tools: { name: string; annotations: typeof annotations; description
     description: "指定したメンバーのノートを書きます。\n" + writeRules,
     inputSchema: {
       type: "object", additionalProperties: false, required: ["slug", "content", "member_id"],
-      properties: { ...writeFields, slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
+      properties: { ...writeFields, slug: { type: "string", pattern: slugPattern } },
+    },
+  },
+  {
+    name: editToolName,
+    annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
+    description: "ノートや日報の一部だけを直し、本文を今の状態に保ちます。変更の経緯は change_summary に書いてください。",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      required: ["member_id", "doc_id", "base_sha256", "change_summary"],
+      oneOf: editOptions.map(name => ({ required: [name] })),
+      properties: {
+        member_id: writeFields.member_id,
+        doc_id: { type: "string", minLength: 1, maxLength: 256 },
+        base_sha256: writeFields.base_sha256,
+        change_summary: writeFields.change_summary,
+        replace_section: {
+          type: "object", additionalProperties: false, required: ["heading", "content"],
+          properties: {
+            heading: { type: "string", pattern: "^ {0,3}#{1,6}(?:[ \t][^\r\n]*|)$", maxLength: bodyLimit },
+            content: { type: "string", maxLength: bodyLimit },
+          },
+        },
+        replace_text: {
+          type: "object", additionalProperties: false, required: ["old", "new"],
+          properties: {
+            old: { type: "string", pattern: "^[\\s\\S]+$" },
+            new: { type: "string", maxLength: bodyLimit },
+          },
+        },
+      },
     },
   },
 ];
 
 type Field =
+  | InputSchema
   | { type: "string"; description?: string; minLength?: number; maxLength?: number; pattern?: string; format?: "date"; default?: string; enum?: readonly string[] }
   | { type: "integer"; default?: number; minimum: number; maximum: number }
   | { type: "array"; description?: string; minItems?: number; maxItems: number; items: Field };
@@ -90,6 +127,7 @@ type InputSchema = {
   properties: Record<string, Field>;
   required: readonly string[];
   additionalProperties: boolean;
+  oneOf?: readonly { required: readonly string[] }[];
 };
 
 export function validateArguments(schema: InputSchema, args: unknown) {
@@ -106,10 +144,15 @@ export function validateArguments(schema: InputSchema, args: unknown) {
     const issue = fieldIssue(schema.properties[name], args[name], name);
     if (issue) return issue;
   }
+  if (schema.oneOf && schema.oneOf.filter(option => option.required.every(name => Object.hasOwn(args, name))).length !== 1) {
+    return "arguments: choose exactly one edit";
+  }
 }
 
 function fieldIssue(field: Field, value: unknown, name: string): string | undefined {
   switch (field.type) {
+    case "object":
+      return validateArguments(field, value);
     case "string": {
       if (typeof value !== "string") return `${name}: must be a string`;
       const length = value.length > (field.maxLength ?? Infinity) ? Array.from(value).length : value.length;
@@ -121,13 +164,7 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
         return `${name}: must have at most ${field.maxLength} characters`;
       }
       if (field.pattern && !new RegExp(field.pattern + "(?![\\s\\S])").test(value)) return `${name}: invalid format`;
-      if (field.format === "date") {
-        const timestamp = Date.parse(value);
-        if (!/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) ||
-            !Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== value) {
-          return `${name}: invalid date`;
-        }
-      }
+      if (field.format === "date" && !validDate(value)) return `${name}: invalid date`;
       if (field.enum && !field.enum.includes(value)) return `${name}: unsupported value`;
       return;
     }
@@ -145,4 +182,10 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
         if (issue) return issue;
       }
   }
+}
+
+export function validDate(value: string) {
+  const timestamp = Date.parse(value);
+  return /^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) &&
+    Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }

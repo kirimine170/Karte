@@ -3,8 +3,9 @@ import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
 import { geminiMemberPattern } from "./policy-schema.mjs";
 import { encode, now, object, requestText, sha256, type Env } from "./shared";
-import { tools, validateArguments, writeRules } from "./tools";
+import { editToolName, tools, validateArguments, writeRules } from "./tools";
 
+import { edit, type EditArgs } from "./edit";
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
 const currentVersion = "2025-11-25";
@@ -129,7 +130,7 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
       return reply({ result: {} });
     case "tools/list": {
       const allowed = tools.filter(({ name }) => {
-        const capability = name.startsWith("karte_write_") ? "write" : name.slice(6);
+        const capability = (name === editToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
         return grant.capabilities?.includes(capability);
       });
       return reply({ result: { tools: allowed } });
@@ -146,6 +147,7 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
         return reply({ result: await writeCall(env, agent, member, grant, name === "karte_write_report" ? "report" : "note",
           params.arguments, invalid) });
       }
+      if (name === editToolName) return reply({ result: await writeCall(env, agent, member, grant, "edit", params.arguments, invalid) });
       return reply({ result: await call(env, agent, grant, tool.name === "karte_search" ? "search" : "read",
         params.arguments, invalid) });
     }
@@ -183,7 +185,7 @@ async function call(env: Env, agent: string, grant: Grant, operation: Operation,
   return code ? { content, isError: true } : { content };
 }
 
-async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind, args: unknown, invalid?: string) {
+async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind | "edit", args: unknown, invalid?: string) {
   let path: string | undefined;
   const memberID = invalid ? undefined : (args as WriteArgs).member_id;
   const selfDeclared = memberID === undefined ? null : Number(member === null);
@@ -191,7 +193,10 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
   let failure: WriteError | undefined;
   try {
     if (invalid) throw new WriteError("invalid", "invalid_arguments");
-    payload = await save(env, agent, member, grant, kind, args as WriteArgs, value => { path = value; });
+    const onPath = (value: string) => { path = value; };
+    payload = kind === "edit"
+      ? await edit(env, agent, member, grant, args as EditArgs, onPath)
+      : await save(env, agent, member, grant, kind, args as WriteArgs, onPath);
   } catch (error) {
     failure = error instanceof WriteError ? error : new WriteError("error", kind + "_failed");
     payload = failure.payload();
@@ -202,7 +207,7 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
   } catch {
     return { content: [{ type: "text", text: "processing failed" }], isError: true };
   }
-  const text = invalid === "member_id: required" ? `invalid arguments: ${invalid}` : JSON.stringify(payload);
+  const text = kind !== "edit" && invalid === "member_id: required" ? `invalid arguments: ${invalid}` : JSON.stringify(payload);
   return { content: [{ type: "text", text }], ...(failure && { isError: true }) };
 }
 

@@ -29,8 +29,8 @@ export class WriteError extends Error {
   }
 }
 
-const invalid = () => new WriteError("invalid", "invalid_arguments");
-const denied = () => new WriteError("denied", "unauthorized");
+export const invalid = () => new WriteError("invalid", "invalid_arguments");
+export const denied = () => new WriteError("denied", "unauthorized");
 const conflict = (hash?: string) => new WriteError("conflict", "conflict", hash);
 const busy = () => new WriteError("busy", "busy");
 const tagValue = (tag: string) => lower(trim(tag.replace(/\p{White_Space}+/gu, " ")));
@@ -88,14 +88,16 @@ async function current(drive: DriveAccess, budget: Budget, file: DriveFile, docI
   budget.reserve(size);
   const bytes = await drive.download(file.id, 0, size, size);
   if (bytes.byteLength !== size) throw conflict();
-  const data = frontmatter(decode(bytes))?.data;
-  if (!data || data.doc_id !== docID || data.author_id !== member || data.project !== "agents" || data.kind !== kind) throw denied();
+  const parsed = frontmatter(decode(bytes));
+  if (!parsed) throw denied();
+  const { data } = parsed;
+  if (data.doc_id !== docID || data.author_id !== member || data.project !== "agents" || data.kind !== kind) throw denied();
   if (data.tags != null && typeof data.tags !== "string" && !strings(data.tags)) throw denied();
   const tags = Array.isArray(data.tags) ? data.tags.join(",") : typeof data.tags === "string" ? data.tags : "";
   if (typeof data.sensitivity !== "string" || !permitted(grant, normalize(data.sensitivity), tags.split(",").map(tagValue))) {
     throw denied();
   }
-  return { hash: await sha256(bytes), created: data.created_at };
+  return { ...parsed, hash: await sha256(bytes) };
 }
 
 export async function save(
@@ -113,6 +115,29 @@ export async function save(
   }
   if (!permitted(grant, sensitivity, tags)) throw denied();
   const member = args.member_id;
+  await checkMember(env, actor, linkedMember, member);
+
+  const changeSummary = trim(args.change_summary ?? "");
+  if (args.base_sha256 && !changeSummary) {
+    throw new WriteError("invalid", "change_summary_required", undefined, "更新には change_summary が必要です。何をなぜ変えたかを書いてください。");
+  }
+  checkBody(args.content);
+
+  const key = kind === "report" ? args.date : args.slug;
+  if (!key) throw invalid();
+  const title = trim(args.title ?? "") || (kind === "report" ? `${member} の日報 ${key}` : key);
+  if ([title, ...tags, args.content].some(value => excludedDocument(key + ".md", value))) throw invalid();
+  return saveDocument(env, grant, kind, member, key, args.base_sha256, onPath, (before, docID, time) => {
+    const header = {
+      actor, author: member, author_id: member, created_at: before?.data.created_at ?? time, doc_id: docID, kind, project: "agents",
+      provenance: { actor, type: "canonical" }, self_declared: linkedMember === null, sensitivity, tags, title, updated_at: time,
+      ...(changeSummary && { change_summary: changeSummary }),
+    };
+    return formatDocument(header, args.content);
+  }, title);
+}
+
+export async function checkMember(env: Env, actor: string, linkedMember: string | null, member: string) {
   const selfDeclared = linkedMember === null;
   if ((!selfDeclared && member !== linkedMember) ||
       (member.startsWith("KTO-") && (selfDeclared || !actor.startsWith("user:")))) {
@@ -123,25 +148,25 @@ export async function save(
     const members: unknown = JSON.parse(roster);
     if (!strings(members) || !members.includes(member)) throw new WriteError("denied", "unknown_member");
   }
+}
 
-  const changeSummary = trim(args.change_summary ?? "");
-  if (args.base_sha256 && !changeSummary) {
-    throw new WriteError("invalid", "change_summary_required", undefined, "更新には change_summary が必要です。何をなぜ変えたかを書いてください。");
-  }
-  const body = trim(args.content);
+export function checkBody(content: string) {
+  const body = trim(content);
   const opening = /^---[\t \r]*\n/.exec(trim(body.replace(/^\uFEFF/, "")));
   const afterOpening = opening?.input.slice(opening[0].length);
-  if (!body || encode(args.content).byteLength > bodyLimit || args.content.includes("\0") ||
+  if (!body || encode(content).byteLength > bodyLimit || content.includes("\0") ||
       (afterOpening !== undefined && /(?:^|\n)(---|\.\.\.)[\t \r]*(?=\n|$)/.test(afterOpening))) throw invalid();
+}
 
-  const key = kind === "report" ? args.date : args.slug;
-  if (!key) throw invalid();
+export async function saveDocument(
+  env: Env, grant: Grant, kind: Kind, member: string, key: string, base: string | undefined, onPath: (path: string) => void,
+  format: (before: Awaited<ReturnType<typeof current>> | undefined, docID: string, time: string) => string,
+  title?: string,
+) {
   const dir = ["agents", member, kind === "report" ? "reports" : "notes"];
   const name = key + ".md";
   const path = ["content", ...dir, name].join("/");
   const docID = kind === "report" ? `report-${member}-${key}` : `note-${member}:${key}`;
-  const title = trim(args.title ?? "") || (kind === "report" ? `${member} の日報 ${key}` : key);
-  if ([title, ...tags, args.content].some(value => excludedDocument(name, value))) throw invalid();
   onPath(path);
 
   const { DB: db, DRIVE_ROOT_FOLDER_ID: root } = env;
@@ -163,26 +188,20 @@ export async function save(
     if (rootFile.trashed || rootFile.mimeType !== folderMime) throw denied();
     for (const part of dir) {
       folderPath += "/" + part;
-      parent = await folder(db, drive, folderPath, parent, part, !args.base_sha256);
+      parent = await folder(db, drive, folderPath, parent, part, !base);
     }
     const existing = await find(drive, parent, name);
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    let created = time;
-    if (existing) {
-      const before = await current(drive, budget, existing, docID, member, kind, grant);
-      if (before.hash !== args.base_sha256) throw conflict(before.hash);
-      if (typeof before.created !== "string" || !Number.isFinite(Date.parse(before.created))) throw new Error("Invalid creation date");
-      created = before.created;
-    } else if (args.base_sha256) throw conflict();
+    const before = existing ? await current(drive, budget, existing, docID, member, kind, grant) : undefined;
+    if (before?.hash !== base) throw conflict(before?.hash);
+    if (before && (typeof before.data.created_at !== "string" || !Number.isFinite(Date.parse(before.data.created_at)))) {
+      throw new Error("Invalid creation date");
+    }
 
-    const header = {
-      actor, author: member, author_id: member, created_at: created, doc_id: docID, kind, project: "agents",
-      provenance: { actor, type: "canonical" }, self_declared: selfDeclared, sensitivity, tags, title, updated_at: time,
-      ...(changeSummary && { change_summary: changeSummary }),
-    };
-    const source = formatDocument(header as Record<string, unknown>, args.content);
+    const source = format(before, docID, time);
     const parsed = frontmatter(source);
-    if (!parsed || parsed.data.title !== title || parsed.data.doc_id !== docID || excludedDocument(name, source)) throw invalid();
+    if (!parsed || parsed.data.title !== (title ?? before?.data.title) ||
+        parsed.data.doc_id !== docID || excludedDocument(name, source)) throw invalid();
     const bytes = encode(source).buffer;
     if (bytes.byteLength > maxDownloadBytes) throw invalid();
     const hash = await sha256(bytes);
