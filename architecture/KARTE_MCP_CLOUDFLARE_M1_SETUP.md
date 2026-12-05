@@ -131,11 +131,11 @@ D1 にはハッシュだけが入り，トークンは画面に1回だけ出ま�
 | --- | --- | --- |
 | Environment secrets | `CLOUDFLARE_API_TOKEN` | 手順1で作った API トークン |
 | Environment secrets | `CLOUDFLARE_ACCOUNT_ID` | 手順2で控えた Account ID |
-| Environment variables | `KARTE_DOCS_D1_ID` | `karte-docs` の ID |
-| Environment variables | `KARTE_AUDIT_D1_ID` | `karte-audit` の ID |
-| Environment variables | `KARTE_DRIVE_ID` | 共有ドライブの ID |
-| Environment variables | `KARTE_DRIVE_ROOT_FOLDER_ID` | `M1-test` フォルダの ID |
-| Environment variables | `KARTE_MCP_URL` | `https://karte-mcp.shizuku-kirimine.workers.dev/mcp` |
+| Environment secrets | `KARTE_DOCS_D1_ID` | `karte-docs` の ID |
+| Environment secrets | `KARTE_AUDIT_D1_ID` | `karte-audit` の ID |
+| Environment secrets | `KARTE_DRIVE_ID` | 共有ドライブの ID |
+| Environment secrets | `KARTE_DRIVE_ROOT_FOLDER_ID` | `M1-test` フォルダの ID |
+| Environment variables | `KARTE_MCP_URL` | 対象 Worker の HTTPS URL に `/mcp` を付けたもの |
 
 D1 と Drive の ID は秘密ではありません．Environment に置くと，公開リポジトリに載せずに済み，手元で書き換えた `wrangler.jsonc` ともぶつかりません．
 

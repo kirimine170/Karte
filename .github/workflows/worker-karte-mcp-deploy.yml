@@ -24,15 +24,9 @@ jobs:
       url: ${{ vars.KARTE_MCP_URL }}
     env:
       WRANGLER_SEND_METRICS: 'false'
-      KARTE_DOCS_D1_ID: ${{ vars.KARTE_DOCS_D1_ID }}
-      KARTE_AUDIT_D1_ID: ${{ vars.KARTE_AUDIT_D1_ID }}
       KARTE_DRIVE_AUTH: ${{ vars.KARTE_DRIVE_AUTH }}
-      KARTE_DRIVE_ID: ${{ vars.KARTE_DRIVE_ID }}
-      KARTE_DRIVE_ROOT_FOLDER_ID: ${{ vars.KARTE_DRIVE_ROOT_FOLDER_ID }}
       KARTE_CUSTOM_DOMAIN: ${{ vars.KARTE_CUSTOM_DOMAIN }}
       KARTE_MCP_OAUTH: ${{ vars.KARTE_MCP_OAUTH }}
-      KARTE_MCP_OAUTH_ALLOWED_EMAILS: ${{ vars.KARTE_MCP_OAUTH_ALLOWED_EMAILS }}
-      KARTE_WEB_ALLOWED_EMAILS: ${{ vars.KARTE_WEB_ALLOWED_EMAILS }}
       KARTE_WEB_ALLOWED_DOMAINS: ${{ vars.KARTE_WEB_ALLOWED_DOMAINS }}
       KARTE_MCP_URL: ${{ vars.KARTE_MCP_URL }}
     defaults:
@@ -49,8 +43,7 @@ jobs:
         run: |
           missing=0
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID \
-            KARTE_DOCS_D1_ID KARTE_AUDIT_D1_ID KARTE_DRIVE_ID \
-            KARTE_DRIVE_ROOT_FOLDER_ID KARTE_MCP_URL; do
+            KARTE_MCP_URL; do
             if [[ -z ${!name} ]]; then
               echo "::error::Missing $name"
               missing=1
@@ -66,6 +59,13 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Generate Wrangler config
+        env:
+          KARTE_DOCS_D1_ID: ${{ secrets.KARTE_DOCS_D1_ID }}
+          KARTE_AUDIT_D1_ID: ${{ secrets.KARTE_AUDIT_D1_ID }}
+          KARTE_DRIVE_ID: ${{ secrets.KARTE_DRIVE_ID }}
+          KARTE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.KARTE_DRIVE_ROOT_FOLDER_ID }}
+          KARTE_MCP_OAUTH_ALLOWED_EMAILS: ${{ secrets.KARTE_MCP_OAUTH_ALLOWED_EMAILS }}
+          KARTE_WEB_ALLOWED_EMAILS: ${{ secrets.KARTE_WEB_ALLOWED_EMAILS }}
         run: node scripts/ci-config.mjs
       - name: Apply D1 migrations
         env: *cloudflare
@@ -77,6 +77,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/karte-deploy.jsonl
+          WRANGLER_LOG: error
         run: npx wrangler deploy --config wrangler.ci.jsonc
       - name: Check MCP authentication
         run: |

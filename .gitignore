@@ -2,6 +2,9 @@ public/
 !frontend/public/
 !frontend/public/data/
 !frontend/public/data/sample.csv
+# Local workspace metadata
+/.mdsys/
+/karte_data/.mdsys/
 .mdsys/index.json
 .mdsys/graph.json
 *.exe
