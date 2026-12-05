@@ -3,7 +3,7 @@ import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
 import { geminiMemberPattern } from "./policy-schema.mjs";
 import { encode, now, object, requestText, sha256, type Env } from "./shared";
-import { tools, validateArguments } from "./tools";
+import { tools, validateArguments, writeRules } from "./tools";
 
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
@@ -123,7 +123,7 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
           ? params.protocolVersion : currentVersion,
         serverInfo: { name: "karte-context", version: "0.1.0" },
         capabilities: { tools: { listChanged: false } },
-        instructions: "Search and read authorized Workspace Markdown. Write reports and notes when authorized.",
+        instructions: "許可された文書を検索して読み、書き込みが許可されていれば日報やノートを書けます。\n" + writeRules,
       } });
     case "ping":
       return reply({ result: {} });

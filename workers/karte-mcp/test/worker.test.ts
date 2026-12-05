@@ -732,7 +732,7 @@ test("creates and indexes a report, audits its hash, and requires the current ba
   const drive = new FakeDrive();
   const fetcher = await mockDrive(drive);
   try {
-    expect(await call(writeReport, { ...report, base_sha256: "0".repeat(64) })).toMatchObject({
+    expect(await call(writeReport, { ...report, base_sha256: "0".repeat(64), change_summary: "Update the report." })).toMatchObject({
       failed: true, value: { status: "conflict", code: "conflict" },
     });
     expect(drive.files.size).toBe(0);
@@ -769,12 +769,12 @@ test("creates and indexes a report, audits its hash, and requires the current ba
     expect((await env.AUDIT.prepare("SELECT operation, status, path, sha256, member_id, self_declared FROM write_audit_events").all()).results)
       .toEqual([{ operation: "write", status: "ok", path: relative_path, sha256: created.sha256, member_id: member, self_declared: 0 }]);
 
-    for (const base of [{}, { base_sha256: "0".repeat(64) }]) {
+    for (const base of [{}, { base_sha256: "0".repeat(64), change_summary: "Update the report." }]) {
       expect(await call(writeReport, { ...report, ...base })).toEqual({
         failed: true, value: { status: "conflict", code: "conflict", sha256: created.sha256 },
       });
     }
-    const updated = await call(writeReport, { ...report, content: "REPORT_UPDATED_812", base_sha256: created.sha256 });
+    const updated = await call(writeReport, { ...report, content: "REPORT_UPDATED_812", base_sha256: created.sha256, change_summary: "Update the report." });
     expect(updated).toMatchObject({ failed: false, value: { action: "updated", doc_id } });
     expect(updated.value.sha256).not.toBe(created.sha256);
     expect((await call("karte_read", { doc_id })).value.document).toMatchObject({ sha256: updated.value.sha256 });
