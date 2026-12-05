@@ -79,15 +79,16 @@ test("shows the writing rules in initialize and both write tools", async () => {
   const { tools } = await rpc<{ tools: { name: string; description: string; inputSchema: {
     required: string[]; properties: Record<string, unknown>;
   } }[] }>("tools/list");
-  expect(tools.map(tool => tool.name)).toEqual(["karte_write_report", "karte_write_note"]);
-  for (const text of [instructions, ...tools.map(tool => tool.description)]) {
-    expect(text.split("\n")).toHaveLength(5);
+  const writes = tools.filter(tool => tool.name.startsWith("karte_write_"));
+  expect(writes.map(tool => tool.name)).toEqual(["karte_write_report", "karte_write_note"]);
+  for (const text of [instructions, ...writes.map(tool => tool.description)]) {
+    expect(text.split("\n")).toHaveLength(6);
     for (const rule of ["今の状態", "全文を書き直し", "決まったこと", "まだ決まっていないこと",
-      "見出し", "短く平易", "古い内容は消し", "日付つきの節", "理由や経緯", "change_summary"]) {
+      "karte_edit", "見出し", "短く平易", "古い内容は消し", "日付つきの節", "理由や経緯", "change_summary"]) {
       expect(text).toContain(rule);
     }
   }
-  for (const { inputSchema } of tools) {
+  for (const { inputSchema } of writes) {
     expect(inputSchema.required).not.toContain("change_summary");
     expect(inputSchema.properties.change_summary).toMatchObject({ type: "string", maxLength: 500 });
   }

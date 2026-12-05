@@ -785,12 +785,12 @@ test("creates and indexes a report, audits its hash, and requires the current ba
   }
 });
 
-test("lists both write tools for a grant with write capability", async () => {
+test("lists the write tools for a grant with write capability", async () => {
   const grant = { projects: ["agents"], capabilities: ["write"], sensitivity_ceiling: "internal" };
   await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
-  expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
+  expect(reply.result.tools).toMatchObject([writeReport, writeNote, "karte_edit"].map(name => ({
     name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT[MGO]?-[0-9]{4}$" } } },
     annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));
