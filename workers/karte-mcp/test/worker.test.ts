@@ -133,7 +133,10 @@ const markdown = (id: string, body = "Synthetic body") => `---\ndoc_id: ${id}\n-
 
 async function seedOldDoc(id: string, path: string, body = "") {
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO docs VALUES (?1, ?2, ?1, ?1, 'legacy', 'note', 'internal', '[]', ?3, '', 'revision-1',
+    env.DB.prepare(`INSERT INTO docs
+      (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
+       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+      VALUES (?1, ?2, ?1, ?1, 'legacy', 'note', 'internal', '[]', ?3, '', 'revision-1',
       ?4, ?5, ?1, '', '[]', 'legacy', 'note', ?3, 1)`).bind(id, path, fixed, body.length, body),
     env.DB.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(id, body.toLowerCase()),
   ]);
@@ -201,6 +204,7 @@ test("negotiates versions, lists authorized tools and accepts notifications", as
   expect(listing.result.tools).toMatchObject([
     { name: "karte_search", inputSchema: { required: ["query"], additionalProperties: false } },
     { name: "karte_read", inputSchema: { required: ["doc_id"], additionalProperties: false } },
+    { name: "karte_history", inputSchema: { required: ["doc_id"], additionalProperties: false } },
   ]);
   const notice = await send({ jsonrpc: "2.0", method: "notifications/initialized" }, token);
   expect(notice.status).toBe(202);
@@ -790,7 +794,7 @@ test("lists the write tools for a grant with write capability", async () => {
   await env.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'")
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
-  expect(reply.result.tools).toMatchObject([writeReport, writeNote, "karte_edit"].map(name => ({
+  expect(reply.result.tools).toMatchObject([writeReport, writeNote, "karte_edit", "karte_supersede"].map(name => ({
     name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT[MGO]?-[0-9]{4}$" } } },
     annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));

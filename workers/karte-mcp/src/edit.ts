@@ -1,11 +1,8 @@
 import MarkdownIt from "markdown-it";
-import { parseDocument, Scalar } from "yaml";
-import { memberPattern } from "./policy-schema.mjs";
 import type { Grant } from "./policy";
 import { trim, type Env } from "./shared";
-import { yamlHeader } from "./sync/document";
-import { slugPattern, validDate } from "./tools";
-import { checkBody, checkMember, denied, invalid, saveDocument, WriteError } from "./writes";
+import { changeDocument, updateHeader, type ChangeArgs } from "./change";
+import { checkBody, WriteError } from "./writes";
 
 interface Section {
   heading: string;
@@ -17,18 +14,11 @@ interface Replacement {
   new: string;
 }
 
-export interface EditArgs {
-  member_id: string;
-  doc_id: string;
-  base_sha256: string;
-  change_summary: string;
+export interface EditArgs extends ChangeArgs {
   replace_section?: Section;
   replace_text?: Replacement;
 }
 
-const member = memberPattern.slice(1, -1);
-const noteID = new RegExp(`^note-(${member}):(${slugPattern.slice(1, -1)})$(?![\\s\\S])`);
-const reportID = new RegExp(`^report-(${member})-([0-9]{4}-[0-9]{2}-[0-9]{2})$(?![\\s\\S])`);
 const markdown = new MarkdownIt();
 const lineEnding = /(?:\r\n|\n|\r)$/;
 
@@ -77,27 +67,12 @@ function replaceSection(body: string, section: Section) {
 export async function edit(
   env: Env, actor: string, linkedMember: string | null, grant: Grant, args: EditArgs, onPath: (path: string) => void,
 ) {
-  if (!grant.capabilities?.includes("write")) throw denied();
-  const note = noteID.exec(args.doc_id);
-  const report = reportID.exec(args.doc_id);
-  if (!note && (!report || !validDate(report[2]))) throw invalid();
-  const [, owner, key] = (note ?? report)!;
-  if (owner !== args.member_id) throw new WriteError("denied", "member_mismatch");
-  await checkMember(env, actor, linkedMember, owner);
-
-  const saved = await saveDocument(env, grant, note ? "note" : "report", owner, key, args.base_sha256, onPath, before => {
-    if (!before) throw invalid();
+  const saved = await changeDocument(env, actor, linkedMember, grant, args, onPath, before => {
     const body = args.replace_section
       ? replaceSection(before.rawBody, args.replace_section)
       : replaceText(before.rawBody, args.replace_text!);
     checkBody(body);
-    const header = parseDocument(yamlHeader(before.header), { merge: true, customTags: ["timestamp"] });
-    const previous = typeof before.data.updated_at === "string" ? Date.parse(before.data.updated_at) : NaN;
-    header.set("updated_at", new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0)).toISOString());
-    const summary = new Scalar(trim(args.change_summary));
-    summary.type = Scalar.QUOTE_DOUBLE;
-    header.set("change_summary", summary);
-    return "---\n" + header.toString({ lineWidth: 0, directives: false }) + "---\n" + body;
+    return updateHeader(before, args.change_summary, body);
   });
   return { ...saved, action: "edited" };
 }

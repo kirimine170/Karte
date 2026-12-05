@@ -1,5 +1,6 @@
 import { Budget, DriveError, folderMime, maxDownloadBytes, type DriveAccess, type DriveFile } from "./drive/access";
 import { connectDrive } from "./drive/connect";
+import { historyWrites } from "./history";
 import { resolve, type Grant } from "./policy";
 import { decode, encode, lower, normalize, sha256, strings, trim, type Env } from "./shared";
 import { documentWrites, excludedDocument, frontmatter } from "./sync/document";
@@ -88,7 +89,8 @@ async function current(drive: DriveAccess, budget: Budget, file: DriveFile, docI
   budget.reserve(size);
   const bytes = await drive.download(file.id, 0, size, size);
   if (bytes.byteLength !== size) throw conflict();
-  const parsed = frontmatter(decode(bytes));
+  const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const parsed = frontmatter(source);
   if (!parsed) throw denied();
   const { data } = parsed;
   if (data.doc_id !== docID || data.author_id !== member || data.project !== "agents" || data.kind !== kind) throw denied();
@@ -97,7 +99,7 @@ async function current(drive: DriveAccess, budget: Budget, file: DriveFile, docI
   if (typeof data.sensitivity !== "string" || !permitted(grant, normalize(data.sensitivity), tags.split(",").map(tagValue))) {
     throw denied();
   }
-  return { ...parsed, hash: await sha256(bytes) };
+  return { ...parsed, source, hash: await sha256(bytes) };
 }
 
 export async function save(
@@ -127,10 +129,12 @@ export async function save(
   if (!key) throw invalid();
   const title = trim(args.title ?? "") || (kind === "report" ? `${member} の日報 ${key}` : key);
   if ([title, ...tags, args.content].some(value => excludedDocument(key + ".md", value))) throw invalid();
-  return saveDocument(env, grant, kind, member, key, args.base_sha256, onPath, (before, docID, time) => {
+  return saveDocument(env, actor, grant, kind, member, key, args.base_sha256, onPath, (before, docID, time) => {
     const header = {
       actor, author: member, author_id: member, created_at: before?.data.created_at ?? time, doc_id: docID, kind, project: "agents",
       provenance: { actor, type: "canonical" }, self_declared: linkedMember === null, sensitivity, tags, title, updated_at: time,
+      ...(typeof before?.data.status === "string" && { status: before.data.status }),
+      ...(typeof before?.data.superseded_by === "string" && { superseded_by: before.data.superseded_by }),
       ...(changeSummary && { change_summary: changeSummary }),
     };
     return formatDocument(header, args.content);
@@ -158,9 +162,16 @@ export function checkBody(content: string) {
       (afterOpening !== undefined && /(?:^|\n)(---|\.\.\.)[\t \r]*(?=\n|$)/.test(afterOpening))) throw invalid();
 }
 
+function snapshotTime(data: Record<string, unknown>) {
+  const updated = typeof data.updated_at === "string" ? Date.parse(data.updated_at) : NaN;
+  return new Date(Number.isFinite(updated) ? updated : String(data.created_at)).toISOString();
+}
+
+export type CurrentDocument = Awaited<ReturnType<typeof current>>;
+
 export async function saveDocument(
-  env: Env, grant: Grant, kind: Kind, member: string, key: string, base: string | undefined, onPath: (path: string) => void,
-  format: (before: Awaited<ReturnType<typeof current>> | undefined, docID: string, time: string) => string,
+  env: Env, actor: string, grant: Grant, kind: Kind, member: string, key: string, base: string | undefined, onPath: (path: string) => void,
+  format: (before: CurrentDocument | undefined, docID: string, time: string) => string | Promise<string>,
   title?: string,
 ) {
   const dir = ["agents", member, kind === "report" ? "reports" : "notes"];
@@ -198,12 +209,12 @@ export async function saveDocument(
       throw new Error("Invalid creation date");
     }
 
-    const source = format(before, docID, time);
+    const bytes = encode(await format(before, docID, time)).buffer;
+    if (bytes.byteLength > maxDownloadBytes) throw invalid();
+    const source = decode(bytes);
     const parsed = frontmatter(source);
     if (!parsed || parsed.data.title !== (title ?? before?.data.title) ||
         parsed.data.doc_id !== docID || excludedDocument(name, source)) throw invalid();
-    const bytes = encode(source).buffer;
-    if (bytes.byteLength > maxDownloadBytes) throw invalid();
     const hash = await sha256(bytes);
     if (existing) {
       const latest = await drive.file(existing.id);
@@ -218,7 +229,15 @@ export async function saveDocument(
         Number(file.size) !== bytes.byteLength || (file.sha256Checksum && file.sha256Checksum !== hash)) throw conflict();
     const writes = await documentWrites(db, file, path, bytes, state.generation, { parsed, hash });
     if (typeof writes === "string") throw new Error(writes);
-    await db.batch([...writes,
+    const history = historyWrites(db, docID, {
+      hash, member, actor, source, time: new Date().toISOString(),
+      summary: typeof parsed.data.change_summary === "string" ? parsed.data.change_summary : null,
+    }, before && {
+      hash: before.hash, member, actor: null, source: before.source,
+      time: snapshotTime(before.data),
+      summary: "履歴の記録を始める前の版",
+    });
+    await db.batch([...writes, ...history,
       db.prepare("DELETE FROM docs WHERE path = ? AND drive_file_id <> ?").bind(path, file.id),
       db.prepare("DELETE FROM sync_diagnostics WHERE file_id = ?").bind(file.id),
       db.prepare("UPDATE sync_state SET root_id = ? WHERE root_id IS NULL").bind(root),

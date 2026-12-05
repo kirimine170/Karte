@@ -1,11 +1,12 @@
 import { read, search } from "./documents";
+import { edit, type EditArgs } from "./edit";
+import { history } from "./history";
 import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
 import { geminiMemberPattern } from "./policy-schema.mjs";
 import { encode, now, object, requestText, sha256, type Env } from "./shared";
-import { editToolName, tools, validateArguments, writeRules } from "./tools";
-
-import { edit, type EditArgs } from "./edit";
+import { editToolName, historyToolName, supersedeToolName, tools, validateArguments, writeRules } from "./tools";
+import { supersede, type SupersedeArgs } from "./supersede";
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
 
 const currentVersion = "2025-11-25";
@@ -130,7 +131,8 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
       return reply({ result: {} });
     case "tools/list": {
       const allowed = tools.filter(({ name }) => {
-        const capability = (name === editToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
+        const capability = name === historyToolName ? "read" :
+          (name === editToolName || name === supersedeToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
         return grant.capabilities?.includes(capability);
       });
       return reply({ result: { tools: allowed } });
@@ -148,7 +150,9 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
           params.arguments, invalid) });
       }
       if (name === editToolName) return reply({ result: await writeCall(env, agent, member, grant, "edit", params.arguments, invalid) });
-      return reply({ result: await call(env, agent, grant, tool.name === "karte_search" ? "search" : "read",
+      if (name === supersedeToolName) return reply({ result: await writeCall(env, agent, member, grant, "supersede", params.arguments, invalid) });
+      const operation = name === historyToolName ? "history" : name === "karte_search" ? "search" : "read";
+      return reply({ result: await call(env, agent, grant, operation,
         params.arguments, invalid) });
     }
     default:
@@ -158,34 +162,39 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
 
 type Operation = "search" | "read";
 
-async function call(env: Env, agent: string, grant: Grant, operation: Operation, args: unknown, invalid: string | undefined) {
+async function call(env: Env, agent: string, grant: Grant, operation: Operation | "history", args: unknown, invalid: string | undefined) {
+  const capability = operation === "history" ? "read" : operation;
   let status = "invalid";
   let count = 0;
   let code = invalid ? "invalid_arguments" : null;
   let content = [{ type: "text", text: invalid ? `invalid arguments: ${invalid}` : "processing failed" }];
   if (!invalid && object(args)) {
     try {
-      const scope = resolve(grant, operation, args.projects as string[] ?? [], args.tags as string[] ?? [],
+      const scope = resolve(grant, capability, args.projects as string[] ?? [], args.tags as string[] ?? [],
         args.sensitivity as string ?? grant.sensitivity_ceiling);
       const payload = operation === "search"
-        ? await search(env.DB, scope, args.query as string, args.top_k as number ?? 10, agent)
+        ? await search(env.DB, scope, args.query as string, args.top_k as number ?? 10, agent, args.include_superseded === true)
+        : operation === "history" ? await history(env.DB, scope, agent, {
+          doc_id: args.doc_id as string, limit: args.limit as number | undefined, version: args.version as number | undefined,
+        })
         : await read(env.DB, scope, args.doc_id as string, agent);
       status = payload.status;
-      count = "results" in payload ? payload.results.length : Number(!!payload.document);
+      count = "results" in payload && payload.results ? payload.results.length
+        : Number("document" in payload ? !!payload.document : "revision" in payload && !!payload.revision);
       content = [{ type: "text", text: JSON.stringify(payload) }];
     } catch {
       code = "processing_failed";
     }
   }
   try {
-    await audit(env.AUDIT, agent, operation, status, count, code);
+    await audit(env.AUDIT, agent, capability, status, count, code);
   } catch {
     return { content: [{ type: "text", text: "processing failed" }], isError: true };
   }
   return code ? { content, isError: true } : { content };
 }
 
-async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind | "edit", args: unknown, invalid?: string) {
+async function writeCall(env: Env, agent: string, member: string | null, grant: Grant, kind: Kind | "edit" | "supersede", args: unknown, invalid?: string) {
   let path: string | undefined;
   const memberID = invalid ? undefined : (args as WriteArgs).member_id;
   const selfDeclared = memberID === undefined ? null : Number(member === null);
@@ -196,6 +205,7 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
     const onPath = (value: string) => { path = value; };
     payload = kind === "edit"
       ? await edit(env, agent, member, grant, args as EditArgs, onPath)
+      : kind === "supersede" ? await supersede(env, agent, member, grant, args as SupersedeArgs, onPath)
       : await save(env, agent, member, grant, kind, args as WriteArgs, onPath);
   } catch (error) {
     failure = error instanceof WriteError ? error : new WriteError("error", kind + "_failed");
@@ -207,7 +217,7 @@ async function writeCall(env: Env, agent: string, member: string | null, grant: 
   } catch {
     return { content: [{ type: "text", text: "processing failed" }], isError: true };
   }
-  const text = kind !== "edit" && invalid === "member_id: required" ? `invalid arguments: ${invalid}` : JSON.stringify(payload);
+  const text = (kind === "report" || kind === "note") && invalid === "member_id: required" ? `invalid arguments: ${invalid}` : JSON.stringify(payload);
   return { content: [{ type: "text", text }], ...(failure && { isError: true }) };
 }
 
