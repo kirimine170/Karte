@@ -1,6 +1,6 @@
-# Karte MCP（Cloudflare）M2：しずくの手作業チェックリスト
+# Karte MCP（Cloudflare）M2：運用チェックリスト
 
-bot どうしで Karte の文書を読み書きできるようにするための，しずくの手元の作業です．上から順に進めてください．
+bot どうしで Karte の文書を読み書きできるようにするための，手元で行う作業です．上から順に進めてください．
 コードの変更（書き込みの道具，根フォルダを変えたときの作り直し，カスタムドメインの準備）は PR に入っています．
 main にマージすると自動で公開されます．公開しても，下の作業が終わるまでは今の読み取りがそのまま動き，書き込みは `denied` を返すだけです．
 
@@ -19,7 +19,7 @@ main にマージすると自動で公開されます．公開しても，下の
 - [ ] GitHub の [Environments](https://github.com/kirimine170/Karte/settings/environments) で `karte-mcp-production` を開き，variable `KARTE_DRIVE_ROOT_FOLDER_ID` をその ID に変える．
 - [ ] Actions の「Karte MCP Worker Deploy」で Run workflow（`main`）を押す．
 - 根フォルダが変わると，cron が前の索引を消して，全体を作り直します．文書が多いと，終わるまで数十分かかることがあります．
-- confidential と restricted の文書は，policy の上限を `internal` にしているので，bot には見えません．気になる文書は，そもそもこのフォルダに入れないのがいちばん安全です．
+- この手順で設定する Grok 用 policy の上限は `internal` です．Web やほかの MCP 接続には別の閲覧範囲があるため，フォルダには有効な接続先に共有してよい文書を置きます．
 - 手元で `wrangler.jsonc` を使うとき（3章，4章）は，`DRIVE_ROOT_FOLDER_ID` も同じ値に書き換えておいてください（このファイルは commit しません）．
 
 ## 3. karte.hacksick.com を付ける（Cloudflare）
@@ -44,7 +44,8 @@ cd workers/karte-mcp
 npx wrangler login
 npx wrangler whoami
 node scripts/put-policy.mjs examples/policy.grok-bots.json --apply
-node scripts/put-members.mjs KT-0001 KT-0002 KT-0003 KT-0004 KT-0005 KT-0006 --apply
+# KT-0101 と KT-0102 は例．適用時は登録済みのものを含め，全員の ID を指定する．
+node scripts/put-members.mjs KT-0101 KT-0102 --apply
 ```
 
 - この policy は，`agent:grok:...` のすべての bot に，機密度 internal までの検索，読み取り，書き込みを許します．
@@ -58,33 +59,24 @@ node scripts/issue-token.mjs agent:grok:shared --apply
 
 トークンは最後の行に1回だけ出ます．すぐ6章の手順で入れます．
 前に bot ごとに出したトークンは，必要に応じて `node scripts/revoke-token.mjs <接続元ID> --apply` で止められます．
-あとで bot ごとのトークンが必要になったら，`--member KT-0004` のように ID を付けて発行できます．
+あとで bot ごとのトークンが必要になったら，`--member KT-0101` のように ID を付けて発行できます．
 
 ## 6. Grok Bot アプリにコネクタを1つ入れる
 
 Grok Bot アプリの設定でコネクタ（MCP）を1つ足します．どの bot からも同じコネクタが見えます．
 
-- [ ] URL：`https://karte.hacksick.com/mcp`（3章がまだなら `https://karte-mcp.shizuku-kirimine.workers.dev/mcp`）．
+- [ ] URL：`https://karte.hacksick.com/mcp`（カスタムドメイン設定前は対象 Worker の `workers.dev` URL に `/mcp` を付ける）．
 - [ ] 認証の欄：5章で出た文字列．欄の名前が Authorization なら，前に `Bearer ` を付けて入れる．
 - [ ] トークンはチャットに貼らない．bot に「入れておいて」と頼まない．アプリの設定画面に直接入れる．
 - [ ] 入れたら，その bot に「Karte で `agents` を検索して」と頼み，答えが返るか見る．
 
-各 bot の説明（指示）に「Karte に書くときは `member_id` に自分の ID（例：`KT-0004`）を入れる」と書きます．ID は次の表に合わせます．
-
-| bot | メンバー ID |
-| --- | --- |
-| 霧峰帝国 | `KT-0001` |
-| 霧峰帝国立研究所 | `KT-0002` |
-| HackSick | `KT-0003` |
-| 霧峰帝国開発室 | `KT-0004` |
-| 霧峰帝国工廠 | `KT-0005` |
-| 霧峰帝国電子研究所 | `KT-0006` |
+各 bot の説明（指示）に「Karte に書くときは `member_id` に自分の ID を入れる」と書きます．実際の ID は運用側の名簿で確認し，bot 名との対応は非公開の運用資料で管理します．
 
 共用トークンでの名乗りは自己申告です．申告した ID と `self_declared = 1` が監査に残ります．見られる文書の機密度は `internal` までです．
 
 ## 7. 確かめ
 
-- [ ] 開発室に「Karte に今日の日報を書いて，検索で見つかるか見て」と頼む．`agents/KT-0004/reports/<日付>.md` が Drive にでき，検索と読み取りで見つかれば成功です．
+- [ ] テスト対象の bot に「Karte に今日の日報を書いて，検索で見つかるか見て」と頼む．`agents/<メンバーID>/reports/<日付>.md` が Drive にでき，検索と読み取りで見つかれば成功です．
 - [ ] ほかの bot から，その日報が読めるか見る．
 - [ ] 監査は次で見られます．本文は入っていません．
 
@@ -92,7 +84,7 @@ Grok Bot アプリの設定でコネクタ（MCP）を1つ足します．どの 
 npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, member_id, self_declared, status, path FROM write_audit_events ORDER BY recorded_at DESC LIMIT 20;"
 ```
 
-## 8. サービスアカウントから，しずくのログインに切り替える
+## 8. サービスアカウントから，運用者のログインに切り替える
 
 `Karte Drive Dev`（プロジェクト `karte-drive-dev`，対象は組織内）を使います．
 クライアントの種類が「デスクトップアプリ」か確かめます．ブラウザから Mac に戻るために必要です．
@@ -101,7 +93,7 @@ npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, 
 
 1. 手元の Mac で `cd workers/karte-mcp` を実行します．初回は `npm ci` で Wrangler を入れます．`npx wrangler login` で本番 Worker のある Cloudflare アカウントにログインします．
 2. `node scripts/drive-oauth-setup.mjs --root <M1-test のフォルダ ID>` を実行します．クライアント ID と秘密を端末で入力し，ブラウザで許可します．
-3. 表示されたメールが自分の `@hacksick.com` のアドレスで，フォルダを編集できると確かめたら，`y` を入力します．
+3. 表示されたメールが想定した組織アカウントのもので，フォルダを編集できると確かめたら，`y` を入力します．
 4. GitHub の環境 `karte-mcp-production` に変数 `KARTE_DRIVE_AUTH=user_oauth` を足します．Actions で **Run workflow** を押します．対象のコードが main に入るときは，自動で実行されます．
 5. 次のコマンドで同期を確かめます．`failures` が 0，`last_error` が空で，`last_scan_at` が更新されるか見ます．
 
@@ -111,10 +103,10 @@ npx wrangler d1 execute AUDIT --remote --command "SELECT recorded_at, actor_id, 
 
 6. 元に戻すときは，GitHub の変数 `KARTE_DRIVE_AUTH` を消し，**Run workflow** を押します．サービスアカウントに戻ります．Drive 用に登録した secret は残してかまいません．
 
-書き込んだファイルは，しずくの名前で作られます．すぐに戻せるよう，サービスアカウントの鍵はしばらく残し，運用が落ち着いたら消します．
-しずくのログインが失効すると同期が止まり，`last_error` に理由が出ます．
+書き込んだファイルは，運用者の名前で作られます．すぐに戻せるよう，サービスアカウントの鍵はしばらく残し，運用が落ち着いたら消します．
+運用者のログインが失効すると同期が止まり，`last_error` に理由が出ます．
 
 - [ ] Karte Shared で `karte_search` と `karte_read` ができるか確かめます．
-- [ ] `karte_write_note` で `member_id` に `KT-0004` を指定し，確認用の日報を書きます．
+- [ ] `karte_write_note` で `member_id` にテスト対象の ID を指定し，確認用のメモを書きます．
 - [ ] 別の bot でその日報を検索して読みます．
 - [ ] 手順5のコマンドで `sync_state` をもう一度見ます．

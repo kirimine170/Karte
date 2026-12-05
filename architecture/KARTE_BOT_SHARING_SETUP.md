@@ -32,9 +32,9 @@ Karte でふだん使っている作業フォルダの絶対パスを確認し�
 }
 ```
 
-## 3. しずくと Bot を名簿に登録する
+## 3. 利用者と Bot を名簿に登録する
 
-同じ作業フォルダ内の `.mdsys/decision-members.json` を UTF-8 で保存します。すでに名簿があれば、登録済みの人や ID の種類を残して追記します。帝国 ID の `KT-0000` はしずくに使い、`teikoku` の `reserved` に入れます。Bot は `KT-0001` からです。割り当て順はしずくが決めてかまいません。それぞれの `agents` には、その Bot が使う接続元 ID を入れます。
+同じ作業フォルダ内の `.mdsys/decision-members.json` を UTF-8 で保存します。すでに名簿があれば、登録済みの人や ID の種類を残して追記します。例では `KT-0000` を利用者用に予約し，Bot には空いている番号を割り当てます．それぞれの `agents` には，その Bot が使う接続元 ID を入れます．以下は架空の例です．実運用の名簿は作業フォルダに置き，公開リポジトリにコミットしないでください．
 
 ```json
 {
@@ -49,11 +49,9 @@ Karte でふだん使っている作業フォルダの絶対パスを確認し�
   },
   "default_namespace": "teikoku",
   "members": [
-    {"ids": {"teikoku": "KT-0000"}, "name": "しずく", "kind": "person"},
-    {"ids": {"teikoku": "KT-0001"}, "name": "霧峰帝国", "kind": "bot", "agents": ["agent:grok:teikoku"]},
-    {"ids": {"teikoku": "KT-0002"}, "name": "霧峰帝国立研究所", "kind": "bot", "agents": ["agent:grok:lab"]},
-    {"ids": {"teikoku": "KT-0003"}, "name": "HackSick", "kind": "bot", "agents": ["agent:grok:hacksick"]},
-    {"ids": {"teikoku": "KT-0004"}, "name": "霧峰帝国開発室", "kind": "bot", "agents": ["agent:grok:dev"]}
+    {"ids": {"teikoku": "KT-0000"}, "name": "例の利用者", "kind": "person"},
+    {"ids": {"teikoku": "KT-0101"}, "name": "サンプル Bot A", "kind": "bot", "agents": ["agent:grok:example_a"]},
+    {"ids": {"teikoku": "KT-0102"}, "name": "サンプル Bot B", "kind": "bot", "agents": ["agent:grok:example_b"]}
   ]
 }
 ```
@@ -81,10 +79,10 @@ try {
 
 ```powershell
 .\Manage-Karte-Synthetic-Startup.ps1 -SetWorkspace 'C:\Karte\Workspace'
-.\New-Karte-Agent-Tokens.ps1 -Id agent:grok:teikoku,agent:grok:lab,agent:grok:hacksick,agent:grok:dev
+.\New-Karte-Agent-Tokens.ps1 -Id agent:grok:example_a,agent:grok:example_b
 ```
 
-1件ずつ表示されます。対応する Grok Bot のコネクタ設定で、固定の MCP URL と、表示された `Bearer agent:grok:teikoku.<ここにトークン>` の形式の認証値を設定します。欄の名前が Authorization なら `Bearer ` から入力します。保存したら PowerShell で Enter を押して次に進みます。トークンをチャット、ファイル、シェルのコマンド欄に貼らないでください。コピーして入力する場合は、先に Windows のクリップボードの履歴と同期をオフにし、入力後にクリップボードを消してください。設定が終わったら端末のウィンドウを閉じてください。同じ ID で発行し直すと、前のトークンは使えなくなります。
+1件ずつ表示されます。対応する Grok Bot のコネクタ設定で、固定の MCP URL と、表示された `Bearer agent:grok:example_a.<ここにトークン>` の形式の認証値を設定します。欄の名前が Authorization なら `Bearer ` から入力します。保存したら PowerShell で Enter を押して次に進みます。トークンをチャット、ファイル、シェルのコマンド欄に貼らないでください。コピーして入力する場合は、先に Windows のクリップボードの履歴と同期をオフにし、入力後にクリップボードを消してください。設定が終わったら端末のウィンドウを閉じてください。同じ ID で発行し直すと、前のトークンは使えなくなります。
 
 コネクタを Bot ごとに分けられない場合は、`.\Start-Karte-Synthetic-Grok.ps1 -TokenOnly` で共有の `agent:grok` トークンを発行できます。その場合、日報の書き手は Bot の自己申告になります。各 Bot に名簿の自分の ID を `member` として指定するよう伝えます。
 
@@ -98,8 +96,8 @@ try {
 ## 5. 日報で確かめる
 
 1. 各 Bot に `karte_write_report` で日報を1件ずつ書いてもらいます。試す日付には、その Bot の日報がまだない日を選びます。
-2. `content/agents/KT-0001/reports/` のように、各 Bot の名簿 ID のフォルダに日報が入り、Karte で開けることを確かめます。専用トークンを使った日報は `self_declared: false` になります。
-3. `.mdsys/context/v1/audit/` にある監査記録で、`operation` が `write`、`status` が `ok` の記録を見ます。専用コネクタごとに `actor_id` が `agent:grok:teikoku` などの接続元 ID に分かれていれば確認完了です。
+2. `content/agents/KT-0101/reports/` のように、各 Bot の名簿 ID のフォルダに日報が入り、Karte で開けることを確かめます。専用トークンを使った日報は `self_declared: false` になります。
+3. `.mdsys/context/v1/audit/` にある監査記録で、`operation` が `write`、`status` が `ok` の記録を見ます。専用コネクタごとに `actor_id` が `agent:grok:example_a` などの接続元 ID に分かれていれば確認完了です。
 
 ## 6. 合成データに戻す
 
@@ -107,10 +105,8 @@ try {
 
 ```powershell
 .\Manage-Karte-Synthetic-Startup.ps1 -Action Stop
-.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:teikoku
-.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:lab
-.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:hacksick
-.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:dev
+.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:example_a
+.\New-Karte-Agent-Tokens.ps1 -Revoke agent:grok:example_b
 .\Manage-Karte-Synthetic-Startup.ps1 -UseSyntheticWorkspace
 .\Manage-Karte-Synthetic-Startup.ps1 -Action Start
 ```
@@ -155,10 +151,10 @@ sh scripts/macos/karte-sharing status
 ### トークンを発行する
 
 ```sh
-sh scripts/macos/karte-sharing issue-tokens agent:grok:teikoku agent:grok:lab agent:grok:hacksick agent:grok:dev
+sh scripts/macos/karte-sharing issue-tokens agent:grok:example_a agent:grok:example_b
 ```
 
-トークンは端末に一件ずつ表示されます。コネクタの Authorization 欄に `Bearer agent:grok:teikoku.<ここにトークン>` の形式で入れ、Enter を押して画面を消します。コマンド欄やチャットに貼らず、入力後にクリップボードを消して端末を閉じます。発行のスクリプトは Keychain に書き込みません。Mac にも残しておきたい場合は、キーチェーンアクセスの画面からサービス名 `Karte agent token`、アカウント名を接続元 ID として、トークン部分をパスワード欄に手入力します。同じ ID で発行し直すと、前のトークンは使えなくなります。
+トークンは端末に一件ずつ表示されます。コネクタの Authorization 欄に `Bearer agent:grok:example_a.<ここにトークン>` の形式で入れ、Enter を押して画面を消します。コマンド欄やチャットに貼らず、入力後にクリップボードを消して端末を閉じます。発行のスクリプトは Keychain に書き込みません。Mac にも残しておきたい場合は、キーチェーンアクセスの画面からサービス名 `Karte agent token`、アカウント名を接続元 ID として、トークン部分をパスワード欄に手入力します。同じ ID で発行し直すと、前のトークンは使えなくなります。
 
 ### ログイン時に起動する
 
@@ -207,7 +203,7 @@ sh scripts/macos/karte-sharing status
 
 ```sh
 sh scripts/macos/karte-sharing uninstall-autostart
-sh scripts/macos/karte-sharing revoke agent:grok:teikoku
+sh scripts/macos/karte-sharing revoke agent:grok:example_a
 sh scripts/macos/karte-sharing use-synthetic
 ```
 
