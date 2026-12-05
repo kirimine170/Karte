@@ -116,7 +116,7 @@ test("lists edit with the write capability and requires exactly one edit", async
   expect(note.stored()).toBe(note.source);
   expect(connectDrive).not.toHaveBeenCalled();
   await policy({ capabilities: ["read"] });
-  expect((await list()).tools.map(tool => (tool as { name: string }).name)).toEqual(["karte_read"]);
+  expect((await list()).tools.map(tool => (tool as { name: string }).name)).toEqual(["karte_read", "karte_history"]);
 });
 
 test.each([

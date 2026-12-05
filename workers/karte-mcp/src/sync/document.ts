@@ -74,14 +74,16 @@ export async function documentWrites(db: D1Database, file: DriveFile, path: stri
   const tagText = Array.isArray(data.tags) ? data.tags.join(",") : text(data.tags);
   const tags = [...new Set(tagText.split(",").map(tag => trim(tag.replace(/\p{White_Space}+/gu, " "))).filter(Boolean))];
   const updated = new Date(file.modifiedTime ?? 0).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const status = data.status === "superseded" ? "superseded" : "active";
+  const supersededBy = status === "superseded" ? trim(text(data.superseded_by)) || null : null;
   return [
     db.prepare(`INSERT OR REPLACE INTO docs
       (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
-       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation, sender_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation, sender_id, status, superseded_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(file.id, path, id, title, project, kind, sensitivity, JSON.stringify(tags), updated, prepared?.hash ?? await sha256(bytes),
         file.md5Checksum ?? "", bytes.byteLength, body, lower(title), lower(tags.join(" ")),
-        JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation, sender),
+        JSON.stringify(tags.map(normalize).filter(tag => tag !== "*")), project, kind, now(), generation, sender, status, supersededBy),
     db.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(file.id, lower(body)),
   ];
 }

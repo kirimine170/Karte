@@ -580,7 +580,7 @@ test.each(["KTM-0001", "KTO-0001"])("OAuth write consent for %s is revoked when 
   expect(await mismatch.text()).toContain("member_mismatch");
   await db.DB.prepare("UPDATE oauth_write_members SET member_id = 'KT-0001' WHERE email = ?").bind(email).run();
   const downgraded = await (await oauthMcp(issued.access_token)).json<{ result: { tools: { name: string }[] } }>();
-  expect(downgraded.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  expect(downgraded.result.tools.map(tool => tool.name).sort()).toEqual(["karte_history", "karte_read", "karte_search"]);
   const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: issued.refresh_token };
   const refreshed = await exchange(refresh);
   expect(refreshed.status).toBe(200);
@@ -619,7 +619,7 @@ test("links a dedicated Gemini account with an exact redirect, client secret, an
       "agent:gemini:ktg-0001": { sensitivity_ceiling: "public", projects: ["showcase", "agents"], capabilities: ["search", "read", "write"] },
     } })).run();
   const tools = await (await oauthMcp(issued.access_token)).json<{ result: { tools: { name: string }[] } }>();
-  expect(tools.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  expect(tools.result.tools.map(tool => tool.name).sort()).toEqual(["karte_history", "karte_read", "karte_search"]);
   const refresh = { client_id, client_secret, grant_type: "refresh_token", refresh_token: issued.refresh_token };
   for (let attempt = 0; attempt < 2; attempt++) {
     const renewed = await (await exchange(refresh)).json<{ refresh_token: string }>();
@@ -709,7 +709,7 @@ test("exchanges a code once, rotates refresh tokens and enforces the MCP read gr
   });
   const access = issued.access_token;
   const listed = await (await oauthMcp(access)).json<{ result: { tools: { name: string }[] } }>();
-  expect(listed.result.tools.map(tool => tool.name).sort()).toEqual(["karte_read", "karte_search"]);
+  expect(listed.result.tools.map(tool => tool.name).sort()).toEqual(["karte_history", "karte_read", "karte_search"]);
   for (const id of ["confidential", "restricted"]) {
     await db.DB.batch([
       db.DB.prepare(`INSERT INTO docs (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at,
