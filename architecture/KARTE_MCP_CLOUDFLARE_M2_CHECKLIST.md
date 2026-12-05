@@ -16,7 +16,7 @@ main にマージすると自動で公開されます．公開しても，下の
 
 - [ ] 共有ドライブ `Karte` の中で，Worker に見せるフォルダを決める．このフォルダが Karte の `content/` に当たります．手元の Karte が Drive に同期しているフォルダ（`content/` を写している所）を選ぶのがおすすめです．
 - [ ] そのフォルダを開き，URL の `folders/` の後ろの文字列（フォルダ ID）を写す．
-- [ ] GitHub の [Environments](https://github.com/kirimine170/Karte/settings/environments) で `karte-mcp-production` を開き，variable `KARTE_DRIVE_ROOT_FOLDER_ID` をその ID に変える．
+- [ ] GitHub の [Environments](https://github.com/kirimine170/Karte/settings/environments) で `karte-mcp-production` を開き，Environment secret `KARTE_DRIVE_ROOT_FOLDER_ID` をその ID に変える．
 - [ ] Actions の「Karte MCP Worker Deploy」で Run workflow（`main`）を押す．
 - 根フォルダが変わると，cron が前の索引を消して，全体を作り直します．文書が多いと，終わるまで数十分かかることがあります．
 - この手順で設定する Grok 用 policy の上限は `internal` です．Web やほかの MCP 接続には別の閲覧範囲があるため，フォルダには有効な接続先に共有してよい文書を置きます．

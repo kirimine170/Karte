@@ -15,7 +15,7 @@
    npx wrangler secret put WEB_SESSION_SECRET
    ```
 
-4. GitHub の Environment `karte-mcp-production` を開き，変数 `KARTE_WEB_ALLOWED_EMAILS` か `KARTE_WEB_ALLOWED_DOMAINS` を設定します．複数入れる場合はカンマで区切ります．ドメインの例は `hacksick.com` です．ドメインで許可するときは，メールアドレスのドメインと，Google が確認した組織のドメインの両方が一致する必要があります．
+4. GitHub の Environment `karte-mcp-production` を開き，Environment secret `KARTE_WEB_ALLOWED_EMAILS` か Environment variable `KARTE_WEB_ALLOWED_DOMAINS` を設定します．複数入れる場合はカンマで区切ります．ドメインの例は `hacksick.com` です．ドメインで許可するときは，メールアドレスのドメインと，Google が確認した組織のドメインの両方が一致する必要があります．
 5. 同じ Environment で `KARTE_CUSTOM_DOMAIN` が `karte.hacksick.com` になっていることを確かめ，Actions の `Karte MCP Worker Deploy` をもう一度動かします．CI はこの値を Worker の `WEB_HOST` に入れます．`wrangler deploy` は登録済みの secret を引き継ぎます．[Cloudflare の wrangler deploy の説明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)
 6. `https://karte.hacksick.com/` を開き，許可した Google アカウントで検索と閲覧ができることを確かめます．ログアウトしてから，許可していないアカウントで入れないことも確かめます．
 7. 画面を止めるには，`npx wrangler secret delete GOOGLE_OAUTH_CLIENT_ID` などで画面用の secret を1つ消します．画面は 404 になり，MCP は今までどおり使えます．

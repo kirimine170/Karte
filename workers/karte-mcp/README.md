@@ -23,7 +23,7 @@ MCP と同じ Worker に置くことで，同じ D1 と検索を使い，今の 
 
 ## ChatGPT からつなぐ
 
-GitHub の公開用環境 `karte-mcp-production` で `KARTE_MCP_OAUTH=on` と `KARTE_MCP_OAUTH_ALLOWED_EMAILS` を設定します。許可する Google Workspace のメールアドレスをカンマ区切りで指定してください。Google がメールアドレスと所属ドメインを確認できた人だけが、機密（`confidential`）までの文書を検索・閲覧できます。一覧が空なら接続は無効です。
+GitHub の公開用環境 `karte-mcp-production` で Environment variable `KARTE_MCP_OAUTH=on` と Environment secret `KARTE_MCP_OAUTH_ALLOWED_EMAILS` を設定します。許可する Google Workspace のメールアドレスをカンマ区切りで指定してください。Google がメールアドレスと所属ドメインを確認できた人だけが、機密（`confidential`）までの文書を検索・閲覧できます。一覧が空なら接続は無効です。
 
 Worker を直接設定する場合は `MCP_OAUTH` と `MCP_OAUTH_ALLOWED_EMAILS` を使います。公開先は `KARTE_CUSTOM_DOMAIN=karte.hacksick.com`（Worker の `WEB_HOST`）です。ブラウザ版の `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、`WEB_SESSION_SECRET` と、登録済みの `https://karte.hacksick.com/auth/callback` をそのまま使います。公開処理で `karte-docs` の D1 にマイグレーションが適用されます。
 
