@@ -16,6 +16,7 @@ export interface WriteArgs {
   sensitivity?: string;
   tags?: string[];
   base_sha256?: string;
+  change_summary?: string;
 }
 
 export class WriteError extends Error {
@@ -102,11 +103,6 @@ export async function save(
   onPath: (path: string) => void,
 ) {
   if (!grant.capabilities?.includes("write")) throw denied();
-  const body = trim(args.content);
-  const opening = /^---[\t \r]*\n/.exec(trim(body.replace(/^\uFEFF/, "")));
-  const afterOpening = opening?.input.slice(opening[0].length);
-  if (!body || encode(args.content).byteLength > bodyLimit || args.content.includes("\0") ||
-      (afterOpening !== undefined && /(?:^|\n)(---|\.\.\.)[\t \r]*(?=\n|$)/.test(afterOpening))) throw invalid();
 
   const sensitivity = args.sensitivity ?? "internal";
   const tags: string[] = kind === "report" ? ["report", "daily"] : ["note"];
@@ -127,6 +123,16 @@ export async function save(
     const members: unknown = JSON.parse(roster);
     if (!strings(members) || !members.includes(member)) throw new WriteError("denied", "unknown_member");
   }
+
+  const changeSummary = trim(args.change_summary ?? "");
+  if (args.base_sha256 && !changeSummary) {
+    throw new WriteError("invalid", "change_summary_required", undefined, "更新には change_summary が必要です。何をなぜ変えたかを書いてください。");
+  }
+  const body = trim(args.content);
+  const opening = /^---[\t \r]*\n/.exec(trim(body.replace(/^\uFEFF/, "")));
+  const afterOpening = opening?.input.slice(opening[0].length);
+  if (!body || encode(args.content).byteLength > bodyLimit || args.content.includes("\0") ||
+      (afterOpening !== undefined && /(?:^|\n)(---|\.\.\.)[\t \r]*(?=\n|$)/.test(afterOpening))) throw invalid();
 
   const key = kind === "report" ? args.date : args.slug;
   if (!key) throw invalid();
@@ -172,6 +178,7 @@ export async function save(
     const header = {
       actor, author: member, author_id: member, created_at: created, doc_id: docID, kind, project: "agents",
       provenance: { actor, type: "canonical" }, self_declared: selfDeclared, sensitivity, tags, title, updated_at: time,
+      ...(changeSummary && { change_summary: changeSummary }),
     };
     const source = formatDocument(header as Record<string, unknown>, args.content);
     const parsed = frontmatter(source);

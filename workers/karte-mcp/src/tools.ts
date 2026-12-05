@@ -3,6 +3,13 @@ import { memberPattern } from "./policy-schema.mjs";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
+export const writeRules = [
+  "本文には今の状態を書き、更新では全文を書き直してください。",
+  "「決まったこと」と「まだ決まっていないこと」は見出しで分け、短く平易な言葉で書いてください。",
+  "古い内容は消し、日付つきの節を末尾に足さないでください。",
+  "変更の理由や経緯は本文に足さず、change_summary に書いてください。更新には現在の base_sha256 と change_summary が必要です。",
+].join("\n");
+
 export const bodyLimit = 256 * 1024;
 const writeFields: Record<string, Field> = {
   member_id: { type: "string", pattern: memberPattern, description: "Member ID. Must match the token if it is linked to a member." },
@@ -11,6 +18,12 @@ const writeFields: Record<string, Field> = {
   sensitivity: { type: "string", enum: ["public", "internal"], default: "internal" },
   tags: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 128 } },
   base_sha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+  change_summary: {
+    type: "string", minLength: 1, maxLength: 500,
+    // Allow tabs and line breaks, but require visible text and reject other control characters.
+    pattern: /^(?=[\s\S]*[^\s\u0000-\u001f\u007f-\u009f])[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]*$/.source,
+    description: "何をなぜ変えたかを、本文ではなくここに書いてください。更新では必須です。",
+  },
 };
 
 export const tools: { name: string; annotations: typeof annotations; description: string; inputSchema: InputSchema }[] = [
@@ -47,7 +60,7 @@ export const tools: { name: string; annotations: typeof annotations; description
   {
     name: "karte_write_report",
     annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
-    description: "Write a daily Markdown report for the specified member. Updates require the current file SHA-256.",
+    description: "指定したメンバーの日報を書きます。\n" + writeRules,
     inputSchema: {
       type: "object", additionalProperties: false, required: ["date", "content", "member_id"],
       properties: {
@@ -59,7 +72,7 @@ export const tools: { name: string; annotations: typeof annotations; description
   {
     name: "karte_write_note",
     annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
-    description: "Write a Markdown note for the specified member. Updates require the current file SHA-256.",
+    description: "指定したメンバーのノートを書きます。\n" + writeRules,
     inputSchema: {
       type: "object", additionalProperties: false, required: ["slug", "content", "member_id"],
       properties: { ...writeFields, slug: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,63}$" } },
