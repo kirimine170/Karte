@@ -118,7 +118,10 @@ export async function save(
   if (!permitted(grant, sensitivity, tags)) throw denied();
   const member = args.member_id;
   const selfDeclared = linkedMember === null;
-  if (!selfDeclared && member !== linkedMember) throw new WriteError("denied", "member_mismatch");
+  if ((!selfDeclared && member !== linkedMember) ||
+      (member.startsWith("KTO-") && (selfDeclared || !actor.startsWith("user:")))) {
+    throw new WriteError("denied", "member_mismatch");
+  }
   const roster = await env.DB.prepare("SELECT value FROM config WHERE key = 'members'").first<string>("value");
   if (roster !== null) {
     const members: unknown = JSON.parse(roster);
