@@ -791,7 +791,7 @@ test("lists both write tools for a grant with write capability", async () => {
     .bind(JSON.stringify({ protocol_version: "1.0", actors: { [agent]: grant } })).run();
   const reply = await (await send(rpc("tools/list"), await issue(agent, member))).json<{ result: { tools: unknown[] } }>();
   expect(reply.result.tools).toMatchObject([writeReport, writeNote].map(name => ({
-    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT[MG]?-[0-9]{4}$" } } },
+    name, inputSchema: { required: expect.arrayContaining(["member_id"]), properties: { member_id: { pattern: "^KT[MGO]?-[0-9]{4}$" } } },
     annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: false },
   })));
 });
@@ -854,6 +854,15 @@ test.each([
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test.each([null, "KTO-0001"])("Grok tokens cannot write as a ChatGPT OAuth member (linked member: %s)", async linked => {
+  const call = await writer(linked);
+  const member_id = "KTO-0001";
+  await env.DB.prepare("INSERT INTO config VALUES ('members', ?)").bind(JSON.stringify([member_id])).run();
+  expect(await call(writeReport, { ...report, member_id })).toEqual({
+    failed: true, value: { status: "denied", code: "member_mismatch" },
+  });
 });
 
 test("serializes writes and preserves reads when Drive refuses an upload", async () => {

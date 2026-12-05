@@ -558,11 +558,11 @@ test("limits registration and validates the registered redirect before authoriza
   await startOAuth(params);
 });
 
-test("OAuth write consent is linked to one member and is revoked when the link changes", async () => {
+test.each(["KTM-0001", "KTO-0001"])("OAuth write consent for %s is revoked when its member assignment changes", async member => {
   const params = { ...await authParams(), scope: "karte.read karte.write" };
   const unmapped = await finishOAuth(await startOAuth(params));
   expect(unmapped.searchParams.get("error")).toBe("access_denied");
-  await db.DB.prepare("INSERT INTO oauth_write_members VALUES (?, 'KTM-0001')").bind(email).run();
+  await db.DB.prepare("INSERT INTO oauth_write_members VALUES (?, ?)").bind(email, member).run();
   const target = await finishOAuth(await startOAuth(params));
   const code = target.searchParams.get("code")!;
   expect(code).toBeTruthy();

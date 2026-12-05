@@ -3,7 +3,7 @@ import { execute, quote } from "./admin.mjs";
 const usage = "Usage: node scripts/put-oauth-member.mjs <Google email> <member ID|--remove> [--apply]";
 const [, , email, member, option, ...extra] = process.argv;
 if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$(?![\s\S])/.test(email) ||
-    (member !== "--remove" && !/^KTM?-[0-9]{4}(?![\s\S])/.test(member ?? "")) ||
+    (member !== "--remove" && !/^KT[MO]?-[0-9]{4}(?![\s\S])/.test(member ?? "")) ||
     extra.length || (option && option !== "--apply")) {
   console.error(usage);
   process.exit(1);

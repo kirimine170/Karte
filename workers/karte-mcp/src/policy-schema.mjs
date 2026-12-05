@@ -1,7 +1,7 @@
 import { normalize } from "./text-normalization.mjs";
 
 export const agentPattern = /^agent:(?:(?:grok|muse|chatgpt)(?::[a-z0-9][a-z0-9_]{0,31})?|gemini:[a-z0-9][a-z0-9_]{0,31})$/;
-export const memberPattern = "^KT[MG]?-[0-9]{4}$";
+export const memberPattern = "^KT[MGO]?-[0-9]{4}$";
 export const geminiMemberPattern = /^KTG-[0-9]{4}(?![\s\S])/;
 export const geminiRedirectPattern = /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/[A-Za-z0-9_-]{1,256}(?![\s\S])/;
 export const projectPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
