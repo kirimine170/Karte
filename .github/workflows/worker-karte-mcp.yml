@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &paths
       - 'workers/karte-mcp/**'
+      - 'frontend/public/postlab-renderer/renderer.mjs'
       - 'internal/contextcore/**'
       - 'internal/frontmatter/**'
       - 'internal/decisionlog/**'

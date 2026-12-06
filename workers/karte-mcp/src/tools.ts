@@ -1,5 +1,6 @@
 import { object, trim } from "./shared";
 import { memberPattern } from "./policy-schema.mjs";
+import { maxCaption, maxImageDataLength, maxTags, postPreviewPath, postPreviewToolName } from "./post-preview";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
@@ -45,6 +46,21 @@ const changeFields = {
 const requiredChange = ["member_id", "doc_id", "base_sha256", "change_summary"];
 
 export const tools: { name: string; annotations: typeof annotations; description: string; inputSchema: InputSchema }[] = [
+  {
+    name: postPreviewToolName,
+    annotations,
+    description: `Make a PNG Instagram draft card from the user's photo, caption and hashtags. Display the returned PNG to the user. ` +
+      `Use the photo's actual binary data encoded as a data URL. If the connector can send files directly, POST multipart/form-data to ${postPreviewPath} ` +
+      `on this server with the same Bearer authentication, image as a file, caption as text and tags as a JSON array. The response is a downloadable PNG.`,
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["image_data", "caption"],
+      properties: {
+        image_data: { type: "string", minLength: 1, maxLength: maxImageDataLength, description: "JPEG, PNG or WebP data URL with base64-encoded photo bytes up to 704 KiB." },
+        caption: { type: "string", maxLength: maxCaption, description: "Post caption." },
+        tags: { type: "array", maxItems: maxTags, items: { type: "string", minLength: 1, maxLength: 65 }, description: "Hashtags, with or without a leading #." },
+      },
+    },
+  },
   {
     name: "karte_search",
     annotations,

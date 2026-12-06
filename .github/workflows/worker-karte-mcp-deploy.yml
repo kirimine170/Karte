@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'workers/karte-mcp/**'
+      - 'frontend/public/postlab-renderer/renderer.mjs'
       - '.github/workflows/worker-karte-mcp-deploy.yml'
   workflow_dispatch:
 

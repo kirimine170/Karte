@@ -1,8 +1,9 @@
 {
   "name": "karte-mcp",
   "main": "src/index.ts",
-  "compatibility_date": "2025-12-01",
+  "compatibility_date": "2026-03-24",
   "workers_dev": true,
+  "browser": { "binding": "POST_PREVIEW_BROWSER" },
   "d1_databases": [
     // Replace these placeholders with the IDs of the two D1 databases.
     { "binding": "DB", "database_name": "karte-docs", "database_id": "REPLACE_WITH_DOCS_ID", "migrations_dir": "migrations" },
