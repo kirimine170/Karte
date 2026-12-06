@@ -306,12 +306,20 @@ export interface InboxItem {
     events: InboxEvent[] | null;
 }
 
+export interface InstagramDraftFile {
+    name: string;
+    draftJSON: string;
+    photos?: Array<{ name: string; mime: string; data: string }>;
+}
+
 export interface WailsAppAPI {
     IsTranslocated(): Promise<boolean>;
     GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
     RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
     SaveInstagramDraft?(draftJSON: string): Promise<string>;
     SaveInstagramImage?(filename: string, jpegBase64: string): Promise<string>;
+    SaveInstagramProject?(filename: string, draftJSON: string, sources: string[]): Promise<string>;
+    OpenInstagramDraftFile?(): Promise<InstagramDraftFile | null>;
     GetFileList(): Promise<FileItem[]>;
     ListResearchResources(): Promise<ResearchResource[]>;
     LoadResearchResource(path: string): Promise<ResearchResource>;

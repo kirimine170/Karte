@@ -4,11 +4,17 @@ document.body.insertAdjacentHTML('afterbegin', ICONS);
 
 const $ = id => document.getElementById(id);
 const STORAGE = 'karte.post-lab.draft.v1';
+const FILE_CHANNEL = 'karte.postlab.file.v1';
+const nativeApp = window.parent !== window ? window.parent.go?.main?.App : null;
+const nativeDrafts = Boolean(nativeApp?.OpenInstagramDraftFile && nativeApp?.SaveInstagramProject);
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+const maxProjectBytes = 48 * 1024 * 1024;
 const defaults = () => ({ mode: 'app', aspect: '0.8', username: 'karte_studio', location: 'Kyoto, Japan', caption: '小さな発見を，日々のなかに．🌿 窓辺に届くやわらかな光と，お気に入りのグリーン．いつもより少しだけ，ゆっくり過ごしてみる．\n\n何気ない日常にも，残しておきたい瞬間がある．\nあなたの今日の「小さな発見」は何ですか？\n\n#暮らしの記録 #日々のこと #KarteStudio', devices: ['compact', 'standard', 'android'], textScale: 100, collapsedLines: 2, gridRatio: 0.75, customWidth: 360, customHeight: 780, pendingImages: [] });
 let state = defaults();
 let storedDraft = false;
 try { const saved = localStorage.getItem(STORAGE); if (saved) { state = { ...state, ...parseManifest(JSON.parse(saved)) }; storedDraft = true; } } catch { /* A damaged draft does not prevent startup． */ }
 let images = [], active = 0, view = 'feed', previewZoom = 0.72, nextId = 1;
+let projectName = '';
 let toastTimer, renderFrame, saveTimer, loadGeneration = 0;
 let fileQueue = Promise.resolve();
 const expanded = new Set();
@@ -29,7 +35,7 @@ function save() {
   saveTimer = setTimeout(() => {
     try {
       localStorage.setItem(STORAGE, JSON.stringify(draftManifest()));
-      $('save-status').textContent = '設定を保存済み · 画像は次回再選択';
+      $('save-status').textContent = projectName ? `設定を自動保存 · ${projectName}` : '設定を保存済み · 画像は次回再選択';
     } catch { $('save-status').textContent = '自動保存できません · JSONで保存できます'; }
   }, 250);
 }
@@ -113,7 +119,8 @@ function render() {
   else if (view !== 'guide') renderDevices();
 }
 
-function releaseImages() { for (const image of images) if (!image.sample) URL.revokeObjectURL(image.url); images = []; renderer.clear(); }
+function releasePhotoURLs(photos) { for (const image of photos) if (!image.sample) URL.revokeObjectURL(image.url); }
+function releaseImages() { releasePhotoURLs(images); images = []; renderer.clear(); }
 function loadElement(url) { return new Promise((resolve, reject) => { const element = new Image(); element.onload = () => resolve(element); element.onerror = () => reject(new Error('画像を読み込めませんでした．')); element.src = url; }); }
 async function addSample(generation = loadGeneration) {
   const element = await loadElement('./assets/sample.svg');
@@ -123,27 +130,37 @@ async function addSample(generation = loadGeneration) {
   state.pendingImages = state.pendingImages.filter(item => item !== pending);
 }
 
+async function readPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const element = await loadElement(url);
+    if (element.naturalWidth * element.naturalHeight > 80000000) throw new Error('試作品の上限8000万画素を超えています．');
+    return { id: nextId++, name: file.name, file, element, url, width: element.naturalWidth, height: element.naturalHeight, type: file.type, bytes: file.size, crop: { x: 0.5, y: 0.5, zoom: 1 } };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
 async function addFiles(files, generation) {
   if (generation !== loadGeneration) return;
   const errors = [];
   for (const file of Array.from(files)) {
     if (generation !== loadGeneration) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { errors.push(`${file.name}：JPEG・PNG・WebPを選んでください．`); continue; }
+    if (!imageTypes.includes(file.type)) { errors.push(`${file.name}：JPEG・PNG・WebPを選んでください．`); continue; }
     if (images.length >= 20) { errors.push('この試作品では20枚まで読み込めます．'); break; }
     if (images.length + state.pendingImages.length >= 20 && !state.pendingImages.some(item => item.filename === file.name)) { errors.push('下書きの未選択画像を含めると20枚になります．元画像と同じファイル名で追加してください．'); continue; }
     if (file.size > 30 * 1024 * 1024) { errors.push(`${file.name}：試作品の読み込み上限30MiBを超えています．`); continue; }
-    const url = URL.createObjectURL(file);
     try {
-      const element = await loadElement(url);
-      if (generation !== loadGeneration) { URL.revokeObjectURL(url); return; }
-      // Guard excessive canvas decode dimensions as a local implementation limit．
-      if (element.naturalWidth * element.naturalHeight > 80000000) throw new Error('試作品の上限8000万画素を超えています．');
+      const image = await readPhoto(file);
+      if (generation !== loadGeneration) { releasePhotoURLs([image]); return; }
       if (images.length === 1 && images[0].sample) releaseImages();
       const pendingIndex = state.pendingImages.findIndex(item => item.filename === file.name);
       const pending = pendingIndex >= 0 ? state.pendingImages.splice(pendingIndex, 1)[0] : null;
-      images.push({ id: nextId++, name: file.name, element, url, width: element.naturalWidth, height: element.naturalHeight, type: file.type, bytes: file.size, crop: pending?.crop || { x: 0.5, y: 0.5, zoom: 1 } });
+      if (pending) image.crop = pending.crop;
+      images.push(image);
       active = images.length - 1;
-    } catch (error) { URL.revokeObjectURL(url); errors.push(`${file.name}：${error.message}`); }
+    } catch (error) { errors.push(`${file.name}：${error.message}`); }
   }
   $('file-input').value = '';
   expanded.clear(); scheduleRender();
@@ -154,29 +171,36 @@ function queueFiles(files) {
   fileQueue = fileQueue.then(() => addFiles(snapshot, generation)).catch(() => toast('画像を読み込めませんでした．もう一度選択してください．'));
 }
 
+function imageBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('元画像を読み出せませんでした．'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function nativeFileRequest(operation, payload = {}) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { window.removeEventListener('message', receive); reject(new Error('ファイル操作の応答がありません．')); }, 180000);
+    function receive(event) {
+      if (event.source !== window.parent || event.origin !== window.location.origin || event.data?.channel !== FILE_CHANNEL || event.data.id !== id) return;
+      clearTimeout(timeout); window.removeEventListener('message', receive);
+      if (event.data.error) reject(new Error(event.data.error)); else resolve(event.data);
+    }
+    window.addEventListener('message', receive);
+    window.parent.postMessage({ channel: FILE_CHANNEL, id, operation, ...payload }, location.origin === 'null' ? '*' : location.origin);
+  });
+}
+
 async function download(blob, filename) {
-  // Browser previews use downloads．The desktop app delegates only file persistence．
-  if (window.parent !== window && window.parent.go) {
+  if (nativeApp) {
     const operation = blob.type === 'image/jpeg' ? 'image' : 'draft';
-    const content = operation === 'draft' ? await blob.text() : await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',')[1]);
-      reader.onerror = () => reject(new Error('JPEGを読み出せませんでした．'));
-      reader.readAsDataURL(blob);
-    });
-    const id = crypto.randomUUID();
     try {
-      const path = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => { window.removeEventListener('message', receive); reject(new Error('保存の応答がありません．')); }, 180000);
-        function receive(event) {
-          if (event.source !== window.parent || event.origin !== window.location.origin || event.data?.channel !== 'karte.postlab.file.v1' || event.data.id !== id) return;
-          clearTimeout(timeout); window.removeEventListener('message', receive);
-          if (event.data.error) reject(new Error(event.data.error)); else resolve(event.data.path);
-        }
-        window.addEventListener('message', receive);
-        window.parent.postMessage({ channel: 'karte.postlab.file.v1', id, operation, filename, content }, location.origin === 'null' ? '*' : location.origin);
-      });
-      return Boolean(path);
+      const content = operation === 'draft' ? await blob.text() : await imageBase64(blob);
+      const response = await nativeFileRequest(operation, { filename, content });
+      return Boolean(response.path);
     } catch (error) { toast(error.message); return false; }
   }
   const url = URL.createObjectURL(blob), anchor = document.createElement('a');
@@ -260,33 +284,98 @@ $('save-draft').addEventListener('click', async () => {
   const manifest = draftManifest();
   if (await download(new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' }), 'karte-instagram-draft.json')) toast('下書きJSONを保存しました．元画像は別途保管してください．');
 });
+
+$('save-project').hidden = !nativeDrafts;
+function setDraftDialogBusy(busy) {
+  $('save-project').disabled = busy;
+  $('import-button').disabled = busy;
+}
+$('save-project').addEventListener('click', async () => {
+  setDraftDialogBusy(true);
+  try {
+    await fileQueue;
+    if (!images.length || state.pendingImages.length || images.some(image => !image.file)) {
+      throw new Error('画像付きで保存するには，下書きの元画像をすべて追加してください．');
+    }
+    const files = images.map(image => image.file);
+    if (files.reduce((total, file) => total + file.size, 0) > maxProjectBytes) throw new Error('元画像は合計48 MiBまで保存できます．');
+    const content = JSON.stringify(draftManifest());
+    const filename = projectName;
+    const generation = loadGeneration;
+    const sources = [];
+    for (const file of files) sources.push(await imageBase64(file));
+    const response = await nativeFileRequest('save-project', { filename, content, sources });
+    if (response.path) {
+      const savedName = response.path.split(/[/\\]/).pop();
+      if (generation === loadGeneration) { projectName = savedName; save(); }
+      toast(`画像付き下書きを保存しました． ${savedName}`);
+    }
+  } catch (error) { toast(error.message || '画像付き下書きを保存できませんでした．'); }
+  finally { setDraftDialogBusy(false); }
+});
+
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); $('save-draft').click(); }
 });
-$('import-button').addEventListener('click', () => $('draft-input').click());
+
+async function openLegacyDraft(text) {
+  const next = parseManifest(JSON.parse(text));
+  ++loadGeneration;
+  state = { ...defaults(), ...next }; projectName = ''; active = 0; expanded.clear(); renderer.clear();
+  const retained = [], remaining = [...images], pending = [];
+  for (const item of state.pendingImages) {
+    const index = remaining.findIndex(image => item.filename === image.name);
+    if (index >= 0) { const [image] = remaining.splice(index, 1); image.crop = item.crop; retained.push(image); }
+    else pending.push(item);
+  }
+  releasePhotoURLs(remaining);
+  state.pendingImages = pending;
+  images = retained;
+  if (!images.length && state.pendingImages.some(item => item.filename === 'sample.svg')) await addSample();
+  syncControls(); scheduleRender();
+  toast(state.pendingImages.length ? '下書きを開きました．元画像を追加すると位置を復元します．' : '下書きを開きました．');
+}
+
+async function openProject(draft) {
+  const next = parseManifest(JSON.parse(draft.draftJSON));
+  if (next.pendingImages.length !== draft.photos.length) throw new Error('下書きと元画像の枚数が一致しません．');
+  const loaded = [], generation = loadGeneration;
+  try {
+    for (const [index, source] of draft.photos.entries()) {
+      const bytes = Uint8Array.from(atob(source.data), character => character.charCodeAt(0));
+      const image = await readPhoto(new File([bytes], source.name, { type: source.mime }));
+      image.crop = next.pendingImages[index].crop;
+      loaded.push(image);
+      if (generation !== loadGeneration) { releasePhotoURLs(loaded); return; }
+    }
+  } catch (error) { releasePhotoURLs(loaded); throw error; }
+  ++loadGeneration;
+  releaseImages();
+  state = { ...defaults(), ...next, pendingImages: [] };
+  images = loaded; active = 0; projectName = draft.name; expanded.clear();
+  syncControls(); scheduleRender();
+  toast(`画像付き下書きを開きました． ${projectName}`);
+}
+
+$('import-button').addEventListener('click', async () => {
+  if (!nativeDrafts) { $('draft-input').click(); return; }
+  setDraftDialogBusy(true);
+  try {
+    const { draft } = await nativeFileRequest('open-draft');
+    if (draft?.photos) await openProject(draft);
+    else if (draft) await openLegacyDraft(draft.draftJSON);
+  } catch (error) { toast(error.message || '下書きを読み込めませんでした．'); }
+  finally { setDraftDialogBusy(false); }
+});
 $('draft-input').addEventListener('change', async event => {
   const file = event.target.files[0]; if (!file) return;
   try {
     if (file.size > 1024 * 1024) throw new Error('下書きJSONは1MiB以内にしてください．');
-    const next = parseManifest(JSON.parse(await file.text()));
-    ++loadGeneration;
-    state = { ...defaults(), ...next }; active = 0; expanded.clear(); renderer.clear();
-    const retained = [], remaining = [...images], pending = [];
-    for (const item of state.pendingImages) {
-      const index = remaining.findIndex(image => item.filename === image.name);
-      if (index >= 0) { const [image] = remaining.splice(index, 1); image.crop = item.crop; retained.push(image); }
-      else pending.push(item);
-    }
-    for (const image of remaining) if (!image.sample) URL.revokeObjectURL(image.url);
-    state.pendingImages = pending;
-    images = retained;
-    if (!images.length && state.pendingImages.some(item => item.filename === 'sample.svg')) await addSample();
-    syncControls(); scheduleRender();
-    toast(state.pendingImages.length ? '下書きを開きました．元画像を追加すると位置を復元します．' : '下書きを開きました．');
+    await openLegacyDraft(await file.text());
   } catch (error) { toast(error.message || '下書きを読み込めませんでした．'); }
   event.target.value = '';
 });
-$('reset-button').addEventListener('click', async () => { ++loadGeneration; releaseImages(); state = defaults(); active = 0; expanded.clear(); await addSample(); syncControls(); scheduleRender(); toast('サンプルを読み込みました．'); });
+$('reset-button').addEventListener('click', async () => { ++loadGeneration; releaseImages(); state = defaults(); projectName = ''; active = 0; expanded.clear(); await addSample(); syncControls(); scheduleRender(); toast('サンプルを読み込みました．'); });
 
 syncControls();
 if (!storedDraft || state.pendingImages.some(item => item.filename === 'sample.svg')) {
