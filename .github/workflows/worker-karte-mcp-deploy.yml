@@ -68,6 +68,38 @@ jobs:
           KARTE_MCP_OAUTH_ALLOWED_EMAILS: ${{ secrets.KARTE_MCP_OAUTH_ALLOWED_EMAILS }}
           KARTE_WEB_ALLOWED_EMAILS: ${{ secrets.KARTE_WEB_ALLOWED_EMAILS }}
         run: node scripts/ci-config.mjs
+      - name: Check Worker secret inheritance
+        env: *cloudflare
+        shell: bash
+        run: |
+          worker=$(jq -er '.name' wrangler.ci.jsonc)
+          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${worker}"
+
+          cloudflare_get() {
+            printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" |
+              curl --config - --fail --silent --show-error --max-time 15 "$1"
+          }
+
+          active_versions=$(cloudflare_get "$api/deployments" | jq -er '(.result.deployments[0].versions // []) | map(.version_id) | join("\n")')
+          if [[ -z "$active_versions" ]]; then exit 0; fi
+          latest=$(cloudflare_get "$api/versions?per_page=1" | jq -er '.result.items[0].id')
+          if [[ "$active_versions" == "$latest" ]]; then exit 0; fi
+
+          secret_names() {
+            cloudflare_get "$api/versions/$1" |
+              jq -r '.result.resources.bindings[] | select(.type | startswith("secret")) | .name' |
+              sort -u
+          }
+
+          latest_secrets=$(secret_names "$latest")
+          for version in $active_versions; do
+            deployed_secrets=$(secret_names "$version")
+            missing=$(comm -23 <(printf '%s\n' "$deployed_secrets") <(printf '%s\n' "$latest_secrets"))
+            if [[ -n "$missing" ]]; then
+              echo "::error::The latest uploaded Worker version is missing deployed secrets. Restore those bindings before deploying."
+              exit 1
+            fi
+          done
       - name: Apply D1 migrations
         env: *cloudflare
         run: |
@@ -97,19 +129,25 @@ jobs:
           exit 1
       - name: Check custom domain authentication
         if: env.KARTE_CUSTOM_DOMAIN != ''
+        shell: bash
         run: |
+          custom_url="https://${KARTE_CUSTOM_DOMAIN}"
           for attempt in {1..12}; do
             if status=$(curl -s --max-time 10 --output /dev/null --write-out '%{http_code}' \
               --request POST --header 'Content-Type: application/json' \
-              --data '{"jsonrpc":"2.0","id":1,"method":"ping"}' -- "https://${KARTE_CUSTOM_DOMAIN}/mcp") &&
+              --data '{"jsonrpc":"2.0","id":1,"method":"ping"}' -- "$custom_url/mcp") &&
               [[ "$status" == 401 ]]; then
-              exit 0
+              if [[ "$KARTE_MCP_OAUTH" != on ]] ||
+                curl --fail --silent --show-error --max-time 10 "$custom_url/.well-known/oauth-protected-resource" |
+                  jq -e --arg url "$custom_url" '.resource == ($url + "/mcp") and (.authorization_servers | index($url) != null)' >/dev/null; then
+                exit 0
+              fi
             fi
             if [[ "$attempt" -lt 12 ]]; then
               sleep 10
             fi
           done
-          echo "::error::Expected HTTP 401 from MCP custom domain, got ${status:-no response}"
+          echo "::error::The MCP custom domain did not respond with HTTP 401 and the configured authentication metadata."
           exit 1
       - name: Check web routes
         env:
@@ -131,8 +169,12 @@ jobs:
           if [[ -n "$KARTE_CUSTOM_DOMAIN" ]]; then
             result=$(curl -sS --max-time 10 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
               -- "https://${KARTE_CUSTOM_DOMAIN}/")
-            if [[ "$result" != "404 " && "$result" != "302 https://${KARTE_CUSTOM_DOMAIN}/auth/login" ]]; then
-              echo "::error::Expected HTTP 404 or a redirect to /auth/login from the custom domain root"
+            expected="404 "
+            if jq -e '.vars | ((.WEB_ALLOWED_EMAILS // "") != "" or (.WEB_ALLOWED_DOMAINS // "") != "")' wrangler.ci.jsonc >/dev/null; then
+              expected="302 https://${KARTE_CUSTOM_DOMAIN}/auth/login"
+            fi
+            if [[ "$result" != "$expected" ]]; then
+              echo "::error::The custom domain root did not match the configured web login state."
               exit 1
             fi
           fi
