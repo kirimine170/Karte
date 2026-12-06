@@ -8,6 +8,7 @@ export const writeRules = [
   "小さな直しには karte_edit を使ってください。",
   "「決まったこと」と「まだ決まっていないこと」は見出しで分け、短く平易な言葉で書いてください。",
   "古い内容は消し、日付つきの節を末尾に足さないでください。",
+  "古くなったノートは消さず、karte_supersede で印を付けてください。",
   "変更の理由や経緯は本文に足さず、change_summary に書いてください。更新には現在の base_sha256 と change_summary が必要です。",
 ].join("\n");
 
@@ -15,6 +16,8 @@ export const bodyLimit = 256 * 1024;
 const dateField = { type: "string", format: "date" } as const;
 export const slugPattern = "^[a-z0-9][a-z0-9-]{0,63}$";
 export const editToolName = "karte_edit";
+export const historyToolName = "karte_history";
+export const supersedeToolName = "karte_supersede";
 const editOptions = ["replace_section", "replace_text"] as const;
 
 const writeFields: Record<string, Field> = {
@@ -32,6 +35,15 @@ const writeFields: Record<string, Field> = {
   },
 };
 
+const docIDField = { type: "string", minLength: 1, maxLength: 256 } as const;
+const changeFields = {
+  member_id: writeFields.member_id,
+  doc_id: docIDField,
+  base_sha256: writeFields.base_sha256,
+  change_summary: writeFields.change_summary,
+};
+const requiredChange = ["member_id", "doc_id", "base_sha256", "change_summary"];
+
 export const tools: { name: string; annotations: typeof annotations; description: string; inputSchema: InputSchema }[] = [
   {
     name: "karte_search",
@@ -41,6 +53,7 @@ export const tools: { name: string; annotations: typeof annotations; description
       type: "object",
       properties: {
         query: { type: "string", description: "Text to search for in title, body, and frontmatter fields.", minLength: 1, maxLength: 2048 },
+        include_superseded: { type: "boolean", default: false },
         top_k: { type: "integer", minimum: 1, maximum: 20, default: 10 },
         projects: { type: "array", minItems: 1, maxItems: 64, items: { type: "string", maxLength: 64, pattern: "^(\\*|[a-z0-9][a-z0-9._-]{0,63})$" }, description: "Restrict the search to these projects. Omit for all projects allowed by policy." },
         tags: { type: "array", minItems: 1, maxItems: 64, items: { type: "string", minLength: 1, maxLength: 128 }, description: "Restrict the search to documents carrying every requested tag." },
@@ -57,7 +70,7 @@ export const tools: { name: string; annotations: typeof annotations; description
     inputSchema: {
       type: "object",
       properties: {
-        doc_id: { type: "string", description: "Stable document identifier from frontmatter (doc_id field).", minLength: 1, maxLength: 256 },
+        doc_id: { ...docIDField, description: "Stable document identifier from frontmatter (doc_id field)." },
       },
       required: ["doc_id"],
       additionalProperties: false,
@@ -90,13 +103,10 @@ export const tools: { name: string; annotations: typeof annotations; description
     description: "ノートや日報の一部だけを直し、本文を今の状態に保ちます。変更の経緯は change_summary に書いてください。",
     inputSchema: {
       type: "object", additionalProperties: false,
-      required: ["member_id", "doc_id", "base_sha256", "change_summary"],
+      required: requiredChange,
       oneOf: editOptions.map(name => ({ required: [name] })),
       properties: {
-        member_id: writeFields.member_id,
-        doc_id: { type: "string", minLength: 1, maxLength: 256 },
-        base_sha256: writeFields.base_sha256,
-        change_summary: writeFields.change_summary,
+        ...changeFields,
         replace_section: {
           type: "object", additionalProperties: false, required: ["heading", "content"],
           properties: {
@@ -114,11 +124,38 @@ export const tools: { name: string; annotations: typeof annotations; description
       },
     },
   },
+  {
+    name: historyToolName,
+    annotations,
+    description: "文書の変更履歴を新しい順に読みます。version を指定すると、その版の全文を返します。",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["doc_id"],
+      properties: {
+        doc_id: docIDField,
+        version: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
+      },
+    },
+  },
+  {
+    name: supersedeToolName,
+    annotations: { ...annotations, readOnlyHint: false, destructiveHint: true },
+    description: "自分のノートや日報に、置き換える文書を指定して古くなった印を付けます。undo を true にすると印を外します。",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: requiredChange,
+      properties: {
+        ...changeFields,
+        superseded_by: { ...docIDField, description: "置き換え先の文書 ID。undo が true のときは省きます。" },
+        undo: { type: "boolean", default: false },
+      },
+    },
+  },
 ];
 
 type Field =
   | InputSchema
   | { type: "string"; description?: string; minLength?: number; maxLength?: number; pattern?: string; format?: "date"; default?: string; enum?: readonly string[] }
+  | { type: "boolean"; default?: boolean }
   | { type: "integer"; default?: number; minimum: number; maximum: number }
   | { type: "array"; description?: string; minItems?: number; maxItems: number; items: Field };
 
@@ -168,6 +205,8 @@ function fieldIssue(field: Field, value: unknown, name: string): string | undefi
       if (field.enum && !field.enum.includes(value)) return `${name}: unsupported value`;
       return;
     }
+    case "boolean":
+      return typeof value === "boolean" ? undefined : `${name}: must be a boolean`;
     case "integer":
       if (typeof value !== "number" || !Number.isInteger(value)) return `${name}: must be an integer`;
       if (value < field.minimum) return `${name}: must be >= ${field.minimum}`;

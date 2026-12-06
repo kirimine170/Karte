@@ -13,10 +13,12 @@ interface Row {
   sha256: string;
   body: string;
   score: number;
+  status: string;
+  superseded_by: string | null;
 }
 
-type Scope = NonNullable<ReturnType<typeof resolve>>;
-const fields = "doc_id, title, project, kind, tags, sensitivity, path, updated_at, sha256, body";
+export type Scope = NonNullable<ReturnType<typeof resolve>>;
+const fields = "doc_id, title, project, kind, tags, sensitivity, path, updated_at, sha256, body, status, superseded_by";
 function visible(alias: "d" | "other") {
   return `((lower(${alias}.path) <> 'content/inbox' AND lower(${alias}.path) NOT LIKE 'content/inbox/%')
     OR ${alias}.sender_id = ?6)`;
@@ -38,9 +40,16 @@ function filter(scope: Scope, sender: string | null = null) {
   ] as const;
 }
 
+export function readableDocument(scope: Scope, id: string, sender?: string) {
+  const [where, params] = filter(scope, sender);
+  return { where: `d.doc_id = ?7 AND ${where} AND ${uniqueID}`, params: [...params, id] };
+}
+
 function metadata(row: Row) {
   const { doc_id, title, project, kind, tags, sensitivity, path, updated_at, sha256 } = row;
-  return { doc_id, title, project, kind, tags: JSON.parse(tags), sensitivity, relative_path: path, updated_at, sha256 };
+  return { doc_id, title, project, kind, tags: JSON.parse(tags), sensitivity, relative_path: path, updated_at, sha256,
+    ...(row.status === "superseded" && { status: row.status, superseded_by: row.superseded_by }),
+  };
 }
 
 function provenance(row: Row) {
@@ -72,7 +81,7 @@ function snippet(body: string, needles: string[]) {
   return value;
 }
 
-function ranking(scope: Scope, query: string, sender?: string) {
+function ranking(scope: Scope, query: string, sender?: string, includeSuperseded = true) {
   const phrase = lower(trim(query));
   const tokens = [...new Set(phrase.split(/[\p{White_Space}\p{P}\p{S}]+/u).filter(Boolean))];
   const [where, params] = filter(scope, sender);
@@ -86,7 +95,7 @@ function ranking(scope: Scope, query: string, sender?: string) {
             + (instr(project_lower, value) > 0 OR instr(kind_lower, value) > 0))
           FROM json_each(?8)), 0) AS score
       FROM docs d JOIN search_bodies b ON b.drive_file_id = d.drive_file_id
-      WHERE ${where} AND ${uniqueID}
+      WHERE ${where} AND ${uniqueID}${includeSuperseded ? "" : " AND d.status = 'active'"}
     )
   `;
   return { ranked, params: [...params, phrase, JSON.stringify(tokens)], needles: [phrase, ...tokens] };
@@ -116,11 +125,11 @@ export async function listDocuments(db: D1Database, scope: Scope | undefined, qu
   return { status: "ok", results };
 }
 
-export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number, sender: string) {
+export async function search(db: D1Database, scope: Scope | undefined, query: string, topK: number, sender: string, includeSuperseded = false) {
   const diagnostics: [] = [];
   if (!scope) return { status: "denied", results: [], diagnostics };
   if (!scope.canonical) return { status: "ok", results: [], diagnostics };
-  const { ranked, params, needles } = ranking(scope, query, sender);
+  const { ranked, params, needles } = ranking(scope, query, sender, includeSuperseded);
   const { results } = await db.prepare(`${ranked}
     SELECT ${fields}, score FROM docs
     JOIN (SELECT drive_file_id, score FROM ranked WHERE score > 0 ORDER BY score DESC, doc_id LIMIT ?9)
@@ -134,9 +143,9 @@ export async function search(db: D1Database, scope: Scope | undefined, query: st
 
 export async function read(db: D1Database, scope: Scope | undefined, id: string, sender?: string) {
   const row = scope?.canonical ? await (async () => {
-    const [where, params] = filter(scope, sender);
-    return db.prepare(`SELECT ${fields} FROM docs d WHERE doc_id = ?7 AND ${where} AND ${uniqueID}`)
-      .bind(...params, id).first<Row>();
+    const { where, params } = readableDocument(scope, id, sender);
+    return db.prepare(`SELECT ${fields} FROM docs d WHERE ${where}`)
+      .bind(...params).first<Row>();
   })() : null;
   return {
     status: row ? "ok" : "denied",
