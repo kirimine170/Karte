@@ -7,6 +7,7 @@ import { assertion, ServiceAccountDrive } from "../src/drive/service-account";
 import { UserOAuthDrive } from "../src/drive/user-oauth";
 import worker from "../src/index";
 import { mcp } from "../src/mcp";
+import { postPreviewPath, postPreviewToolName } from "../src/post-preview";
 import { decode, encode, sha256, type Env } from "../src/shared";
 import { frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
@@ -156,6 +157,66 @@ const send = (body: object | string, token?: string, extra?: Record<string, stri
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 const rpc = (method: string, params?: object) => ({ jsonrpc: "2.0", method, id: 1, params });
+
+test("renders a Muse post preview from MCP image data or an uploaded photo", async () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoCNsMAALjAYp+pJ8lAAAAAElFTkSuQmCC";
+  const dataUrl = `data:image/png;base64,${png}`;
+  const quickAction = vi.fn(async (_action: string, options: unknown) => {
+    const { screenshotOptions } = options as BrowserRunScreenshotOptions;
+    return screenshotOptions?.encoding === "base64" ? new Response(dataUrl) :
+      new Response(Uint8Array.from(atob(png), byte => byte.charCodeAt(0)), { headers: { "Content-Type": "image/png" } });
+  });
+  const previewEnv = { ...env, POST_PREVIEW_BROWSER: { quickAction } };
+  const muse = await issue("agent:muse:nomatch");
+  const searchOnly = await issue("agent:muse:search_only");
+  const grok = await issue();
+  const request = (path: string, body: BodyInit, token?: string) => mcp(new Request(`https://worker.test${path}`, {
+    method: "POST", body, headers: {
+      ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  }), previewEnv);
+  const callPreview = (args: object, token = muse) => request("/mcp", JSON.stringify(rpc("tools/call", {
+    name: postPreviewToolName, arguments: args,
+  })), token);
+
+  for (const [token, visible] of [[muse, true], [grok, false], [searchOnly, false]] as const) {
+    const list = await request("/mcp", JSON.stringify(rpc("tools/list")), token);
+    const { result } = await list.json<{ result: { tools: { name: string }[] } }>();
+    expect(result.tools.some(tool => tool.name === postPreviewToolName)).toBe(visible);
+  }
+
+  const caption = "夜の散歩 <img src=https://external.example/pixel>";
+  const tags = ["散歩", "#写真", "#散歩"];
+  const args = { image_data: dataUrl, caption, tags };
+  expect(await (await callPreview(args, grok)).json()).toMatchObject({ error: { code: -32602 } });
+  for (const invalid of [{ ...args, image_data: "https://external.example/photo.png" }, { ...args, tags: ["too many words"] }]) {
+    expect(await (await callPreview(invalid)).json()).toMatchObject({ result: { isError: true } });
+  }
+  expect(quickAction).not.toHaveBeenCalled();
+
+  const response = await callPreview(args);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({ result: { content: [{ type: "image", mimeType: "image/png", data: png }, { type: "text" }] } });
+  const [action, options] = quickAction.mock.calls[0] as [string, { html: string; selector: string; cacheTTL: number }];
+  expect(action).toBe("screenshot");
+  expect(options).toMatchObject({ selector: "#post-preview[data-image-ready]", cacheTTL: 0 });
+  expect(options.html).toContain("夜の散歩 &lt;img src=https://external.example/pixel&gt;");
+  expect(options.html).toContain('<p class="tags">#散歩 #写真</p>');
+
+  const upload = new FormData();
+  upload.set("image", new File([Uint8Array.from(atob(png), byte => byte.charCodeAt(0))], "synthetic.png", { type: "image/png" }));
+  upload.set("caption", caption);
+  upload.set("tags", JSON.stringify(tags));
+  expect((await request(postPreviewPath, upload)).status).toBe(401);
+  expect((await request(postPreviewPath, upload, grok)).status).toBe(403);
+  const download = await request(postPreviewPath, upload, muse);
+  expect(download.status).toBe(200);
+  expect(download.headers.get("Content-Type")).toBe("image/png");
+  expect(download.headers.get("Cache-Control")).toBe("no-store");
+  expect(new Uint8Array(await download.arrayBuffer())).toEqual(Uint8Array.from(atob(png), byte => byte.charCodeAt(0)));
+  expect(quickAction).toHaveBeenCalledTimes(2);
+});
 
 test("checks Origin and authenticates before protocol or content type", async () => {
   const token = await issue();

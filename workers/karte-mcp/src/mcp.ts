@@ -4,6 +4,7 @@ import { history } from "./history";
 import { bearerChallenge, oauthConfig, oauthIdentity } from "./oauth";
 import { actorGrant, agentPattern, baseAgent, resolve, type Grant } from "./policy";
 import { geminiMemberPattern } from "./policy-schema.mjs";
+import { callPostPreview, postPreviewPath, postPreviewToolName, uploadPostPreview } from "./post-preview";
 import { encode, now, object, requestText, sha256, type Env } from "./shared";
 import { editToolName, historyToolName, supersedeToolName, tools, validateArguments, writeRules } from "./tools";
 import { supersede, type SupersedeArgs } from "./supersede";
@@ -40,22 +41,27 @@ function plain(status: number, message: string | null, headers?: Record<string, 
 
 export async function mcp(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname !== "/mcp") return plain(404, "404 page not found");
+  const upload = url.pathname === postPreviewPath;
+  if (url.pathname !== "/mcp" && !upload) return plain(404, "404 page not found");
   const origin = request.headers.get("Origin");
-  if (origin === null) return post(request, env);
+  if (origin === null) return post(request, env, upload);
   if (origin !== url.origin && !browserOrigins.has(origin)) return plain(403, "Origin is not allowed");
   const response = request.method === "OPTIONS"
     ? new Response(null, { status: 204, headers: {
       "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
     } })
-    : await post(request, env);
+    : await post(request, env, upload);
   response.headers.set("Access-Control-Allow-Origin", origin);
   response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
   response.headers.append("Vary", "Origin");
   return response;
 }
 
-async function post(request: Request, env: Env): Promise<Response> {
+function previewBrowser(env: Env, agent: string, grant: Grant) {
+  return baseAgent(agent) === "agent:muse" && grant.capabilities?.includes("read") ? env.POST_PREVIEW_BROWSER : undefined;
+}
+
+async function post(request: Request, env: Env, upload: boolean): Promise<Response> {
   try {
     const config = oauthConfig(env, request);
     const unauthorized = () => plain(401, request.method === "HEAD" ? null : "Unauthorized", {
@@ -76,6 +82,8 @@ async function post(request: Request, env: Env): Promise<Response> {
       raw ? actorGrant(JSON.parse(raw), agent) : undefined;
     if (!grant) return unauthorized();
     if (user?.gemini && !member) grant = { ...grant, capabilities: grant.capabilities?.filter(capability => capability !== "write") };
+    const browser = previewBrowser(env, agent, grant);
+    if (upload) return browser ? uploadPostPreview(request, browser) : plain(403, "投稿プレビューの権限がありません．");
     const version = request.headers.get("MCP-Protocol-Version");
     const media = request.headers.get("Content-Type") ?? "";
     if (!/^application\/json\s*(?:;\s*[\w!#$%&'*+.^`|~-]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w!#$%&'*+.^`|~-]+)\s*)*;?$/i.test(media)) {
@@ -131,6 +139,7 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
       return reply({ result: {} });
     case "tools/list": {
       const allowed = tools.filter(({ name }) => {
+        if (name === postPreviewToolName) return Boolean(previewBrowser(env, agent, grant));
         const capability = name === historyToolName ? "read" :
           (name === editToolName || name === supersedeToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
         return grant.capabilities?.includes(capability);
@@ -145,6 +154,14 @@ async function dispatch(input: string, env: Env, agent: string, member: string |
       const tool = tools.find(tool => tool.name === name);
       if (!tool) return error(-32602, `unknown tool: ${name}`);
       const invalid = validateArguments(tool.inputSchema, params.arguments);
+      if (name === postPreviewToolName) {
+        const browser = previewBrowser(env, agent, grant);
+        if (!browser) return error(-32602, `unknown tool: ${name}`);
+        if (invalid || !object(params.arguments)) {
+          return reply({ result: { isError: true, content: [{ type: "text", text: `入力が正しくありません．${invalid}` }] } });
+        }
+        return reply({ result: await callPostPreview(browser, params.arguments) });
+      }
       if (name === "karte_write_report" || name === "karte_write_note") {
         return reply({ result: await writeCall(env, agent, member, grant, name === "karte_write_report" ? "report" : "note",
           params.arguments, invalid) });

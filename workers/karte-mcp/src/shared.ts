@@ -1,6 +1,7 @@
 export interface Env {
   DB: D1Database;
   AUDIT: D1Database;
+  POST_PREVIEW_BROWSER?: Pick<BrowserRun, "quickAction">;
   DRIVE_ID: string;
   DRIVE_ROOT_FOLDER_ID: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
@@ -37,8 +38,8 @@ export function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string");
 }
 
-export async function requestText(request: Request, maxBytes = 1024 * 1024) {
-  const reader = request.body?.getReader();
+export async function bodyBytes(message: Request | Response, maxBytes: number) {
+  const reader = message.body?.getReader();
   const bytes = new Uint8Array(maxBytes);
   let size = 0;
   if (reader) {
@@ -57,5 +58,9 @@ export async function requestText(request: Request, maxBytes = 1024 * 1024) {
       reader.releaseLock();
     }
   }
-  return decode(bytes.subarray(0, size));
+  return bytes.subarray(0, size);
+}
+
+export async function requestText(request: Request, maxBytes = 1024 * 1024) {
+  return decode(await bodyBytes(request, maxBytes));
 }

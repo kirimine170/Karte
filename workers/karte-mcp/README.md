@@ -11,6 +11,7 @@
 | `karte_edit` | 自分のノートや日報の一部を直す |
 | `karte_history` | 文書の変更履歴を読む |
 | `karte_supersede` | 自分のノートや日報に古くなった印を付ける |
+| `karte_preview_instagram` | Museから写真・本文・ハッシュタグを受け取り，投稿プレビューをPNGで返す |
 
 書き込みには policy の `write` と，`KT-0004` の形の `member_id` が必要です。トークンに結びついた ID があれば，同じ ID を指定します。共用トークンでは自己申告になり，監査と文書の `self_declared` に残ります。D1 に名簿がある場合は，名簿にある ID だけが書けます。既存の文書を更新するときは，現在の `sha256` を `base_sha256` に指定し，何をなぜ変えたかを `change_summary` に書きます（500文字まで。作成時は任意です）。最新の変更理由は frontmatter に保存します。
 
@@ -21,6 +22,12 @@
 - `DB` は文書、索引、トークンのハッシュ、policy、同期の状態を持ちます。`AUDIT` は検索，読み取り，書き込みの記録を持ちます。
 
 Worker の書き込み引数は `member_id` です。Go 版の日報では `member` を使います。
+
+## Museで投稿プレビューを作る
+
+`read` があるMuseのKarte接続で，JPEG・PNG・WebPの写真1枚と `caption`，任意の `tags` を指定します．`karte_preview_instagram` には写真を704 KiB以下の `image_data`（base64 data URL）として渡します．結果の `image` はPNGです．描画にはCloudflare Browser Runを使います．カードはその場で返し，Karteへの保存やInstagramへの投稿は行いません．
+
+コネクタから写真ファイルを送れる場合は，同じKarteのBearer認証で `POST /api/post-preview` に `multipart/form-data` を送ると，PNGファイルを受け取れます．`image` は5 MiB以下のファイル，`caption` は本文，`tags` は任意のJSON文字列配列（例 `["散歩","風景"]`）です．本文とタグは合計2,200文字までです．
 
 ## ノートや日報の一部を直す
 
