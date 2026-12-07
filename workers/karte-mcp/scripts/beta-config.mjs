@@ -1,4 +1,5 @@
 import { writeFileSync } from "node:fs";
+import { validEmail, validHostname } from "./allow-list.mjs";
 import { readWranglerTemplate } from "./wrangler-template.mjs";
 
 const accountId = /^[0-9a-f]{32}$/;
@@ -29,16 +30,28 @@ function unique(used, value, kind) {
   used.add(value);
 }
 
-function registerTarget(value, used) {
-  if (!fields(value, ["docsDatabaseId", "auditDatabaseId", "drive"]) ||
+function allowList(value, validate) {
+  if (value === undefined) return "";
+  const entries = Array.isArray(value) && value.map(entry => typeof entry === "string" ? entry.trim().toLowerCase() : "");
+  if (!entries || !entries.every(validate)) throw new Error("Invalid allow list in beta deployment registry");
+  return [...new Set(entries)].join(",");
+}
+
+function registerTarget(value, used, team = false) {
+  if (!object(value)) throw new Error("Invalid target in beta deployment registry");
+  const { allowedEmails, allowedDomains, ...resources } = value;
+  if ((!team && (Object.hasOwn(value, "allowedEmails") || Object.hasOwn(value, "allowedDomains"))) ||
+      !fields(resources, ["docsDatabaseId", "auditDatabaseId", "drive"]) ||
       !matches(value.docsDatabaseId, databaseId) || !matches(value.auditDatabaseId, databaseId)) {
     throw new Error("Missing or invalid database configuration in beta deployment registry");
   }
+  allowList(allowedEmails, validEmail);
+  allowList(allowedDomains, validHostname);
   const drive = value.drive;
   if (!object(drive) || !matches(drive.rootFolderId, driveId) ||
       (drive.kind === "shared" ?
         !fields(drive, ["kind", "driveId", "rootFolderId"]) || !matches(drive.driveId, driveId) :
-        drive.kind !== "my-drive" || !fields(drive, ["kind", "rootFolderId"]))) {
+        drive.kind !== "my-drive" || drive.rootFolderId === "root" || !fields(drive, ["kind", "rootFolderId"]))) {
     throw new Error("Missing or invalid Drive configuration in beta deployment registry");
   }
 
@@ -69,7 +82,7 @@ function registry() {
     if (!matches(team, teamName) || !hostname(host) || host === productionHost) {
       throw new Error("Invalid beta team or overlapping production hostname");
     }
-    registerTarget(target, used);
+    registerTarget(target, used, true);
   }
   return value;
 }
@@ -84,6 +97,7 @@ function config(team) {
   const name = `karte-mcp-beta-${team}`;
   const host = `${team}.${targets.betaDomain}`;
   const target = targets.teams[team];
+  const emails = allowList(target.allowedEmails, validEmail);
   const shared = target.drive.kind === "shared";
   const names = { DB: "docs", AUDIT: "audit" };
   const ids = { DB: target.docsDatabaseId, AUDIT: target.auditDatabaseId };
@@ -110,6 +124,10 @@ function config(team) {
     vars: {
       BETA_HOST: host,
       WEB_HOST: host,
+      WEB_ALLOWED_EMAILS: emails,
+      WEB_ALLOWED_DOMAINS: allowList(target.allowedDomains, validHostname),
+      MCP_OAUTH: emails ? "on" : "off",
+      MCP_OAUTH_ALLOWED_EMAILS: emails,
       DRIVE_KIND: target.drive.kind,
       DRIVE_AUTH: shared ? "service_account" : "user_oauth",
       DRIVE_ID: shared ? target.drive.driveId : "",

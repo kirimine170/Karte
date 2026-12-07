@@ -19,7 +19,7 @@ const inventory = () => ({
   betaDomain: "beta.example.com",
   production: { hostname: "karte.example.com", ...target("prod", 1, 2) },
   teams: {
-    alpha: target("alpha", 3, 4),
+    alpha: { ...target("alpha", 3, 4), allowedEmails: [" Reader@Example.com ", "reader@example.com"], allowedDomains: [" Example.org "] },
     bravo: { ...target("bravo", 5, 6), drive: { kind: "my-drive", rootFolderId: "bravo-root" } },
   },
 });
@@ -53,6 +53,14 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
       ["AUDIT", `karte-mcp-beta-${team}-audit`, inventory().teams[team].auditDatabaseId],
     ]);
   }
+  assert.equal(a.output.vars.WEB_ALLOWED_EMAILS, "reader@example.com");
+  assert.equal(a.output.vars.WEB_ALLOWED_DOMAINS, "example.org");
+  assert.equal(a.output.vars.MCP_OAUTH, "on");
+  assert.equal(a.output.vars.MCP_OAUTH_ALLOWED_EMAILS, "reader@example.com");
+  assert.equal(b.output.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(b.output.vars.WEB_ALLOWED_DOMAINS, "");
+  assert.equal(b.output.vars.MCP_OAUTH, "off");
+  assert.equal(b.output.vars.MCP_OAUTH_ALLOWED_EMAILS, "");
   assert.equal(a.output.vars.DRIVE_KIND, "shared");
   assert.equal(a.output.vars.DRIVE_AUTH, "service_account");
   assert.equal(a.output.vars.DRIVE_ID, "alpha-drive");
@@ -72,10 +80,15 @@ for (const [description, change] of [
   }],
   ["the same database for docs and audit", data => { data.teams.alpha.auditDatabaseId = data.teams.alpha.docsDatabaseId; }],
   ["the production shared Drive", data => { data.teams.alpha.drive.driveId = data.production.drive.driveId; }],
+  ["a My Drive root alias", data => { data.teams.bravo.drive.rootFolderId = "root"; }],
+  ["another team's shared Drive", data => { data.teams.bravo.drive = { ...data.teams.alpha.drive, rootFolderId: "bravo-root" }; }],
   ["another team's folder", data => { data.teams.bravo.drive.rootFolderId = data.teams.alpha.drive.rootFolderId; }],
   ["the production hostname", data => { data.production.hostname = "alpha.beta.example.com"; }],
   ["a workers.dev beta domain", data => { data.betaDomain = "workers.dev"; }],
   ["a missing production exclusion", data => { delete data.production; }],
+  ["an invalid email", data => { data.teams.bravo.allowedEmails = ["synthetic-secret"]; }],
+  ["a wildcard domain", data => { data.teams.alpha.allowedDomains = ["*.example.com"]; }],
+  ["a non-array allow list", data => { data.teams.alpha.allowedEmails = "reader@example.com"; }],
   ["a secret embedded in the registry", data => { data.teams.alpha.secret = "synthetic-secret"; }],
 ]) {
   test(`refuses ${description}`, t => {
@@ -94,4 +107,15 @@ test("requires an enrolled team and the selected Cloudflare account", t => {
     assert.equal(result.status, 1);
     assert.equal(output, undefined);
   }
+});
+
+test("empty email list keeps MCP OAuth off even when web domains are allowed", t => {
+  const data = inventory();
+  data.teams.alpha.allowedEmails = [];
+  const { result, output } = run(t, "alpha", data);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(output.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(output.vars.WEB_ALLOWED_DOMAINS, "example.org");
+  assert.equal(output.vars.MCP_OAUTH, "off");
+  assert.equal(output.vars.MCP_OAUTH_ALLOWED_EMAILS, "");
 });
