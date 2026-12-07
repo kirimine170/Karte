@@ -1,16 +1,8 @@
 import { writeFileSync } from "node:fs";
+import { validEmail, validHostname } from "./allow-list.mjs";
 import { readWranglerTemplate } from "./wrangler-template.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const hostname = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-const emailName = /^[a-z0-9!#$%&'*+/=?^`{|}~_-]+(?:\.[a-z0-9!#$%&'*+/=?^`{|}~_-]+)*$/i;
-const validHostname = value => value.length <= 253 && hostname.test(value) &&
-  value.split(".").every(label => label.length <= 63);
-const validEmail = value => {
-  const parts = value.split("@");
-  return value.length <= 254 && parts.length === 2 && parts[0].length <= 64 &&
-    emailName.test(parts[0]) && validHostname(parts[1]);
-};
 const driveId = /^[A-Za-z0-9_-]+$/;
 const settings = [
   ["REPLACE_WITH_DOCS_ID", "KARTE_DOCS_D1_ID", uuid],
