@@ -1,3 +1,4 @@
+import { syncNotice } from "./sync/health";
 import { read, search } from "./documents";
 import { edit, type EditArgs } from "./edit";
 import { history } from "./history";
@@ -198,7 +199,10 @@ async function call(env: Env, agent: string, grant: Grant, operation: Operation 
       status = payload.status;
       count = "results" in payload && payload.results ? payload.results.length
         : Number("document" in payload ? !!payload.document : "revision" in payload && !!payload.revision);
-      content = [{ type: "text", text: JSON.stringify(payload) }];
+      const notice = operation === "history" ? undefined : await syncNotice(env.DB).catch(() => undefined);
+      const result = notice && "diagnostics" in payload
+        ? { ...payload, diagnostics: [...payload.diagnostics, notice] } : payload;
+      content = [{ type: "text", text: JSON.stringify(result) }];
     } catch {
       code = "processing_failed";
     }

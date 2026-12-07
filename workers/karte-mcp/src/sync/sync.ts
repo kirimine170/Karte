@@ -1,6 +1,7 @@
-import { Budget, DriveError, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
+import { Budget, DriveError, DriveFailure, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
 import { lower, now } from "../shared";
 import { errorReason } from "./errors";
+import { recordSync, syncReason } from "./health";
 import { documentWrites, inboxMessage, inboxPath } from "./document";
 
 export const maxFileBytes = 1_900_000;
@@ -31,38 +32,26 @@ function eligible(name: string) {
 
 const markdown = (file: DriveFile) => /\.md$/i.test(file.name) && !file.mimeType.startsWith("application/vnd.google-apps.");
 
-export async function sync(db: D1Database, drive: DriveAccess, root: string, budget = new Budget(), recordHealth = false) {
+export async function sync(db: D1Database, drive: DriveAccess | (() => DriveAccess), root: string, budget = new Budget()) {
   const lease = crypto.randomUUID();
   const acquired = await db.prepare("UPDATE sync_state SET lease = ?, lease_until = ? WHERE lease_until <= ? AND (SELECT expires_at FROM write_lease) <= ?")
     .bind(lease, Date.now() + 16 * 60 * 1000, Date.now(), Date.now()).run();
   if (!acquired.meta.changes) return;
-  async function recordResult(error: string | null) {
-    const update = db.prepare(`UPDATE sync_state
-      SET failures = CASE WHEN ?1 IS NULL THEN 0 ELSE failures + 1 END, last_error = ?1 WHERE lease = ?2`)
-      .bind(error, lease);
-    if (!recordHealth) {
-      await update.run();
-      return;
-    }
-    await db.batch([update, db.prepare(`INSERT INTO config (key, value)
-      SELECT 'sync_health', ? FROM sync_state WHERE lease = ?
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
-      .bind(JSON.stringify({ lastSyncAt: now(), ok: error === null }), lease)]);
-  }
   try {
-    await new SyncRun(db, drive, root, budget).run();
-    await recordResult(null);
+    await new SyncRun(db, typeof drive === "function" ? drive() : drive, root, budget).run();
+    await recordSync(db, lease, null, null);
   } catch (error) {
-    const message = error instanceof DriveError || error instanceof SyncError ? error.message :
+    const message = error instanceof DriveError || error instanceof SyncError || error instanceof DriveSyncError ? error.message :
       `Sync failed: ${errorReason(error)}`.slice(0, 200);
     console.error(message);
-    await recordResult(message);
+    await recordSync(db, lease, message, syncReason(error));
   } finally {
     await db.prepare("UPDATE sync_state SET lease = NULL, lease_until = 0 WHERE lease = ?").bind(lease).run();
   }
 }
 
 class SyncError extends Error {}
+class DriveSyncError extends DriveFailure {}
 
 function accessLost(error: unknown) {
   return error instanceof DriveError && [403, 404].includes(error.status);
@@ -90,7 +79,7 @@ class SyncRun {
         if (accessLost(error)) await this.checkRoot();
         throw error;
       }
-      if (!token) throw new SyncError("Missing Drive start page token");
+      if (!token) throw new DriveSyncError("Missing Drive start page token");
       await this.checkRoot();
       await this.db.batch([
         this.sql("DELETE FROM folders"), this.sql("DELETE FROM scan_queue"), this.sql("DELETE FROM pending_files"),
@@ -183,7 +172,7 @@ class SyncRun {
       throw error;
     }
     const next = page.nextPageToken ?? page.newStartPageToken;
-    if (!next) throw new SyncError("Missing Drive changes page token");
+    if (!next) throw new DriveSyncError("Missing Drive changes page token");
     // Apply changes before advancing the cursor. Retrying a page is safe.
     for (const { changeType, fileId: id, file, removed } of page.changes ?? []) {
       if (changeType === "drive") {
@@ -229,7 +218,7 @@ class SyncRun {
     }
     if (folder.trashed || folder.mimeType !== folderMime) {
       await this.clearRoot();
-      throw new SyncError("Drive root is not an active folder");
+      throw new DriveSyncError("Drive root is not an active folder");
     }
   }
 
@@ -319,7 +308,7 @@ class SyncRun {
     const length = Math.min(size - offset, this.budget.bytes);
     this.budget.reserve(length);
     const part = length ? await this.drive.download(file.id, offset, length, size) : new ArrayBuffer(0);
-    if (part.byteLength !== length) throw new SyncError("Drive download size changed");
+    if (part.byteLength !== length) throw new DriveSyncError("Drive download size changed");
     if (offset + length < size) {
       await this.db.batch([
         this.sql("INSERT INTO file_chunks VALUES (?, ?, ?)", file.id, offset, part),
