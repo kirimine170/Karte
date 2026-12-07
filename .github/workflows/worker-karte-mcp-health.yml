@@ -1,0 +1,43 @@
+name: Karte MCP Beta Health
+
+on:
+  schedule:
+    - cron: '13 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check beta sync
+        env:
+          KARTE_BETA_HEALTH_URLS: ${{ vars.KARTE_BETA_HEALTH_URLS }}
+        run: |
+          node --input-type=module <<'JS'
+          const urls = (process.env.KARTE_BETA_HEALTH_URLS ?? "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+          for (const line of urls) {
+            let url;
+            try {
+              url = new URL(line);
+              if (url.protocol !== "https:" || url.username || url.password) throw new Error();
+              url = new URL("/healthz", url);
+            } catch {
+              console.error("Expected an HTTPS URL.");
+              process.exitCode = 1;
+              continue;
+            }
+            try {
+              const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+              const body = await response.json().catch(() => null);
+              const ok = typeof body?.ok === "boolean" ? body.ok : null;
+              const reason = ["relogin", "drive", "other"].includes(body?.reason) ? body.reason : null;
+              console.log(url.href, response.status, JSON.stringify({ ok, reason }));
+              if (response.status !== 200 || reason === "relogin" || body === null) process.exitCode = 1;
+            } catch {
+              console.error(url.href, "Request failed.");
+              process.exitCode = 1;
+            }
+          }
+          JS
