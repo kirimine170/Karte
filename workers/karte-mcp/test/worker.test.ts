@@ -227,7 +227,7 @@ test("beta health reports the last sync result without exposing Drive details", 
   const initial = await health();
   expect(initial.status).toBe(503);
   expect(initial.headers.get("Cache-Control")).toBe("no-store");
-  expect(await initial.json()).toEqual({ lastSyncAt: null, ok: null });
+  expect(await initial.json()).toEqual({ lastSyncAt: null, ok: null, reason: null });
 
   await env.DB.prepare("INSERT INTO drive_token VALUES (1, 'synthetic-access', ?)").bind(Date.now() / 1000 + 3600).run();
   const fetcher = vi.fn(async (url: string) => {
@@ -241,16 +241,60 @@ test("beta health reports the last sync result without exposing Drive details", 
     await worker.scheduled({} as ScheduledController, beta);
     const success = await health();
     expect(success.status).toBe(200);
-    expect(await success.json()).toEqual({ lastSyncAt: expect.any(String), ok: true });
+    expect(await success.json()).toEqual({ lastSyncAt: expect.any(String), ok: true, reason: null });
 
+    const { lastSyncAt } = await (await health()).json<{ lastSyncAt: string }>();
     fetcher.mockResolvedValue(Response.json({ error: "synthetic-private-detail" }, { status: 503 }));
     await worker.scheduled({} as ScheduledController, beta);
     const failure = await health();
     expect(failure.status).toBe(503);
-    expect(await failure.json()).toEqual({ lastSyncAt: expect.any(String), ok: false });
+    expect(await failure.json()).toEqual({ lastSyncAt: expect.any(String), ok: false, reason: "drive" });
+    expect(await env.DB.prepare("SELECT json_extract(value, '$.lastSuccessAt') AS at FROM config WHERE key = 'sync_health'")
+      .first("at")).toBe(lastSyncAt);
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("search and read report stale sync and clear the notice after recovery", async () => {
+  const token = await issue();
+  const drive = new FakeDrive();
+  drive.put("alpha", markdown("alpha"));
+  await drive.tick();
+  const check = async (diagnostics: unknown[]) => {
+    for (const [name, args] of [
+      ["karte_search", { query: "synthetic" }],
+      ["karte_read", { doc_id: "alpha" }],
+    ] as const) {
+      const response = await worker.fetch(new Request("https://worker.test/mcp", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify(rpc("tools/call", { name, arguments: args })),
+      }), env);
+      const body = await response.json<{ result: { content: { text: string }[] } }>();
+      expect(JSON.parse(body.result.content[0].text).diagnostics).toEqual(diagnostics);
+    }
+  };
+
+  const successAt = await env.DB.prepare("SELECT json_extract(value, '$.lastSuccessAt') AS at FROM config WHERE key = 'sync_health'")
+    .first<string>("at");
+  const threshold = Date.parse(successAt!) + 30 * 60 * 1000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(threshold - 1);
+  try {
+    await check([]);
+    clock.mockReturnValue(threshold);
+    await check([{ code: "sync_stale", message: "Drive との同期が止まっています。表示が古いかもしれません。" }]);
+  } finally {
+    clock.mockRestore();
+  }
+
+  const beta = { ...env, BETA_HOST: "alpha.beta.example", DRIVE_ROOT_FOLDER_ID: root, DRIVE_AUTH: "user_oauth" };
+  await worker.scheduled({} as ScheduledController, { ...beta, GOOGLE_DRIVE_REFRESH_TOKEN: "" });
+  const health = await worker.fetch(new Request("https://alpha.beta.example/healthz"), beta);
+  expect(health.status).toBe(503);
+  expect(await health.json()).toEqual({ lastSyncAt: expect.any(String), ok: false, reason: "relogin" });
+  await check([{ code: "sync_relogin", message: "Google の許可が切れました。運用者に連絡してください。" }]);
+  await drive.tick();
+  await check([]);
 });
 
 test("renders a Muse post preview from MCP image data or an uploaded photo", async () => {
@@ -710,6 +754,8 @@ test.each([
     const message = `Sync failed: ${reason}`;
     expect(await state()).toMatchObject({ failures: 1, last_error: message });
     expect(logged.mock.calls).toEqual([[message]]);
+    expect(await env.DB.prepare("SELECT json_extract(value, '$.reason') AS reason FROM config WHERE key = 'sync_health'")
+      .first("reason")).toBe(error === "unknown" ? "drive" : "relogin");
   } finally {
     logged.mockRestore();
     vi.unstubAllGlobals();
@@ -1216,6 +1262,8 @@ test("indexes the other queued files and records a safe reason when a file fails
       results: [{ id: "five" }, { id: "bad" }],
     });
     const reason = "Sync failed: D1 UNIQUE constraint failed";
+    expect(await env.DB.prepare("SELECT json_extract(value, '$.reason') AS reason FROM config WHERE key = 'sync_health'")
+      .first("reason")).toBe("other");
     expect(await state()).toMatchObject({ failures: 1, last_error: reason });
     expect(logged.mock.calls).toEqual([[reason]]);
     failing.mockRestore();

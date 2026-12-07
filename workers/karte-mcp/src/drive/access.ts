@@ -36,10 +36,19 @@ export interface DriveAccess {
   download(id: string, offset: number, length: number, size: number): Promise<ArrayBuffer>;
 }
 
-export class DriveError extends Error {
+export class DriveFailure extends Error {}
+export class DriveRelogin extends DriveFailure {}
+
+export class DriveError extends DriveFailure {
   constructor(readonly status: number) {
     super(`Drive API returned HTTP ${status}`);
   }
+}
+
+export function driveJson<T>(response: Response) {
+  return response.json<T>().catch((cause: unknown) => {
+    throw new DriveFailure("invalid JSON response", { cause });
+  });
 }
 
 export const maxRequests = 20;
@@ -51,11 +60,15 @@ export class Budget {
 
   constructor(private readonly signal?: AbortSignal) {}
 
-  fetch(url: string, init: RequestInit) {
+  async fetch(url: string, init: RequestInit) {
     if (this.requests <= 0) throw new Error("Drive request budget exhausted");
     this.requests--;
     // Callers reject non-2xx responses. Manual mode keeps credentials off redirect targets.
-    return fetch(url, { ...init, signal: this.signal, redirect: "manual" });
+    try {
+      return await fetch(url, { ...init, signal: this.signal, redirect: "manual" });
+    } catch (error) {
+      throw new DriveFailure(error instanceof Error ? error.message : "Drive request failed", { cause: error });
+    }
   }
 
   reserve(length: number) {

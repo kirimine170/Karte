@@ -45,7 +45,11 @@ node scripts/revoke-token.mjs agent:muse:synthetic --config wrangler.beta.jsonc 
 
 ## 同期と監査を確認する
 
-チームのホストの `/healthz` は同期処理が最後に終わった時刻 `lastSyncAt` と成否 `ok` を返す。成功は HTTP 200、失敗や記録なしは 503。古い時刻が続くときは cron を確認する。
+チームのホストの `/healthz` は最後の同期処理が終わった時刻 `lastSyncAt`、成否 `ok`、失敗の種類 `reason` を返す。成功は HTTP 200、失敗や記録なしは 503。古い時刻が続くときは cron を確認する。
+
+`reason` が `relogin` で My Drive の許可が切れた場合は、チームの設定を使って `node scripts/drive-oauth-setup.mjs --root "$FOLDER_ID" --config wrangler.beta.jsonc` を再実行する。ブラウザで許可し直し、次の同期後に `/healthz` が HTTP 200 になることを確認する。
+
+GitHub のリポジトリ設定で Actions の変数 `KARTE_BETA_HEALTH_URLS` に、`https://beta.example.com` のようなチームの URL を 1 行に 1 件ずつ入れる。監視は毎時と手動で動き、各 URL の `/healthz` が HTTP 200 以外か `relogin` なら失敗する。変数が空なら確認せずに終わる。
 
 Cloudflare の D1 画面で、対象チームの監査用 D1 を開く。検索と閲覧は `audit_events`、書き込みは `write_audit_events` の新しい行を見る。
 

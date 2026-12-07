@@ -1,5 +1,5 @@
 import type { Env } from "../shared";
-import { Budget } from "./access";
+import { Budget, DriveFailure, DriveRelogin, driveJson } from "./access";
 import { GoogleDrive, type AccessToken, type TokenSource } from "./google-drive";
 
 const tokenURL = "https://oauth2.googleapis.com/token";
@@ -24,7 +24,7 @@ class UserRefreshTokens implements TokenSource {
       (allowLoginClient ? this.env.GOOGLE_OAUTH_CLIENT_ID?.trim() : undefined);
     const clientSecret = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim() ||
       (allowLoginClient ? this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() : undefined);
-    if (!refresh || !clientId || !clientSecret) throw new Error(missingSettings);
+    if (!refresh || !clientId || !clientSecret) throw new DriveRelogin(missingSettings);
 
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([clientId, refresh])));
     const key = this.cacheKey = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -47,14 +47,14 @@ class UserRefreshTokens implements TokenSource {
       const body = await response.json<{ error?: unknown }>().catch(() => null);
       const code = body?.error;
       if (typeof code === "string" && Object.hasOwn(userOAuthErrors, code)) {
-        throw new Error(userOAuthErrors[code as keyof typeof userOAuthErrors]);
+        throw new DriveRelogin(userOAuthErrors[code as keyof typeof userOAuthErrors]);
       }
-      throw new Error(`Google token endpoint returned HTTP ${response.status}`);
+      throw new DriveFailure(`Google token endpoint returned HTTP ${response.status}`);
     }
-    const token = await response.json<{ access_token: string; expires_in: number }>();
+    const token = await driveJson<{ access_token: string; expires_in: number }>(response);
     if (typeof token?.access_token !== "string" || !token.access_token ||
         !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) {
-      throw new Error("Invalid Google token response");
+      throw new DriveFailure("Invalid Google token response");
     }
     const expiresAt = issuedAt + token.expires_in;
     await this.env.DB.prepare("INSERT OR REPLACE INTO drive_user_token (key, access_token, expires_at) VALUES (?, ?, ?)")

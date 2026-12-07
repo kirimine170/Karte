@@ -61,6 +61,7 @@ button {
 }
 button.secondary { border-color: var(--line); }
 button:hover { background: var(--bg); }
+.sync-notice { margin: 0; padding: .65rem 1.25rem; background: var(--accent-glow); border-bottom: 1px solid var(--line-strong); }
 .workspace {
   display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
   flex: 1;
@@ -129,7 +130,7 @@ th { background: var(--bg); }
     --line-strong: #000;
     --accent: #000;
   }
-  .topbar, .sidebar, button, input, select { display: none; }
+  .topbar, .sidebar, .sync-notice, button, input, select { display: none; }
   body, .workspace { display: block; min-height: 0; }
   .preview, .paper { padding: 0; border: 0; }
   article, pre { overflow: visible; }

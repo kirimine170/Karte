@@ -3,6 +3,7 @@ import { listDocuments, read } from "../documents";
 import { audit } from "../mcp";
 import { webScope } from "../policy";
 import type { Env } from "../shared";
+import { syncNotice } from "../sync/health";
 import { callback, cookie, cookieValue, login, loginCookie, session, sessionCookie, webConfig } from "./auth";
 import { css } from "./style";
 
@@ -149,7 +150,9 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
 <span class="doc-title">${escape(doc.title)}</span><span class="doc-path">${escape(doc.path)}</span></a></li>`;
   }).join("");
   const list = items ? `<ul class="documents">${items}</ul>` : "<p>文書が見つかりませんでした．</p>";
-  return page(`${title} | Karte`, `<div class="workspace">
+  const notice = await syncNotice(env.DB).catch(() => undefined);
+  const banner = notice ? `<p class="sync-notice" role="status">${escape(notice.message)}</p>` : "";
+  return page(`${title} | Karte`, `${banner}<div class="workspace">
 <aside class="sidebar" aria-labelledby="list-title">
 <form action="/" method="get" role="search"><label for="q">検索する言葉</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button>検索</button></div></form>

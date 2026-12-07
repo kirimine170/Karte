@@ -8,6 +8,7 @@ const safeMessages = new Set([
   "Drive download budget exhausted",
   "Invalid Google service account secret",
   "Invalid Google token response",
+  "invalid JSON response",
   "Drive response body missing",
   "Drive response range mismatch",
   "Drive response exceeds requested size",

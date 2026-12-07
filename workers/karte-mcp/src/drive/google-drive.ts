@@ -1,5 +1,5 @@
 import type { Env } from "../shared";
-import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile, type FilesPage } from "./access";
+import { Budget, DriveError, DriveFailure, driveJson, folderMime, type ChangesPage, type DriveAccess, type DriveFile, type FilesPage } from "./access";
 
 const endpoint = "https://www.googleapis.com/drive/v3/";
 const fields = "id,name,mimeType,parents,trashed,md5Checksum,modifiedTime,size,version";
@@ -55,8 +55,7 @@ export class GoogleDrive implements DriveAccess {
 
   async startToken() {
     const params: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ? {} : { driveId: this.env.DRIVE_ID };
-    const body = await (await this.get("changes/startPageToken", params))
-      .json<{ startPageToken: string }>();
+    const body = await driveJson<{ startPageToken: string }>(await this.get("changes/startPageToken", params));
     return body.startPageToken;
   }
 
@@ -64,10 +63,10 @@ export class GoogleDrive implements DriveAccess {
     const scope: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ?
       { includeItemsFromAllDrives: "false", spaces: "drive" } :
       { driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true" };
-    return (await this.get("changes", {
+    return driveJson<ChangesPage>(await this.get("changes", {
       ...scope, pageToken, pageSize: "5",
       fields: `nextPageToken,newStartPageToken,changes(changeType,fileId,removed,file(${fields}))`,
-    })).json<ChangesPage>();
+    }));
   }
 
   children(id: string, token?: string) {
@@ -83,13 +82,13 @@ export class GoogleDrive implements DriveAccess {
     const scope: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ?
       { includeItemsFromAllDrives: "false", corpora: "user", spaces: "drive" } :
       { driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", corpora: "drive" };
-    return (await this.get("files", {
+    return driveJson<FilesPage>(await this.get("files", {
       ...scope,
       q: `'${parent}' in parents and trashed = false` +
         (name === undefined ? "" : ` and name = '${name.replace(/[\\']/g, "\\$&")}'`), pageSize: "30",
       fields: `nextPageToken,files(${fields})`,
       ...(token ? { pageToken: token } : {}),
-    })).json<FilesPage>();
+    }));
   }
 
   async createFolder(parent: string, name: string) {
@@ -123,7 +122,7 @@ export class GoogleDrive implements DriveAccess {
   }
 
   async file(id: string, checksum = false) {
-    return (await this.get("files/" + encodeURIComponent(id), { fields: checksum ? writeFields : fields })).json<DriveFile>();
+    return driveJson<DriveFile>(await this.get("files/" + encodeURIComponent(id), { fields: checksum ? writeFields : fields }));
   }
 
   async download(id: string, offset: number, length: number, size: number) {
@@ -131,22 +130,22 @@ export class GoogleDrive implements DriveAccess {
     const response = await this.get("files/" + encodeURIComponent(id), { alt: "media" },
       length === size ? undefined : `bytes=${offset}-${end}`);
     const reader = response.body?.getReader();
-    if (!reader) throw new Error("Drive response body missing");
+    if (!reader) throw new DriveFailure("Drive response body missing");
     try {
       if (length !== size && (response.status !== 206 ||
           response.headers.get("Content-Range") !== `bytes ${offset}-${end}/${size}`)) {
-        throw new Error("Drive response range mismatch");
+        throw new DriveFailure("Drive response range mismatch");
       }
       const result = new Uint8Array(length);
       let written = 0;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        if (written + value.length > length) throw new Error("Drive response exceeds requested size");
+        if (written + value.length > length) throw new DriveFailure("Drive response exceeds requested size");
         result.set(value, written);
         written += value.length;
       }
-      if (written !== length) throw new Error("Incomplete Drive response");
+      if (written !== length) throw new DriveFailure("Incomplete Drive response");
       return result.buffer;
     } finally {
       await reader.cancel();
