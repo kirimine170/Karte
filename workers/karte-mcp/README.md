@@ -168,3 +168,41 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
 `wrangler secret put` で登録した secret は，通常の `wrangler deploy` で残ります．`--keep-vars` はダッシュボードで設定した通常の変数を残すためのフラグなので，この手順では不要です．[Wrangler の説明](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy)
 
 初回の設定と切り替えは，[M2 手順書の8章](../../architecture/KARTE_MCP_CLOUDFLARE_M2_CHECKLIST.md#8-サービスアカウントからしずくのログインに切り替える)を見てください．`node scripts/drive-oauth-setup.mjs --dry-run` では，Google で認可してアカウントを確かめたあと，登録する secret の名前だけを表示します．
+
+### 招待制βの設定確認
+
+`Karte MCP Beta Dry Run` は，変更をPRに出すと型チェックとテストを実行します．手動起動では，GitHubの `karte-mcp-beta` 環境に登録済みの一つのチームを指定し，Worker設定を生成してビルドします．台帳の照合とビルドをローカルで行うため，Cloudflareに接続するトークンは不要です．
+
+- `CLOUDFLARE_ACCOUNT_ID` は対象アカウントのIDをGitHub Environmentの変数に設定します．
+- `KARTE_BETA_TARGETS` は下の形式のJSONを環境シークレットに設定します．本番側の値は現在の本番設定から控えます．Driveの認証情報やトークンは，このJSONに入れずチームごとのWorker secretとして扱います．
+
+```json
+{
+  "accountId": "00000000000000000000000000000000",
+  "betaDomain": "beta.example.com",
+  "production": {
+    "hostname": "karte.example.com",
+    "docsDatabaseId": "10000000-1000-4000-8000-000000000001",
+    "auditDatabaseId": "10000000-1000-4000-8000-000000000002",
+    "drive": { "kind": "shared", "driveId": "prod-drive", "rootFolderId": "prod-root" }
+  },
+  "teams": {
+    "alpha": {
+      "docsDatabaseId": "10000000-1000-4000-8000-000000000003",
+      "auditDatabaseId": "10000000-1000-4000-8000-000000000004",
+      "drive": { "kind": "my-drive", "rootFolderId": "alpha-root" }
+    }
+  }
+}
+```
+
+共有ドライブを使うチームは `drive.kind` を `shared` にし，チーム専用の `driveId` を設定します．`alpha` の接続先は `https://alpha.beta.example.com/mcp`，Worker名は `karte-mcp-beta-alpha`，D1名は `karte-mcp-beta-alpha-docs` と `karte-mcp-beta-alpha-audit` になります．検査は，台帳内のID重複を検出します．Cloudflare上のD1名とIDの照合，Driveフォルダの帰属・権限の検証，招待機能の本番確認はβの公開前に行います．
+
+手元でも同じ環境変数を設定し，`workers/karte-mcp` で確認できます．
+
+```sh
+node scripts/beta-config.mjs alpha && \
+  npx wrangler deploy --dry-run --config wrangler.beta.jsonc --outdir /tmp/karte-beta-build
+```
+
+生成された `wrangler.beta.jsonc` はGitの管理外です．

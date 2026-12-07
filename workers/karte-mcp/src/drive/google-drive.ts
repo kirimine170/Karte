@@ -54,14 +54,18 @@ export class GoogleDrive implements DriveAccess {
   }
 
   async startToken() {
-    const body = await (await this.get("changes/startPageToken", { driveId: this.env.DRIVE_ID }))
+    const params: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ? {} : { driveId: this.env.DRIVE_ID };
+    const body = await (await this.get("changes/startPageToken", params))
       .json<{ startPageToken: string }>();
     return body.startPageToken;
   }
 
   async changes(pageToken: string) {
+    const scope: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ?
+      { includeItemsFromAllDrives: "false", spaces: "drive" } :
+      { driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true" };
     return (await this.get("changes", {
-      driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", pageToken, pageSize: "5",
+      ...scope, pageToken, pageSize: "5",
       fields: `nextPageToken,newStartPageToken,changes(changeType,fileId,removed,file(${fields}))`,
     })).json<ChangesPage>();
   }
@@ -76,8 +80,11 @@ export class GoogleDrive implements DriveAccess {
 
   private async list(id: string, token?: string, name?: string) {
     const parent = id.replace(/[\\']/g, "\\$&");
+    const scope: Record<string, string> = this.env.DRIVE_KIND === "my-drive" ?
+      { includeItemsFromAllDrives: "false", corpora: "user", spaces: "drive" } :
+      { driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", corpora: "drive" };
     return (await this.get("files", {
-      driveId: this.env.DRIVE_ID, includeItemsFromAllDrives: "true", corpora: "drive",
+      ...scope,
       q: `'${parent}' in parents and trashed = false` +
         (name === undefined ? "" : ` and name = '${name.replace(/[\\']/g, "\\$&")}'`), pageSize: "30",
       fields: `nextPageToken,files(${fields})`,

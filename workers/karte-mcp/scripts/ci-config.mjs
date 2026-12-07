@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+import { readWranglerTemplate } from "./wrangler-template.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hostname = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
@@ -27,10 +28,7 @@ function allowedList(name, validate) {
 }
 
 function generateConfig() {
-  const template = readFileSync("wrangler.jsonc", "utf8");
-  // Skip comments while preserving quoted strings, including URLs.
-  const json = template.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (_, quoted) => quoted ?? " ");
-  let config = JSON.stringify(JSON.parse(json), null, 2);
+  let config = JSON.stringify(readWranglerTemplate(), null, 2);
 
   for (const [placeholder, name, pattern] of settings) {
     const value = process.env[name];

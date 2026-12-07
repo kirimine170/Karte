@@ -10,6 +10,9 @@ import { web } from "./web";
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {
+      return new Response(null, { status: 404 });
+    }
     const response = await oauth(request, env, url);
     if (response) return response;
     if (url.pathname === "/auth/callback") {
