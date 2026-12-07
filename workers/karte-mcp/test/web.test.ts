@@ -384,6 +384,7 @@ const oauthRoutes = [
 ];
 const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 const callbackUri = "https://chatgpt.com/connector/oauth/synthetic-id";
+const claudeUri = "https://claude.ai/api/mcp/auth_callback";
 const geminiUri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-synthetic";
 const verifier = "a".repeat(43);
 const clientState = "synthetic+state";
@@ -399,10 +400,11 @@ function registerClient(redirects = [redirectUri, callbackUri], extra = {}) {
   });
 }
 
-async function authParams(uri = redirectUri) {
-  const registered = await registerClient();
+async function authParams(uri = redirectUri, redirects?: string[]) {
+  const registered = await registerClient(redirects);
   expect(registered.status).toBe(201);
-  const { client_id } = await registered.json<{ client_id: string }>();
+  const { client_id, client_name } = await registered.json<{ client_id: string; client_name: string }>();
+  expect(client_name).toBe(uri === claudeUri ? "Claude" : "Synthetic client");
   const challenge = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(verifier))));
   return {
     client_id, redirect_uri: uri, response_type: "code", resource, state: clientState,
@@ -423,9 +425,12 @@ async function confirmation(params: Record<string, string>) {
   expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   const html = await response.text();
+  const clientName = params.redirect_uri === geminiUri ? "Gemini" : params.redirect_uri === claudeUri ? "Claude" : "ChatGPT";
+  expect(html).toContain(`${clientName} に Karte の読み取り`);
+  if (params.redirect_uri === claudeUri) expect(html).toContain("ログイン後は claude.ai に戻ります");
   expect(html).toContain(params.scope?.includes("karte.write")
     ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
-    : `${params.redirect_uri === geminiUri ? "Gemini" : "ChatGPT"} に Karte の読み取りを許可します`);
+    : "読み取りを許可します");
   expect(html).toContain(`method="post" action="${startPath}"`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
@@ -568,9 +573,14 @@ test("limits registration and validates the registered redirect before authoriza
   for (const uri of [
     "https://chatgpt.com.evil.test/connector/oauth/id", "http://chatgpt.com/connector/oauth/id",
     "https://chatgpt.com/connector/oauth/id?next=evil", "https://chatgpt.com/connector/oauth/../id",
+    "https://claude.com/api/mcp/auth_callback", "http://localhost:3000/api/mcp/auth_callback",
+    "http://claude.ai/api/mcp/auth_callback", "https://claude.ai:443/api/mcp/auth_callback",
+    "https://claude.ai.evil.test/api/mcp/auth_callback", "https://claude.ai/api/mcp/auth_callback/",
+    claudeUri + "?next=evil", claudeUri + "#fragment", claudeUri + "\n",
   ]) {
     expect(await (await registerClient([uri])).json()).toEqual({ error: "invalid_redirect_uri" });
   }
+  expect(await (await registerClient([redirectUri, claudeUri])).json()).toEqual({ error: "invalid_redirect_uri" });
   expect((await registerClient(Array(5).fill(redirectUri))).status).toBe(400);
   expect((await registerClient([redirectUri], { client_name: "x".repeat(129) })).status).toBe(400);
   expect((await registerClient([redirectUri], { unknown: "x".repeat(8192) })).status).toBe(400);
@@ -590,8 +600,30 @@ test("limits registration and validates the registered redirect before authoriza
   await startOAuth(params);
 });
 
-test.each(["KTM-0001", "KTO-0001"])("OAuth write consent for %s is revoked when its member assignment changes", async member => {
-  const params = { ...await authParams(), scope: "karte.read karte.write" };
+test("connects Claude through dynamic registration and issues a token", async () => {
+  const params = await authParams(claudeUri, [claudeUri]);
+  const rejected = await authorize({ ...params, redirect_uri: redirectUri });
+  expect(rejected.status).toBe(400);
+  expect(rejected.headers.get("Location")).toBeNull();
+
+  const target = await finishOAuth(await startOAuth(params));
+  expect(target.origin + target.pathname).toBe(claudeUri);
+  const code = target.searchParams.get("code");
+  expect(code).toBeTruthy();
+  const response = await exchange({
+    grant_type: "authorization_code", code: code!, client_id: params.client_id,
+    redirect_uri: claudeUri, code_verifier: verifier,
+  });
+  expect(response.status).toBe(200);
+  const issued = await response.json<{ access_token: string; scope: string }>();
+  expect(issued.scope).toBe("karte.read");
+  expect((await oauthMcp(issued.access_token)).status).toBe(200);
+});
+
+test.each([
+  [redirectUri, "KTM-0001"], [redirectUri, "KTO-0001"], [claudeUri, "KTO-0001"],
+])("OAuth write consent for %s and %s is revoked when its member assignment changes", async (uri, member) => {
+  const params = { ...await authParams(uri, [uri]), scope: "karte.read karte.write" };
   const unmapped = await finishOAuth(await startOAuth(params));
   expect(unmapped.searchParams.get("error")).toBe("access_denied");
   await db.DB.prepare("INSERT INTO oauth_write_members VALUES (?, ?)").bind(email, member).run();
@@ -599,7 +631,7 @@ test.each(["KTM-0001", "KTO-0001"])("OAuth write consent for %s is revoked when 
   const code = target.searchParams.get("code")!;
   expect(code).toBeTruthy();
   const response = await exchange({
-    grant_type: "authorization_code", code, client_id: params.client_id, redirect_uri: redirectUri, code_verifier: verifier,
+    grant_type: "authorization_code", code, client_id: params.client_id, redirect_uri: uri, code_verifier: verifier,
   });
   expect(response.status).toBe(200);
   const issued = await response.json<{ access_token: string; refresh_token: string; scope: string }>();
