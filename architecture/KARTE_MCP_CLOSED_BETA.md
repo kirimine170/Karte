@@ -15,6 +15,15 @@
 3. チームの Worker に `GOOGLE_OAUTH_CLIENT_ID`、`GOOGLE_OAUTH_CLIENT_SECRET`、チーム専用の `WEB_SESSION_SECRET` を設定する。共有ドライブには `GOOGLE_SERVICE_ACCOUNT_JSON` を使う。My Drive では下の設定ファイルを生成してから `node scripts/drive-oauth-setup.mjs --root "$FOLDER_ID" --config wrangler.beta.jsonc` を実行する。認証情報は端末や CI の共有ログに残さない。
 4. `GET /healthz` と合成文書の検索で確認し、チームの `/mcp` と[テスター向け案内](KARTE_MCP_CLOSED_BETA_TESTERS.md)を送る。
 
+## チーム独自のドメインを使う
+
+1. 台帳のチームに `customHost`（例 `karte.example.org`）を入れ、台帳の先頭に SaaS 用のゾーン名 `saasZone`（例 `example.com`）を入れる。生成される Worker ルートは、そのゾーンの `karte.example.org/*`。
+2. しずくは SaaS 用ゾーンで Cloudflare for SaaS を有効にする。プロキシを有効にした DNS レコード（例 `service.example.com` の AAAA に `100::`）を作り、フォールバック先に設定する。[Cloudflare のフォールバック設定](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/advanced-settings/worker-as-origin/)
+3. しずくは `customHost` をカスタムホスト名に追加する。お客さんにはそこからフォールバック先（例 `service.example.com`）への CNAME を設定してもらう。お客さん側も Cloudflare なら、CNAME は「DNS のみ」にする。Cloudflare でホスト名と証明書が両方とも `Active` になったことを確認する。[CNAME のプロキシ設定とルート](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/configuration/hostname-routing/#o2o-behavior)
+4. チームの Google OAuth クライアントの戻り先に `https://<customHost>/auth/callback` を登録する。公開後にそのホストで `/healthz`、Google ログイン、`/mcp` を確認する。
+
+Free・Pro・Business では100件まで含まれ、追加は1件0.10米ドル。有効化には支払い情報が必要。[Cloudflare の料金](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/plans/) · [有効化の手順](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/enable/)
+
 ## テスターとトークンを管理する
 
 `workers/karte-mcp` で作業する。台帳とアカウント ID を端末の環境変数に安全に読み込み、操作するたびにチームの設定を作り直す。生成したファイルの Worker 名、ホスト、DB と AUDIT の ID を手元で照合する。

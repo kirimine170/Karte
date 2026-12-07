@@ -180,6 +180,7 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
 {
   "accountId": "00000000000000000000000000000000",
   "betaDomain": "beta.example.com",
+  "saasZone": "example.com",
   "production": {
     "hostname": "karte.example.com",
     "docsDatabaseId": "10000000-1000-4000-8000-000000000001",
@@ -188,6 +189,7 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
   },
   "teams": {
     "alpha": {
+      "customHost": "karte.example.org",
       "docsDatabaseId": "10000000-1000-4000-8000-000000000003",
       "auditDatabaseId": "10000000-1000-4000-8000-000000000004",
       "drive": { "kind": "my-drive", "rootFolderId": "alpha-root" },
@@ -197,7 +199,13 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
 }
 ```
 
-共有ドライブを使うチームは `drive.kind` を `shared` にし，チーム専用の `driveId` を設定します．`alpha` の接続先は `https://alpha.beta.example.com/mcp`，Worker名は `karte-mcp-beta-alpha`，D1名は `karte-mcp-beta-alpha-docs` と `karte-mcp-beta-alpha-audit` になります．検査は，台帳内のID重複を検出します．Cloudflare上のD1名とIDの照合，Driveフォルダの帰属・権限の検証，招待機能の本番確認はβの公開前に行います．
+共有ドライブを使うチームは `drive.kind` を `shared` にし，チーム専用の `driveId` を設定します．`alpha` のWorker名は `karte-mcp-beta-alpha`，D1名は `karte-mcp-beta-alpha-docs` と `karte-mcp-beta-alpha-audit` になります．検査は，台帳内のID重複を検出します．Cloudflare上のD1名とIDの照合，Driveフォルダの帰属・権限の検証，招待機能の本番確認はβの公開前に行います．
+
+チーム独自のドメインを使う場合は、チームに `customHost`、台帳の先頭に Cloudflare for SaaS を使うゾーン名 `saasZone` を入れます。この例の接続先は `https://karte.example.org/mcp` で、Worker は `karte.example.org/*` を受けます。`customHost` を省くと、従来どおり `https://alpha.beta.example.com/mcp` を使います。
+
+しずくは SaaS 用ゾーンで Cloudflare for SaaS を有効にし、フォールバック先を設定して `customHost` を追加します。お客さんにフォールバック先への CNAME（DNS のみ）を設定してもらい、ホスト名と証明書が両方とも `Active` になったことを確認します。Google OAuth に `https://<customHost>/auth/callback` を登録します。詳しくは [独自ドメインの運用手順](../../architecture/KARTE_MCP_CLOSED_BETA.md#チーム独自のドメインを使う) を参照してください。
+
+Free・Pro・Business では100件まで含まれ、追加は1件0.10米ドルです。有効化には支払い情報が必要です。[Cloudflare の料金](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/plans/) · [有効化の手順](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/enable/)
 
 手元でも同じ環境変数を設定し，`workers/karte-mcp` で確認できます．
 
