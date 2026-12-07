@@ -1,5 +1,5 @@
 import { encode, type Env } from "../shared";
-import { Budget } from "./access";
+import { Budget, DriveFailure, DriveRelogin, driveJson } from "./access";
 import { GoogleDrive, type TokenSource } from "./google-drive";
 
 const tokenURL = "https://oauth2.googleapis.com/token";
@@ -42,17 +42,17 @@ class ServiceAccountTokens implements TokenSource {
     try {
       jwt = await assertion(JSON.parse(this.env.GOOGLE_SERVICE_ACCOUNT_JSON ?? ""), issued);
     } catch {
-      throw new Error("Invalid Google service account secret");
+      throw new DriveRelogin("Invalid Google service account secret");
     }
     const response = await this.budget.fetch(tokenURL, {
       method: "POST",
       body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
-    if (!response.ok) throw new Error(`Google token endpoint returned HTTP ${response.status}`);
-    const token = await response.json<{ access_token: string; expires_in: number }>();
+    if (!response.ok) throw new DriveFailure(`Google token endpoint returned HTTP ${response.status}`);
+    const token = await driveJson<{ access_token: string; expires_in: number }>(response);
     if (typeof token.access_token !== "string" || !token.access_token || !Number.isFinite(token.expires_in)) {
-      throw new Error("Invalid Google token response");
+      throw new DriveFailure("Invalid Google token response");
     }
     await this.env.DB.prepare("INSERT OR REPLACE INTO drive_token VALUES (1, ?, ?)")
       .bind(token.access_token, issued + token.expires_in).run();
