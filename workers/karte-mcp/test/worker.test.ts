@@ -142,6 +142,7 @@ test("a beta Worker serves MCP only on its team's HTTPS origin", async () => {
   for (const origin of ["https://bravo.beta.example", "https://beta-preview.workers.dev", "http://alpha.beta.example"]) {
     const request = new Request(`${origin}/mcp`, { method: "POST" });
     expect((await worker.fetch(request, betaEnv)).status).toBe(404);
+    expect((await worker.fetch(new Request(`${origin}/healthz`), betaEnv)).status).toBe(404);
   }
   const request = new Request("https://alpha.beta.example/mcp", { method: "POST" });
   expect((await worker.fetch(request, betaEnv)).status).toBe(401);
@@ -204,8 +205,42 @@ test("beta teams with the same member and document IDs keep reads and audits sep
     expect(content).toContain(marker);
     expect(content).not.toContain(otherMarker);
     expect((await read(team, otherToken)).status).toBe(401);
-    expect(await team.AUDIT.prepare("SELECT count(*) AS count FROM audit_events WHERE operation = 'read' AND status = 'ok'")
-      .first("count")).toBe(1);
+    const audit = await team.AUDIT.prepare("SELECT operation, status, actor_id_sha256, recorded_at FROM audit_events").all();
+    expect(audit.results).toEqual([
+      { operation: "read", status: "ok", actor_id_sha256: await sha256(agent), recorded_at: expect.any(String) },
+    ]);
+  }
+});
+
+test("beta health reports the last sync result without exposing Drive details", async () => {
+  const beta = { ...env, BETA_HOST: "alpha.beta.example", DRIVE_ROOT_FOLDER_ID: root };
+  const health = () => worker.fetch(new Request("https://alpha.beta.example/healthz"), beta);
+  const initial = await health();
+  expect(initial.status).toBe(503);
+  expect(initial.headers.get("Cache-Control")).toBe("no-store");
+  expect(await initial.json()).toEqual({ lastSyncAt: null, ok: null });
+
+  await env.DB.prepare("INSERT INTO drive_token VALUES (1, 'synthetic-access', ?)").bind(Date.now() / 1000 + 3600).run();
+  const fetcher = vi.fn(async (url: string) => {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith("/startPageToken")) return Response.json({ startPageToken: "synthetic-page" });
+    if (pathname.endsWith("/files/root")) return Response.json({ id: root, mimeType: folderMime });
+    return Response.json({ files: [] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await worker.scheduled({} as ScheduledController, beta);
+    const success = await health();
+    expect(success.status).toBe(200);
+    expect(await success.json()).toEqual({ lastSyncAt: expect.any(String), ok: true });
+
+    fetcher.mockResolvedValue(Response.json({ error: "synthetic-private-detail" }, { status: 503 }));
+    await worker.scheduled({} as ScheduledController, beta);
+    const failure = await health();
+    expect(failure.status).toBe(503);
+    expect(await failure.json()).toEqual({ lastSyncAt: expect.any(String), ok: false });
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
 
