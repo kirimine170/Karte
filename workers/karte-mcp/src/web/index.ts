@@ -19,6 +19,8 @@ markdown.validateLink = href => {
 };
 
 const escape = markdown.utils.escapeHtml;
+const printPath = "/assets/print.js";
+const printScript = `document.getElementById("print").addEventListener("click", () => window.print());`;
 const security = {
   "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
@@ -27,9 +29,12 @@ const security = {
   "Cache-Control": "private, no-store",
 };
 
-function response(body: string | null, status: number, headers: HeadersInit = {}) {
+function response(body: string | null, status: number, headers: HeadersInit = {}, printable = false) {
   const result = new Headers(headers);
   for (const [name, value] of Object.entries(security)) result.set(name, value);
+  if (printable) {
+    result.set("Content-Security-Policy", security["Content-Security-Policy"] + "; script-src 'self'");
+  }
   return new Response(body, { status, headers: result });
 }
 
@@ -51,7 +56,7 @@ function hidden(name: string, value: string) {
   return `<input type="hidden" name="${name}" value="${escape(value)}">`;
 }
 
-function page(title: string, body: string, theme: Theme, status = 200, location?: URL, headers = new Headers()) {
+function page(title: string, body: string, theme: Theme, status = 200, location?: URL, headers = new Headers(), printable = false) {
   const controls = location ? `<div class="controls">
 <form action="${escape(location.pathname)}" method="get">
 ${["id", "q"].map(key => {
@@ -67,9 +72,9 @@ ${Object.entries(themes).map(([value, label]) =>
   headers.set("Content-Type", "text/html; charset=utf-8");
   return response(`<!doctype html>
 <html lang="ja" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title><link rel="stylesheet" href="/assets/app.css"></head>
+<title>${escape(title)}</title><link rel="stylesheet" href="/assets/app.css">${printable ? `<script src="${printPath}" defer></script>` : ""}</head>
 <body><header class="topbar"><nav aria-label="上のメニュー"><a class="brand" href="/">Karte</a>${controls}</nav></header>
-${body}</body></html>`, status, headers);
+${body}</body></html>`, status, headers, printable);
 }
 
 function message(title: string, body: string, theme: Theme, status: number, headers?: Headers) {
@@ -113,6 +118,7 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
   let title = "プレビュー";
   let preview = "<p>左の一覧から文書を選ぶか，検索してください．</p>";
   let code = 200;
+  let printable = false;
   if (url.pathname !== "/") {
     const dot = url.searchParams.get("id");
     try {
@@ -128,6 +134,7 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
     if (found?.document) {
       const doc = found.document;
       title = doc.title;
+      printable = true;
       preview = `${metadata(doc)}<article>${markdown.render(doc.body)}</article>`;
     } else {
       title = "文書が見つかりません．";
@@ -151,8 +158,9 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
 <div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button>検索</button></div></form>
 <h2 id="list-title">${query ? "検索結果" : "最近の文書"}</h2>
 <div class="list">${list}</div></aside>
-<main class="preview"><div class="paper"><h1>${escape(title)}</h1>${preview}</div></main>
-</div>`, theme, code, url);
+<main class="preview"><div class="paper"><h1>${escape(title)}</h1>
+${printable ? '<button id="print" class="secondary" type="button">印刷</button>' : ""}${preview}</div></main>
+</div>`, theme, code, url, undefined, printable);
 }
 
 export async function web(request: Request, env: Env, url: URL) {
@@ -173,6 +181,7 @@ export async function web(request: Request, env: Env, url: URL) {
   }
   if (request.method !== "GET") return response(null, 405, { Allow: "GET" });
   if (path === "/assets/app.css") return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
+  if (path === printPath) return response(printScript, 200, { "Content-Type": "text/javascript; charset=utf-8" });
   try {
     if (path === "/auth/login") {
       const start = await login(config);

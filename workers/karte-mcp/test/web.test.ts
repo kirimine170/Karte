@@ -99,7 +99,9 @@ test("disables all web routes until the settings are present and keeps MCP separ
     { GOOGLE_OAUTH_CLIENT_ID: "" }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
     { WEB_SESSION_SECRET: "" }, { WEB_HOST: "" }, { WEB_ALLOWED_DOMAINS: " , " },
   ]) {
-    for (const path of ["/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/?theme=dark", "/assets/app.css"]) {
+    for (const path of [
+      "/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/?theme=dark", "/assets/app.css", "/assets/print.js",
+    ]) {
       const hidden = await request(path, undefined, { ...env, ...overrides });
       expect(hidden.status).toBe(404);
       expect(await hidden.text()).toBe("404");
@@ -257,6 +259,18 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(doc.status).toBe(200);
   assertSecurity(doc);
   const article = await doc.text();
+  const printButton = '<button id="print" class="secondary" type="button">印刷</button>';
+  expect(article).toContain(printButton);
+  expect(article).toContain('<script src="/assets/print.js" defer></script>');
+  expect(article).not.toMatch(/\sonclick=/i);
+  expect(doc.headers.get("Content-Security-Policy")?.split("; ")).toContain("script-src 'self'");
+  const missing = await request("/doc/missing", { headers });
+  expect(missing.status).toBe(404);
+  for (const [response, page] of [[recent, home], [result, html], [missing, await missing.text()]] as const) {
+    expect(page).not.toContain(printButton);
+    expect(page).not.toContain("/assets/print.js");
+    expect(response.headers.get("Content-Security-Policy")).not.toContain("script-src");
+  }
   expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
   expect(article).toContain('value="synthetic"');
   expect(article).toContain("<dt>種類</dt><dd>メモ</dd>");
@@ -279,11 +293,28 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(audit.results).toEqual([
     { actor_id: "web:" + email, operation: "read", status: "denied", result_count: 0 },
     { actor_id: "web:" + email, operation: "read", status: "denied", result_count: 0 },
+    { actor_id: "web:" + email, operation: "read", status: "denied", result_count: 0 },
     { actor_id: "web:" + email, operation: "read", status: "ok", result_count: 1 },
     { actor_id: "web:" + email, operation: "read", status: "ok", result_count: 1 },
     { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
     { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
   ]);
+});
+
+test("serves the print styles and button script from the same origin", async () => {
+  const styles = await request("/assets/app.css");
+  expect(styles.status).toBe(200);
+  expect(styles.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+  const css = await styles.text();
+  expect(css).toMatch(/@media print\s*\{/);
+  expect(css).toContain("break-after: avoid-page");
+  expect(css).toMatch(/tr\s*\{\s*break-inside: avoid-page/);
+
+  const script = await request("/assets/print.js");
+  expect(script.status).toBe(200);
+  expect(script.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
+  assertSecurity(script);
+  expect(await script.text()).toContain('addEventListener("click", () => window.print())');
 });
 
 
