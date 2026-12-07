@@ -64,10 +64,15 @@ function registerTarget(value, used, team = false) {
 
 function registry() {
   const value = JSON.parse(process.env.KARTE_BETA_TARGETS ?? "null");
-  if (!fields(value, ["accountId", "betaDomain", "production", "teams"]) ||
+  if (!object(value)) throw new Error("Missing or invalid beta deployment registry");
+  const { saasZone, ...required } = value;
+  if (!fields(required, ["accountId", "betaDomain", "production", "teams"]) ||
       !matches(value.accountId, accountId) || value.accountId !== process.env.CLOUDFLARE_ACCOUNT_ID ||
       !hostname(value.betaDomain) || !object(value.teams)) {
     throw new Error("Missing or invalid beta deployment registry or Cloudflare account");
+  }
+  if (saasZone !== undefined && !hostname(saasZone)) {
+    throw new Error("Invalid SaaS zone in beta deployment registry");
   }
 
   const { production, teams } = value;
@@ -77,12 +82,25 @@ function registry() {
   const { hostname: productionHost, ...productionResources } = production;
   const used = { databases: new Set(), drive: new Set() };
   registerTarget(productionResources, used);
-  for (const [team, target] of Object.entries(teams)) {
+  const hosts = new Set([productionHost]);
+  for (const team of Object.keys(teams)) {
     const host = `${team}.${value.betaDomain}`;
-    if (!matches(team, teamName) || !hostname(host) || host === productionHost) {
-      throw new Error("Invalid beta team or overlapping production hostname");
+    if (!matches(team, teamName) || !hostname(host)) {
+      throw new Error("Invalid beta team or hostname");
     }
-    registerTarget(target, used, true);
+    unique(hosts, host, "hostname");
+  }
+  for (const target of Object.values(teams)) {
+    if (!object(target)) throw new Error("Invalid target in beta deployment registry");
+    const { customHost, ...resources } = target;
+    if (customHost !== undefined) {
+      if (saasZone === undefined) throw new Error("A custom hostname requires a SaaS zone");
+      if (!hostname(customHost) || customHost === saasZone) {
+        throw new Error("Invalid custom hostname in beta deployment registry");
+      }
+      unique(hosts, customHost, "hostname");
+    }
+    registerTarget(resources, used, true);
   }
   return value;
 }
@@ -95,8 +113,8 @@ function config(team) {
 
   const template = readWranglerTemplate();
   const name = `karte-mcp-beta-${team}`;
-  const host = `${team}.${targets.betaDomain}`;
   const target = targets.teams[team];
+  const host = target.customHost ?? `${team}.${targets.betaDomain}`;
   const emails = allowList(target.allowedEmails, validEmail);
   const shared = target.drive.kind === "shared";
   const names = { DB: "docs", AUDIT: "audit" };
@@ -114,7 +132,9 @@ function config(team) {
     compatibility_flags: template.compatibility_flags,
     workers_dev: false,
     preview_urls: false,
-    routes: [{ pattern: host, custom_domain: true }],
+    routes: target.customHost
+      ? [{ pattern: `${host}/*`, zone_name: targets.saasZone }]
+      : [{ pattern: host, custom_domain: true }],
     d1_databases: template.d1_databases.map(binding => ({
       ...binding,
       database_name: `${name}-${names[binding.binding]}`,
