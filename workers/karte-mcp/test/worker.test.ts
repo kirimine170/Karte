@@ -137,15 +137,24 @@ const paths = async () => (await env.DB.prepare("SELECT path FROM docs ORDER BY 
   .results.map(row => row.path);
 const markdown = (id: string, body = "Synthetic body") => `---\ndoc_id: ${id}\n---\n\n${body}\n`;
 
-test("a beta Worker serves MCP only on its team's HTTPS origin", async () => {
-  const betaEnv = { ...env, BETA_HOST: "alpha.beta.example" };
-  for (const origin of ["https://bravo.beta.example", "https://beta-preview.workers.dev", "http://alpha.beta.example"]) {
+test.each([
+  ["alpha.beta.example", "karte.example.org"],
+  ["karte.example.org", "alpha.beta.example"],
+])("a beta Worker serves MCP only on its HTTPS origin %s", async (host, otherHost) => {
+  const betaEnv = { ...env, BETA_HOST: host, WEB_HOST: host };
+  for (const origin of [`https://${otherHost}`, "https://bravo.beta.example", "https://beta-preview.workers.dev", `http://${host}`]) {
     const request = new Request(`${origin}/mcp`, { method: "POST" });
     expect((await worker.fetch(request, betaEnv)).status).toBe(404);
     expect((await worker.fetch(new Request(`${origin}/healthz`), betaEnv)).status).toBe(404);
   }
-  const request = new Request("https://alpha.beta.example/mcp", { method: "POST" });
-  expect((await worker.fetch(request, betaEnv)).status).toBe(401);
+  const request = new Request(`https://${host}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + await issue() },
+    body: JSON.stringify(rpc("initialize")),
+  });
+  const response = await worker.fetch(request, betaEnv);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ result: { protocolVersion: expect.any(String) } });
 });
 
 async function seedOldDoc(id: string, path: string, body = "", db = env.DB) {

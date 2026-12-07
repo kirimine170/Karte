@@ -71,6 +71,50 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
   assert.equal(b.output.vars.DRIVE_ROOT_FOLDER_ID, "bravo-root");
 });
 
+test("uses an exact SaaS route for a team with a custom hostname", t => {
+  const data = inventory();
+  data.saasZone = "example.com";
+  data.teams.alpha.customHost = "karte.example.org";
+
+  const { result, output } = run(t, "alpha", data);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(output.routes, [{ pattern: "karte.example.org/*", zone_name: "example.com" }]);
+  assert.equal(output.vars.BETA_HOST, "karte.example.org");
+  assert.equal(output.vars.WEB_HOST, "karte.example.org");
+
+  const bravo = run(t, "bravo", data);
+  assert.equal(bravo.result.status, 0, bravo.result.stderr);
+  assert.deepEqual(bravo.output.routes, [{ pattern: "bravo.beta.example.com", custom_domain: true }]);
+});
+
+for (const [description, change, message] of [
+  ["a missing SaaS zone", data => { delete data.saasZone; }, /requires a SaaS zone/],
+  ["an invalid SaaS zone", data => { data.saasZone = "*.example.com"; }, /Invalid SaaS zone/],
+  ["the SaaS zone itself", data => { data.teams.alpha.customHost = data.saasZone; }, /Invalid custom hostname/],
+  ["a wildcard hostname", data => { data.teams.alpha.customHost = "*/*"; }, /Invalid custom hostname/],
+  ["a URL", data => { data.teams.alpha.customHost = "https://karte.example.org"; }, /Invalid custom hostname/],
+  ["the production hostname", data => { data.teams.alpha.customHost = data.production.hostname; }, /Overlapping hostname/],
+  ["its own default hostname", data => { data.teams.alpha.customHost = "alpha.beta.example.com"; }, /Overlapping hostname/],
+  ["another team's default hostname", data => {
+    data.teams.alpha.customHost = "bravo.beta.example.com";
+    data.teams.bravo.customHost = "bravo.example.org";
+  }, /Overlapping hostname/],
+  ["another team's custom hostname", data => {
+    data.teams.bravo.customHost = data.teams.alpha.customHost;
+  }, /Overlapping hostname/],
+]) {
+  test(`refuses a custom hostname configuration with ${description}`, t => {
+    const data = inventory();
+    data.saasZone = "example.com";
+    data.teams.alpha.customHost = "karte.example.org";
+    change(data);
+    const { result, output } = run(t, "alpha", data);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.equal(output, undefined);
+  });
+}
+
 for (const [description, change] of [
   ["a production database", data => { data.teams.alpha.auditDatabaseId = data.production.docsDatabaseId; }],
   ["another team's database (case insensitive)", data => {
