@@ -813,3 +813,32 @@ test.each([false, true])("revokes a grant when a used refresh token is replayed 
   expect(await (await exchange({ ...refresh, refresh_token: replacement.refresh_token })).json())
     .toEqual({ error: "invalid_grant" });
 });
+
+test("shows a sync notice above the signed-in workspace only when needed", async () => {
+  const { cookie } = await complete();
+  const signedIn = { headers: { Cookie: cookie } };
+  const beta = { ...env, BETA_HOST: host };
+  const stale = "Drive との同期が止まっています。表示が古いかもしれません。";
+  const relogin = "Google の許可が切れました。運用者に連絡してください。";
+
+  expect(await (await request("/", signedIn)).text()).not.toContain(stale);
+  await env.DB.prepare("INSERT INTO config VALUES ('sync_health', ?)").bind(JSON.stringify({
+    lastSyncAt: new Date().toISOString(), ok: true, reason: null,
+  })).run();
+  expect(await (await request("/", signedIn, beta)).text()).not.toContain(stale);
+
+  await env.DB.prepare("UPDATE config SET value = json_set(value, '$.lastSyncAt', ?) WHERE key = 'sync_health'")
+    .bind(new Date(Date.now() - 31 * 60 * 1000).toISOString()).run();
+  const old = await (await request("/doc/missing", signedIn)).text();
+  expect(old).toContain(`role="status">${stale}</p><div class="workspace">`);
+
+  await env.DB.prepare("UPDATE sync_state SET failures = 1, last_error = 'synthetic-private-detail'").run();
+  await env.DB.prepare("UPDATE config SET value = json_set(value, '$.reason', 'relogin') WHERE key = 'sync_health'").run();
+  const failed = await (await request("/", signedIn, beta)).text();
+  expect(failed).toContain(relogin);
+  expect(failed).not.toContain(stale);
+  expect(failed).not.toContain("synthetic-private-detail");
+  const anonymous = await request("/", undefined, beta);
+  expect(anonymous.status).toBe(302);
+  expect(await anonymous.text()).not.toContain(relogin);
+});
