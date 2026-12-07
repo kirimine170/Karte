@@ -19,8 +19,11 @@ class UserRefreshTokens implements TokenSource {
 
   async accessToken() {
     const refresh = this.env.GOOGLE_DRIVE_REFRESH_TOKEN?.trim() ?? "";
-    const clientId = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim() || this.env.GOOGLE_OAUTH_CLIENT_ID?.trim();
-    const clientSecret = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim() || this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
+    const allowLoginClient = this.env.BETA_HOST === undefined;
+    const clientId = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim() ||
+      (allowLoginClient ? this.env.GOOGLE_OAUTH_CLIENT_ID?.trim() : undefined);
+    const clientSecret = this.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim() ||
+      (allowLoginClient ? this.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() : undefined);
     if (!refresh || !clientId || !clientSecret) throw new Error(missingSettings);
 
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([clientId, refresh])));

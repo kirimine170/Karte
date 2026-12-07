@@ -31,20 +31,32 @@ function eligible(name: string) {
 
 const markdown = (file: DriveFile) => /\.md$/i.test(file.name) && !file.mimeType.startsWith("application/vnd.google-apps.");
 
-export async function sync(db: D1Database, drive: DriveAccess, root: string, budget = new Budget()) {
+export async function sync(db: D1Database, drive: DriveAccess, root: string, budget = new Budget(), recordHealth = false) {
   const lease = crypto.randomUUID();
   const acquired = await db.prepare("UPDATE sync_state SET lease = ?, lease_until = ? WHERE lease_until <= ? AND (SELECT expires_at FROM write_lease) <= ?")
     .bind(lease, Date.now() + 16 * 60 * 1000, Date.now(), Date.now()).run();
   if (!acquired.meta.changes) return;
+  async function recordResult(error: string | null) {
+    const update = db.prepare(`UPDATE sync_state
+      SET failures = CASE WHEN ?1 IS NULL THEN 0 ELSE failures + 1 END, last_error = ?1 WHERE lease = ?2`)
+      .bind(error, lease);
+    if (!recordHealth) {
+      await update.run();
+      return;
+    }
+    await db.batch([update, db.prepare(`INSERT INTO config (key, value)
+      SELECT 'sync_health', ? FROM sync_state WHERE lease = ?
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .bind(JSON.stringify({ lastSyncAt: now(), ok: error === null }), lease)]);
+  }
   try {
     await new SyncRun(db, drive, root, budget).run();
-    await db.prepare("UPDATE sync_state SET failures = 0, last_error = NULL WHERE lease = ?").bind(lease).run();
+    await recordResult(null);
   } catch (error) {
     const message = error instanceof DriveError || error instanceof SyncError ? error.message :
       `Sync failed: ${errorReason(error)}`.slice(0, 200);
     console.error(message);
-    await db.prepare("UPDATE sync_state SET failures = failures + 1, last_error = ? WHERE lease = ?")
-      .bind(message, lease).run();
+    await recordResult(message);
   } finally {
     await db.prepare("UPDATE sync_state SET lease = NULL, lease_until = 0 WHERE lease = ?").bind(lease).run();
   }

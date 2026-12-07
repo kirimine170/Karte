@@ -20,7 +20,9 @@ function options(args) {
     if (args[i] === "--dry-run" && !result.dryRun) result.dryRun = true;
     else if (args[i] === "--root" && !result.root && /^[A-Za-z0-9_-]+$/.test(args[i + 1] ?? "") &&
       !args[i + 1].startsWith("-")) result.root = args[++i];
-    else throw new SetupError("使い方：node scripts/drive-oauth-setup.mjs [--root フォルダID] [--dry-run]");
+    else if (args[i] === "--config" && !result.config && args[i + 1]?.trim() &&
+      !args[i + 1].startsWith("-")) result.config = args[++i];
+    else throw new SetupError("使い方：node scripts/drive-oauth-setup.mjs [--root フォルダID] [--dry-run] [--config 設定ファイル]");
   }
   return result;
 }
@@ -78,10 +80,12 @@ async function getJSON(url, init, label) {
   }
 }
 
-function putSecret(name, value) {
+function putSecret(name, value, config) {
   return new Promise((resolve, reject) => {
     const failed = () => reject(new SetupError(`${name} を設定できませんでした．Wrangler のログインと権限を確かめてください．`));
-    const child = spawn("npx", ["wrangler", "secret", "put", name], { shell: false, stdio: ["pipe", "ignore", "ignore"] });
+    const args = ["wrangler", "secret", "put", name];
+    if (config) args.push("--config", config);
+    const child = spawn("npx", args, { shell: false, stdio: ["pipe", "ignore", "ignore"] });
     child.on("error", failed);
     child.stdin.on("error", failed);
     child.on("close", code => code === 0 ? resolve() : failed());
@@ -90,7 +94,7 @@ function putSecret(name, value) {
 }
 
 export async function main(args, endpoints = google) {
-  const { dryRun, root } = options(args);
+  const { dryRun, root, config } = options(args);
   let hidden = false;
   const output = new Writable({
     write(chunk, encoding, done) {
@@ -146,7 +150,7 @@ export async function main(args, endpoints = google) {
 
     const values = [refresh, clientId, clientSecret];
     for (const [index, name] of secretNames.entries()) {
-      await putSecret(name, values[index]);
+      await putSecret(name, values[index], config);
       console.log(`${name} を設定しました．`);
     }
   } finally {

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { execute, quote } from "./admin.mjs";
+import { adminArgs, execute, quote } from "./admin.mjs";
 
-const usage = "Usage: node scripts/put-policy.mjs <policy.json> [--apply]";
-const [, , path, option, ...extra] = process.argv;
+const usage = "Usage: node scripts/put-policy.mjs <policy.json> [--apply] [--config <path>]";
+const { positionals: [path, ...extra], values } = adminArgs(usage);
 if (!path || extra.length) {
   console.error(usage);
   process.exit(1);
@@ -21,4 +21,4 @@ try {
   console.error("Invalid policy file");
   process.exit(1);
 }
-execute(`INSERT INTO config VALUES ('policy', ${quote(JSON.stringify(policy))}) ON CONFLICT(key) DO UPDATE SET value = excluded.value;`, option, usage);
+execute(`INSERT INTO config VALUES ('policy', ${quote(JSON.stringify(policy))}) ON CONFLICT(key) DO UPDATE SET value = excluded.value;`, values);

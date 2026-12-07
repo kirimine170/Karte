@@ -1,0 +1,110 @@
+name: Karte MCP Beta Dry Run
+
+on:
+  pull_request:
+    paths:
+      - 'workers/karte-mcp/**'
+      - 'frontend/public/postlab-renderer/renderer.mjs'
+      - '.github/workflows/worker-karte-mcp-beta.yml'
+  workflow_dispatch:
+    inputs:
+      team:
+        description: Team registered in the beta target inventory
+        required: true
+        type: string
+      deploy:
+        description: Deploy after the dry run (requires environment approval)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/karte-mcp
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: workers/karte-mcp/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  check:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'kirimine170/Karte' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    environment: karte-mcp-beta
+    defaults:
+      run:
+        working-directory: workers/karte-mcp
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci
+      - name: Generate the selected beta configuration
+        env:
+          BETA_TEAM: ${{ inputs.team }}
+          KARTE_BETA_TARGETS: ${{ secrets.KARTE_BETA_TARGETS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/beta-config.mjs "$BETA_TEAM"
+      - name: Build the beta Worker in dry-run mode
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+          WRANGLER_LOG: error
+        run: |
+          if ! npx wrangler deploy --dry-run --config wrangler.beta.jsonc --outdir "$RUNNER_TEMP/karte-beta" > /dev/null 2>&1; then
+            echo "::error::Beta Wrangler dry run failed"
+            exit 1
+          fi
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.repository == 'kirimine170/Karte' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    environment: karte-mcp-beta
+    concurrency:
+      group: karte-mcp-beta
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: workers/karte-mcp
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci
+      - name: Generate the selected beta configuration
+        env:
+          BETA_TEAM: ${{ inputs.team }}
+          KARTE_BETA_TARGETS: ${{ secrets.KARTE_BETA_TARGETS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/beta-config.mjs "$BETA_TEAM"
+      - name: Apply beta D1 migrations and deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          WRANGLER_LOG: error
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Missing beta Cloudflare API token}"
+          # Wrangler can print the generated bindings, including tester emails.
+          wrangler_beta() {
+            if ! npx wrangler "$@" --config wrangler.beta.jsonc > /dev/null 2>&1; then
+              echo "::error::Beta Wrangler step failed ($*)"
+              return 1
+            fi
+          }
+          wrangler_beta d1 migrations apply DB --remote
+          wrangler_beta d1 migrations apply AUDIT --remote
+          wrangler_beta deploy

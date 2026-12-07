@@ -191,6 +191,7 @@ test("signs an eight hour session and checks expiry, integrity, permission and l
   expect((await request("/", { headers })).status).toBe(200);
   expect((await request("/", { headers: { Cookie: cookie + "x" } })).headers.get("Location")).toBe("/auth/login");
   expect((await request("/", { headers }, { ...env, WEB_ALLOWED_DOMAINS: "other.example.test" })).status).toBe(302);
+  expect((await request("/", { headers }, { ...env, BETA_HOST: host, WEB_ALLOWED_DOMAINS: "" })).status).toBe(404);
   expect((await request("/auth/logout", { headers })).status).toBe(405);
   expect((await request("/auth/logout", { method: "POST", headers: { ...headers, Origin: "https://other.example.test" } })).status).toBe(403);
   const logout = await request("/auth/logout", { method: "POST", headers: { ...headers, Origin: origin } });
@@ -733,6 +734,14 @@ test("exchanges a code once, rotates refresh tokens and enforces the MCP read gr
   expect(await write.json()).toMatchObject({ result: { isError: true } });
   expect((await oauthMcp(access, undefined, undefined, { ...oauthEnv, MCP_OAUTH_ALLOWED_EMAILS: "other@example.test" })).status)
     .toBe(401);
+  const closed = { ...oauthEnv, BETA_HOST: host, WEB_ALLOWED_EMAILS: "", WEB_ALLOWED_DOMAINS: "", MCP_OAUTH_ALLOWED_EMAILS: "" };
+  for (const path of ["/", "/auth/login", "/auth/callback"]) {
+    expect((await request(path, undefined, closed)).status).toBe(404);
+  }
+  for (const [path, method] of oauthRoutes) {
+    expect((await oauthRequest(path, { method }, closed)).status).toBe(404);
+  }
+  expect((await oauthMcp(access, undefined, undefined, closed)).status).toBe(401);
   expect((await oauthMcp(issued.refresh_token)).status).toBe(401);
 
   const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: issued.refresh_token };

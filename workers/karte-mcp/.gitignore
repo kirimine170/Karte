@@ -3,3 +3,4 @@ node_modules/
 .dev.vars*
 .env*
 wrangler.ci.jsonc
+wrangler.beta.jsonc

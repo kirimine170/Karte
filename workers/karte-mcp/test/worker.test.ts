@@ -17,7 +17,12 @@ import queries from "./golden/queries.json";
 import golden from "./golden/results.json";
 import goReport from "./golden/report.json";
 
-const env = bindings as Env & { DOC_MIGRATIONS: D1Migration[]; AUDIT_MIGRATIONS: D1Migration[] };
+const env = bindings as Env & {
+  DOC_MIGRATIONS: D1Migration[];
+  AUDIT_MIGRATIONS: D1Migration[];
+  BETA_TEST_DB: D1Database;
+  BETA_TEST_AUDIT: D1Database;
+};
 const root = "root";
 const agent = "agent:grok:synthetic";
 const fixed = "2026-01-02T03:04:05Z";
@@ -132,21 +137,32 @@ const paths = async () => (await env.DB.prepare("SELECT path FROM docs ORDER BY 
   .results.map(row => row.path);
 const markdown = (id: string, body = "Synthetic body") => `---\ndoc_id: ${id}\n---\n\n${body}\n`;
 
-async function seedOldDoc(id: string, path: string, body = "") {
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO docs
+test("a beta Worker serves MCP only on its team's HTTPS origin", async () => {
+  const betaEnv = { ...env, BETA_HOST: "alpha.beta.example" };
+  for (const origin of ["https://bravo.beta.example", "https://beta-preview.workers.dev", "http://alpha.beta.example"]) {
+    const request = new Request(`${origin}/mcp`, { method: "POST" });
+    expect((await worker.fetch(request, betaEnv)).status).toBe(404);
+    expect((await worker.fetch(new Request(`${origin}/healthz`), betaEnv)).status).toBe(404);
+  }
+  const request = new Request("https://alpha.beta.example/mcp", { method: "POST" });
+  expect((await worker.fetch(request, betaEnv)).status).toBe(401);
+});
+
+async function seedOldDoc(id: string, path: string, body = "", db = env.DB) {
+  await db.batch([
+    db.prepare(`INSERT INTO docs
       (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256,
        md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
       VALUES (?1, ?2, ?1, ?1, 'legacy', 'note', 'internal', '[]', ?3, '', 'revision-1',
       ?4, ?5, ?1, '', '[]', 'legacy', 'note', ?3, 1)`).bind(id, path, fixed, body.length, body),
-    env.DB.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(id, body.toLowerCase()),
+    db.prepare("INSERT INTO search_bodies VALUES (?, ?)").bind(id, body.toLowerCase()),
   ]);
 }
 
-async function issue(id = agent, member: string | null = null) {
+async function issue(id = agent, member: string | null = null, db = env.DB) {
   const secret = crypto.getRandomValues(new Uint8Array(32));
   const token = btoa(String.fromCharCode(...secret)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  await env.DB.prepare("INSERT INTO agent_tokens VALUES (?, ?, ?, NULL, ?)").bind(id, await sha256(secret), fixed, member).run();
+  await db.prepare("INSERT INTO agent_tokens VALUES (?, ?, ?, NULL, ?)").bind(id, await sha256(secret), fixed, member).run();
   return id + "." + token;
 }
 
@@ -157,6 +173,76 @@ const send = (body: object | string, token?: string, extra?: Record<string, stri
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 const rpc = (method: string, params?: object) => ({ jsonrpc: "2.0", method, id: 1, params });
+
+test("beta teams with the same member and document IDs keep reads and audits separate", async () => {
+  const alpha = { ...env, BETA_HOST: "alpha.beta.example" };
+  const bravo = { ...env, BETA_HOST: "bravo.beta.example", DB: env.BETA_TEST_DB, AUDIT: env.BETA_TEST_AUDIT };
+  await applyD1Migrations(bravo.DB, env.DOC_MIGRATIONS);
+  await applyD1Migrations(bravo.AUDIT, env.AUDIT_MIGRATIONS);
+  const betaPolicy = JSON.stringify({ protocol_version: "1.0", actors: {
+    [agent]: { projects: ["legacy"], sensitivity_ceiling: "internal", capabilities: ["search", "read"] },
+  } });
+  for (const team of [alpha, bravo]) {
+    await team.DB.prepare("UPDATE config SET value = ? WHERE key = 'policy'").bind(betaPolicy).run();
+  }
+  await seedOldDoc("same-doc", "content/same-doc.md", "alpha-only fixture", alpha.DB);
+  await seedOldDoc("same-doc", "content/same-doc.md", "bravo-only fixture", bravo.DB);
+  const alphaToken = await issue(agent, "KT-0004", alpha.DB);
+  const bravoToken = await issue(agent, "KT-0004", bravo.DB);
+  const read = (team: typeof alpha, token: string) => worker.fetch(new Request(`https://${team.BETA_HOST}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(rpc("tools/call", { name: "karte_read", arguments: { doc_id: "same-doc" } })),
+  }), team);
+
+  for (const [team, token, otherToken, marker, otherMarker] of [
+    [alpha, alphaToken, bravoToken, "alpha-only", "bravo-only"],
+    [bravo, bravoToken, alphaToken, "bravo-only", "alpha-only"],
+  ] as const) {
+    const response = await read(team, token);
+    expect(response.status).toBe(200);
+    const content = await response.text();
+    expect(content).toContain(marker);
+    expect(content).not.toContain(otherMarker);
+    expect((await read(team, otherToken)).status).toBe(401);
+    const audit = await team.AUDIT.prepare("SELECT operation, status, actor_id_sha256, recorded_at FROM audit_events").all();
+    expect(audit.results).toEqual([
+      { operation: "read", status: "ok", actor_id_sha256: await sha256(agent), recorded_at: expect.any(String) },
+    ]);
+  }
+});
+
+test("beta health reports the last sync result without exposing Drive details", async () => {
+  const beta = { ...env, BETA_HOST: "alpha.beta.example", DRIVE_ROOT_FOLDER_ID: root };
+  const health = () => worker.fetch(new Request("https://alpha.beta.example/healthz"), beta);
+  const initial = await health();
+  expect(initial.status).toBe(503);
+  expect(initial.headers.get("Cache-Control")).toBe("no-store");
+  expect(await initial.json()).toEqual({ lastSyncAt: null, ok: null });
+
+  await env.DB.prepare("INSERT INTO drive_token VALUES (1, 'synthetic-access', ?)").bind(Date.now() / 1000 + 3600).run();
+  const fetcher = vi.fn(async (url: string) => {
+    const { pathname } = new URL(url);
+    if (pathname.endsWith("/startPageToken")) return Response.json({ startPageToken: "synthetic-page" });
+    if (pathname.endsWith("/files/root")) return Response.json({ id: root, mimeType: folderMime });
+    return Response.json({ files: [] });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await worker.scheduled({} as ScheduledController, beta);
+    const success = await health();
+    expect(success.status).toBe(200);
+    expect(await success.json()).toEqual({ lastSyncAt: expect.any(String), ok: true });
+
+    fetcher.mockResolvedValue(Response.json({ error: "synthetic-private-detail" }, { status: 503 }));
+    await worker.scheduled({} as ScheduledController, beta);
+    const failure = await health();
+    expect(failure.status).toBe(503);
+    expect(await failure.json()).toEqual({ lastSyncAt: expect.any(String), ok: false });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("renders a Muse post preview from MCP image data or an uploaded photo", async () => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoCNsMAALjAYp+pJ8lAAAAAElFTkSuQmCC";
@@ -498,6 +584,53 @@ test("connectDrive keeps the service account unless user_oauth is set", () => {
   }, new Budget())).toBeInstanceOf(UserOAuthDrive);
   expect(() => connectDrive({ ...env, DRIVE_AUTH: "other" }, new Budget()))
     .toThrow(/DRIVE_AUTH must be service_account or user_oauth/);
+  expect(() => connectDrive({ ...env, DRIVE_KIND: "my-drive", DRIVE_AUTH: "service_account" }, new Budget()))
+    .toThrow(/My Drive requires DRIVE_AUTH=user_oauth/);
+});
+
+test("uses the user corpus and changes feed for My Drive", async () => {
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", async (url: string | URL, init: RequestInit) => {
+    const request = new Request(url, init);
+    const parsed = new URL(request.url);
+    if (parsed.origin === "https://oauth2.googleapis.com") {
+      return Response.json({ access_token: "synthetic-access", expires_in: 3600 });
+    }
+    expect(request.headers.get("Authorization")).toBe("Bearer synthetic-access");
+    expect(parsed.searchParams.has("driveId")).toBe(false);
+    requests.push(parsed);
+    return Response.json({ startPageToken: "changes-start", files: [], changes: [] });
+  });
+  try {
+    const drive = connectDrive({
+      ...env, BETA_HOST: "alpha.beta.example", DRIVE_ID: "", DRIVE_KIND: "my-drive", DRIVE_AUTH: "user_oauth",
+      GOOGLE_DRIVE_OAUTH_CLIENT_ID: "drive-client", GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: "drive-secret",
+      GOOGLE_DRIVE_REFRESH_TOKEN: "refresh",
+    }, new Budget());
+    expect(await drive.startToken()).toBe("changes-start");
+    await drive.children("selected-folder", "files-page");
+    await drive.changes("changes-start");
+    const [start, files, changes] = requests;
+    expect(start.pathname).toBe("/drive/v3/changes/startPageToken");
+    expect(files.searchParams.get("corpora")).toBe("user");
+    expect(files.searchParams.get("q")).toBe("'selected-folder' in parents and trashed = false");
+    expect(files.searchParams.get("pageToken")).toBe("files-page");
+    expect(files.searchParams.get("includeItemsFromAllDrives")).toBe("false");
+    expect(changes.searchParams.get("spaces")).toBe("drive");
+    expect(changes.searchParams.get("pageToken")).toBe("changes-start");
+    expect(changes.searchParams.get("includeItemsFromAllDrives")).toBe("false");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("requires a dedicated Drive OAuth client in beta", async () => {
+  const drive = connectDrive({
+    ...env, BETA_HOST: "alpha.beta.example", DRIVE_KIND: "my-drive", DRIVE_AUTH: "user_oauth",
+    GOOGLE_OAUTH_CLIENT_ID: "login-client", GOOGLE_OAUTH_CLIENT_SECRET: "login-secret",
+    GOOGLE_DRIVE_REFRESH_TOKEN: "refresh",
+  }, new Budget());
+  await expect(drive.startToken()).rejects.toThrow(/GOOGLE_DRIVE_OAUTH_CLIENT/);
 });
 
 test.each([false, true])("user_oauth caches a separate token (Drive credentials: %s)", async (dedicated) => {

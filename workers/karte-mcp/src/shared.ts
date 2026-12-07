@@ -3,6 +3,7 @@ export interface Env {
   AUDIT: D1Database;
   POST_PREVIEW_BROWSER?: Pick<BrowserRun, "quickAction">;
   DRIVE_ID: string;
+  DRIVE_KIND?: string;
   DRIVE_ROOT_FOLDER_ID: string;
   GOOGLE_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_OAUTH_CLIENT_ID?: string;
@@ -13,6 +14,7 @@ export interface Env {
   DRIVE_AUTH?: string;
   WEB_SESSION_SECRET?: string;
   WEB_HOST?: string;
+  BETA_HOST?: string;
   MCP_OAUTH?: string;
   MCP_OAUTH_ALLOWED_EMAILS?: string;
   WEB_ALLOWED_EMAILS?: string;
