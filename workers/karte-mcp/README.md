@@ -171,7 +171,7 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
 
 ### 招待制βの設定確認
 
-`Karte MCP Beta Dry Run` は，変更をPRに出すと型チェックとテストを実行します．手動起動では，GitHubの `karte-mcp-beta` 環境に登録済みの一つのチームを指定し，Worker設定を生成してビルドします．台帳の照合とビルドをローカルで行うため，Cloudflareに接続するトークンは不要です．
+`Karte MCP Beta Dry Run` は，変更をPRに出すと型チェックとテストを実行します．手動起動では，GitHubの `karte-mcp-beta` 環境に登録済みの一つのチームを指定し，Worker設定を生成してビルドします．台帳の照合とビルドには Cloudflare のトークンは不要です。承認付きの公開と招待の手順は [βの運用手順](../../architecture/KARTE_MCP_CLOSED_BETA.md) を参照してください。
 
 - `CLOUDFLARE_ACCOUNT_ID` は対象アカウントのIDをGitHub Environmentの変数に設定します．
 - `KARTE_BETA_TARGETS` は下の形式のJSONを環境シークレットに設定します．本番側の値は現在の本番設定から控えます．Driveの認証情報やトークンは，このJSONに入れずチームごとのWorker secretとして扱います．
@@ -190,7 +190,8 @@ Drive 用のクライアント設定が空の項目は，Web ログイン用の 
     "alpha": {
       "docsDatabaseId": "10000000-1000-4000-8000-000000000003",
       "auditDatabaseId": "10000000-1000-4000-8000-000000000004",
-      "drive": { "kind": "my-drive", "rootFolderId": "alpha-root" }
+      "drive": { "kind": "my-drive", "rootFolderId": "alpha-root" },
+      "allowedEmails": ["tester@example.com"]
     }
   }
 }
