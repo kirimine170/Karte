@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"karte/internal/decisionlog"
@@ -138,5 +139,36 @@ func writeFixture(t *testing.T, root, relative, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGraphDoesNotAssignDocIDInSharedMirror(t *testing.T) {
+	s := testService(t)
+	s.EnsureDocID = func(content string) (string, string, error) {
+		return "---\ndoc_id: generated\n---\n" + content, "generated", nil
+	}
+	writeFixture(t, s.DataDir, "content/shared/team/note.md", "plain\n")
+	writeFixture(t, s.DataDir, "content/personal.md", "plain\n")
+	writeFixture(t, s.DataDir, "content/shared/team/known.md", "---\ndoc_id: existing\n---\nbody\n")
+	result, err := s.GetGraphData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, node := range result.Nodes {
+		if node.ID == "doc:/shared/team/known.md" {
+			found = true
+			if node.DocID != "existing" {
+				t.Fatalf("shared doc_id was dropped: %+v", node)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("shared document missing from graph")
+	}
+	shared, _ := os.ReadFile(filepath.Join(s.DataDir, "content/shared/team/note.md"))
+	personal, _ := os.ReadFile(filepath.Join(s.DataDir, "content/personal.md"))
+	if string(shared) != "plain\n" || !strings.Contains(string(personal), "doc_id: generated") {
+		t.Fatalf("shared=%q personal=%q", shared, personal)
 	}
 }

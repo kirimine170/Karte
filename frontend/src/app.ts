@@ -224,13 +224,127 @@ export class App {
         await this.components.sidebar?.refreshFileList();
     }
 
+    private externalReloadId = 0;
+    private mountedBoardReloadId = 0;
+
+    private changedPaths(value: unknown): string[] {
+        if (typeof value === 'string' && value !== '') {
+            return [value];
+        }
+        if (Array.isArray(value)) {
+            return value.filter((path): path is string => typeof path === 'string' && path !== '');
+        }
+        return [];
+    }
+
+    private applyExternalFileChanges(value: unknown): void {
+        const paths = this.changedPaths(value);
+        const current = useDocStore.getState().currentPath;
+        const boardPath = useBoardStore.getState().board?.path ?? '';
+        if (current && paths.includes(current)) {
+            if (this.openDocumentMovedOn(current) || this.boardHasUnsavedEdits(current)) {
+                this.noticeDriveChangeIfEditing(current);
+            } else {
+                const reloadId = ++this.externalReloadId;
+                this.reloadOpenDocument(current, reloadId).catch((error) => {
+                    console.error('Failed to reload the open document after a Drive change:', error);
+                });
+            }
+        } else {
+            this.refreshPreview();
+        }
+        if (boardPath && paths.includes(boardPath) && boardPath !== current) {
+            if (this.components.boardView?.hasUnsavedChanges()) {
+                useUIStore.getState().setStatusMessage(
+                    'Google Drive側でボードが変わりました．未保存の編集はそのまま残しています．',
+                    5000,
+                );
+                return;
+            }
+            const reloadId = ++this.mountedBoardReloadId;
+            this.reloadMountedBoard(boardPath, reloadId).catch((error) => {
+                console.error('Failed to reload the open board after a Drive change:', error);
+            });
+        }
+    }
+
+    private async reloadMountedBoard(path: string, reloadId: number): Promise<void> {
+        if (!this.api) {
+            return;
+        }
+        const board = await this.api.LoadBoard(path);
+        if (reloadId !== this.mountedBoardReloadId || useBoardStore.getState().board?.path !== path || this.components.boardView?.hasUnsavedChanges()) {
+            if (this.components.boardView?.hasUnsavedChanges()) {
+                useUIStore.getState().setStatusMessage(
+                    'Google Drive側でボードが変わりました．未保存の編集はそのまま残しています．',
+                    5000,
+                );
+            }
+            return;
+        }
+        useBoardStore.getState().setBoard(board);
+    }
+
+    private openDocumentMovedOn(path: string): boolean {
+        const state = useDocStore.getState();
+        return state.currentPath !== path || state.hasUnsavedChanges;
+    }
+
+    private boardHasUnsavedEdits(path: string): boolean {
+        return path.toLowerCase().endsWith('.board.md') && Boolean(this.components.boardView?.hasUnsavedChanges());
+    }
+
+    private noticeDriveChangeIfEditing(path: string): void {
+        if (useDocStore.getState().currentPath === path && (useDocStore.getState().hasUnsavedChanges || this.boardHasUnsavedEdits(path))) {
+            useUIStore.getState().setStatusMessage(
+                'Google Drive側でこの文書が変わりました．未保存の編集はそのまま残しています．',
+                5000,
+            );
+        }
+    }
+
+    private async reloadOpenDocument(path: string, reloadId: number): Promise<void> {
+        if (!this.api) {
+            return;
+        }
+        if (path.toLowerCase().endsWith('.board.md')) {
+            const board = await this.api.LoadBoard(path);
+            if (reloadId !== this.externalReloadId || this.openDocumentMovedOn(path) || this.boardHasUnsavedEdits(path)) {
+                this.noticeDriveChangeIfEditing(path);
+                return;
+            }
+            this.applyBoardDocument(board, { keepView: true });
+            if (useDocStore.getState().boardPreview) {
+                await updateDocumentPreview(this.api);
+            }
+            return;
+        }
+        const content = await this.api.LoadFile(path);
+        if (reloadId !== this.externalReloadId || this.openDocumentMovedOn(path)) {
+            this.noticeDriveChangeIfEditing(path);
+            return;
+        }
+        useDocStore.getState().setCurrentPath(path);
+        useDocStore.getState().clearUnsavedChanges();
+        if (path.toLowerCase().endsWith('.pdf')) {
+            useDocStore.getState().setMarkdownContent('');
+            useDocStore.getState().setPreviewHtml('');
+            return;
+        }
+        useDocStore.getState().setMarkdownContent(content);
+        await updateDocumentPreview(this.api);
+    }
+
     private async loadFileByPath(path: string): Promise<void> {
         if (!this.api) {
             return;
         }
         if (path.toLowerCase().endsWith('.board.md')) {
             const board = await this.api.LoadBoard(path);
-            this.applyBoardDocument(board);
+            this.applyBoardDocument(board, { keepView: true });
+            if (useDocStore.getState().boardPreview) {
+                await updateDocumentPreview(this.api);
+            }
             return;
         }
         const content = await this.api.LoadFile(path);
@@ -245,13 +359,17 @@ export class App {
         }
     }
 
-    private applyBoardDocument(board: BoardDocument): void {
+    private applyBoardDocument(board: BoardDocument, options?: { keepView?: boolean }): void {
+        const keepView = options?.keepView === true;
+        const doc = useDocStore.getState();
         useBoardStore.getState().setBoard(board);
-        useDocStore.getState().setCurrentPath(board.path);
-        useDocStore.getState().setMarkdownContent(board.rawContent);
-        useDocStore.getState().setPreviewHtml('');
-        useDocStore.getState().clearUnsavedChanges();
-        useUIStore.getState().setActiveTab('board');
+        doc.setCurrentPath(board.path, keepView ? doc.boardPreview : false);
+        doc.setMarkdownContent(board.rawContent);
+        if (!keepView) {
+            doc.setPreviewHtml('');
+            useUIStore.getState().setActiveTab('board');
+        }
+        doc.clearUnsavedChanges();
     }
 
     private setupWailsEvents(): void {
@@ -265,7 +383,7 @@ export class App {
             this.refreshFileList().catch((error) => {
                 console.error('Failed to refresh file list after file change:', error);
             });
-            this.refreshPreview();
+            this.applyExternalFileChanges(path);
             this.refreshGraph();
         });
 

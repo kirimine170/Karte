@@ -137,7 +137,13 @@ func (s Service) GetGraphData() (*GraphData, error) {
 			fileContent = string(content)
 
 			// Ensure doc_id exists (lazy assignment)
-			contentWithDocID, docID, err := s.EnsureDocID(fileContent)
+			// Never assign doc_id inside a synced Drive mirror: that would edit shared files behind the user's back.
+			contentWithDocID, docID, err := fileContent, "", error(nil)
+			if strings.HasPrefix(filePath, "content/shared/") {
+				docID = fm.ExtractDocID(fileContent)
+			} else {
+				contentWithDocID, docID, err = s.EnsureDocID(fileContent)
+			}
 			if err != nil {
 				s.logPrivate(fmt.Sprintf("Failed to ensure doc_id for %s: %v", filePath, err))
 				// Continue with original content if doc_id generation fails

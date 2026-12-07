@@ -36,7 +36,19 @@ func (a *App) AddGoogleFolder(name, input string) error {
 	if err != nil {
 		return err
 	}
-	return foldersync.Add(a.ctx, a.dataDir, name, input, account, drive)
+	if err := foldersync.Add(a.ctx, a.dataDir, name, input, account, drive); err != nil {
+		return err
+	}
+	targets, err := foldersync.List(a.dataDir)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if target.Name == name {
+			return a.syncFolder(a.ctx, target)
+		}
+	}
+	return errors.New("共有フォルダが見つかりません")
 }
 
 func (a *App) SetGoogleFolderEnabled(name string, enabled bool) error {
@@ -81,7 +93,35 @@ func (a *App) syncFolder(ctx context.Context, target foldersync.Target) error {
 	if err != nil {
 		return err
 	}
-	return foldersync.Sync(ctx, a.dataDir, target, account, drive)
+	if all, listErr := foldersync.List(a.dataDir); listErr == nil {
+		// Only the first of two overlapping folders syncs, so the same Drive files are never mirrored twice.
+		var earlier []foldersync.Target
+		for _, other := range all {
+			if other.Name == target.Name {
+				break
+			}
+			if other.Enabled && other.Account == account {
+				earlier = append(earlier, other)
+			}
+		}
+		overlap := foldersync.CheckOverlap(ctx, drive, target.FolderID, earlier)
+		var overlapErr *foldersync.OverlapError
+		if errors.As(overlap, &overlapErr) {
+			message := "同期を止めました：" + overlapErr.Error()
+			if saveErr := foldersync.SetError(a.dataDir, target.Name, message); saveErr != nil {
+				return errors.Join(overlapErr, saveErr)
+			}
+			return errors.New(message)
+		}
+		if overlap != nil {
+			return overlap
+		}
+	}
+	changed, err := foldersync.Sync(ctx, a.dataDir, target, account, drive)
+	if len(changed) > 0 {
+		a.emitEvent("file-changed", changed)
+	}
+	return err
 }
 
 func (a *App) runGoogleFolders(ctx context.Context) {
