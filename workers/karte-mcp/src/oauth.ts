@@ -16,6 +16,7 @@ const registrationLimit = 60;
 const registrationWindow = 60;
 const grantTypes = ["authorization_code", "refresh_token"];
 const chatgptRedirect = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)$/;
+const claudeRedirect = /^https:\/\/claude\.ai\/api\/mcp\/auth_callback$/;
 const secretPattern = /^[\w-]{43}$/;
 const confirmAge = 300;
 const accessAge = 3600;
@@ -43,11 +44,11 @@ function clientRecord(db: D1Database, id: string) {
 }
 
 function validRedirect(client: Client, uri: string) {
-  return (client.gemini_email ? geminiRedirectPattern : chatgptRedirect).test(uri) &&
+  return (client.gemini_email ? geminiRedirectPattern.test(uri) : chatgptRedirect.test(uri) || claudeRedirect.test(uri)) &&
     (JSON.parse(client.redirect_uris) as string[]).includes(uri);
 }
 
-// A Gemini client has its own member assignment, independent of any ChatGPT grant for the same email.
+// A Gemini client has its own member assignment, independent of the shared email mapping.
 const activeWriteMember = `(SELECT COALESCE(c.gemini_member_id, w.member_id) FROM oauth_clients c
   LEFT JOIN oauth_write_members w ON c.gemini_member_id IS NULL AND w.email = oauth_grants.email
   WHERE c.client_id = oauth_grants.client_id AND (c.gemini_email IS NULL OR c.gemini_email = oauth_grants.email)
@@ -107,7 +108,11 @@ async function register(request: Request, db: D1Database) {
   }
   if (!object(data)) return failure("invalid_client_metadata");
   const uris = data.redirect_uris;
-  if (!strings(uris) || !uris.length || uris.length > 4 || !uris.every(uri => chatgptRedirect.test(uri))) {
+  if (!strings(uris) || !uris.length || uris.length > 4) {
+    return failure("invalid_redirect_uri");
+  }
+  const claude = uris.every(uri => claudeRedirect.test(uri));
+  if (!claude && !uris.every(uri => chatgptRedirect.test(uri))) {
     return failure("invalid_redirect_uri");
   }
   const name = data.client_name;
@@ -134,7 +139,7 @@ async function register(request: Request, db: D1Database) {
   const client = random();
   await db.prepare("INSERT INTO oauth_clients (client_id, redirect_uris) VALUES (?, ?)").bind(client, JSON.stringify(uris)).run();
   return json({
-    client_id: client, redirect_uris: uris, client_name: name, token_endpoint_auth_method: "none",
+    client_id: client, redirect_uris: uris, client_name: claude ? "Claude" : name, token_endpoint_auth_method: "none",
     grant_types: grantTypes, response_types: ["code"],
   }, 201);
 }
@@ -177,7 +182,8 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   const requested = requestedScopes(params.get("scope"));
   if (!requested) return error("invalid_scope");
   const pending: Pending = { client, redirectUri: uri, state, challenge, resource: config.resource, write: requested.write };
-  const clientName = stored.gemini_email ? "Gemini" : "ChatGPT";
+  const claude = claudeRedirect.test(uri);
+  const clientName = stored.gemini_email ? "Gemini" : claude ? "Claude" : "ChatGPT";
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
   return new Response(`<!doctype html>
@@ -189,6 +195,7 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   <p>${clientName} に Karte の読み取り${pending.write
     ? "と，このGoogleアカウントに割り当てられたメンバーとして日報・メモを書くこと"
     : ""}を許可します．続けるには Google でログインしてください．</p>
+  ${claude ? "<p>ログイン後は claude.ai に戻ります．</p>" : ""}
   <form method="post" action="${startPath}">
     <input type="hidden" name="confirm" value="${confirm}">
     <button type="submit">Google でログイン</button>

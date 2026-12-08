@@ -6,7 +6,7 @@
 
 - ChatGPT は招待された Google Workspace アカウントで接続します。[ChatGPT の手順](../workers/karte-mcp/README.md#chatgpt-からつなぐ)
 - Gemini は案内された接続情報を使います。[Mac 版 Gemini の手順](../workers/karte-mcp/README.md#mac-版-gemini-からつなぐ)と[Gemini CLI の手順](../workers/karte-mcp/README.md#gemini-cli-からつなぐ)
-- Claude の接続はこのβでは案内していません。利用できる接続方法は上の手順を参照してください。
+- Claude はカスタムコネクタを追加し、招待された Google Workspace アカウントで接続します。[Claude の手順](../workers/karte-mcp/README.md#claude-からつなぐ)
 
 ## 試せること
 
