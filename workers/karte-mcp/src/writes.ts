@@ -1,7 +1,7 @@
 import { Budget, DriveError, folderMime, maxDownloadBytes, type DriveAccess, type DriveFile } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { historyWrites } from "./history";
-import { resolve, type Grant } from "./policy";
+import { levels, resolve, type Grant } from "./policy";
 import { decode, encode, lower, normalize, sha256, strings, trim, type Env } from "./shared";
 import { documentWrites, excludedDocument, frontmatter } from "./sync/document";
 import { formatDocument } from "./sync/format";
@@ -115,7 +115,14 @@ export async function save(
     if (/[,\r\n\0]/.test(raw) || !tag || [...tag].length > 128) throw invalid();
     if (!tags.includes(tag)) tags.push(tag);
   }
-  if (!permitted(grant, sensitivity, tags)) throw denied();
+  if (!permitted(grant, sensitivity, tags)) {
+    const ceiling = grant.sensitivity_ceiling;
+    if (levels.indexOf(sensitivity) > levels.indexOf(ceiling)) {
+      throw new WriteError("denied", "unauthorized", undefined,
+        `この権限で書ける sensitivity は ${ceiling} までです．sensitivity に ${ceiling} を指定してください（省略すると ${sensitivity} になります）．`);
+    }
+    throw denied();
+  }
   const member = args.member_id;
   await checkMember(env, actor, linkedMember, member);
 

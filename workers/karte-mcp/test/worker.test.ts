@@ -1070,10 +1070,17 @@ test("rejects bad arguments, unsafe paths and another member", async () => {
 
 test.each([
   { projects: ["different"] }, { denied_tags: ["daily"] }, { allowed_tags: ["different"] },
-  { provenance_types: ["imported"] }, { sensitivity_ceiling: "public" }, { capabilities: ["read"] },
+  { provenance_types: ["imported"] }, { capabilities: ["read"] },
 ])("checks the write policy %j", async overrides => {
   const call = await writer(member, overrides);
   expect(await call(writeReport, report)).toEqual({ failed: true, value: { status: "denied", code: "unauthorized" } });
+});
+
+test("tells the writer to lower sensitivity when the policy ceiling is lower", async () => {
+  const call = await writer(member, { sensitivity_ceiling: "public" });
+  const result = await call(writeReport, report);
+  expect(result).toMatchObject({ failed: true, value: { status: "denied", code: "unauthorized" } });
+  expect((result.value as { reason: string }).reason).toContain("public");
 });
 
 test.each([
