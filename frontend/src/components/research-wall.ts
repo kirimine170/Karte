@@ -32,6 +32,7 @@ export class ResearchWall {
         this.unsubscribers.push(useUIStore.subscribe((state, prev) => {
             if (this.returnButton) this.returnButton.hidden = state.activeTab === 'board' || !this.sessionPath;
             if (state.activeTab === 'board' && prev.activeTab !== 'board') { this.mount(); void this.refresh(); }
+            if (this.ready && state.theme !== prev.theme) this.send('theme', state.theme);
         }));
         this.unsubscribers.push(useBoardStore.subscribe((state, prev) => {
             if (this.applying || !state.board || state.board === prev.board) return;
@@ -95,6 +96,7 @@ export class ResearchWall {
         switch (operation) {
             case 'load': {
                 this.ready = true;
+                this.send('theme', useUIStore.getState().theme);
                 const doc = useBoardStore.getState().board;
                 if (!doc) return {schema:'karte-research-wall/1',title:'リサーチボード',cards:[],edges:[]};
                 this.documents.set(doc.path, doc); this.sessionPath = doc.path;

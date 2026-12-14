@@ -10,6 +10,7 @@ import { isInboxMessagePath, sanitizeUntrustedPreviewHtml } from '../utils/untru
 import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
 import { setupPreviewLinks, scrollToPreviewHeading, missingDocumentMessage, type PreviewLinks } from '../utils/preview-links';
 import { updateAudioPlayerFromContent } from '../utils/preview-audio';
+import { fileTitle } from '../utils/file-label';
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PdfLife } from './pdf-life';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
@@ -25,6 +26,10 @@ export class EditorLayout extends BaseComponent {
 
     // DOM要素
     private editor: HTMLTextAreaElement | null = null;
+    private documentKind: HTMLElement | null = null;
+    private documentTitle: HTMLElement | null = null;
+    private documentPath: HTMLElement | null = null;
+    private documentState: HTMLElement | null = null;
     private preview: HTMLIFrameElement | null = null;
     private previewBody: HTMLElement | null = null;
     private previewFollow = new PreviewFollow();
@@ -98,6 +103,10 @@ export class EditorLayout extends BaseComponent {
 
         // DOM要素の取得
         this.editor = document.getElementById('editor') as HTMLTextAreaElement;
+        this.documentKind = document.getElementById('documentKind');
+        this.documentTitle = document.getElementById('documentTitle');
+        this.documentPath = document.getElementById('documentPath');
+        this.documentState = document.getElementById('documentState');
         this.preview = document.getElementById('preview') as HTMLIFrameElement;
         this.previewBody = document.querySelector('.preview-pane-body') as HTMLElement;
         this.previewDropTarget = document.getElementById('previewDropTarget');
@@ -455,6 +464,15 @@ export class EditorLayout extends BaseComponent {
             )
         );
 
+        // 保存状態の変更だけではプレビューを再描画しない．
+        this.unsubscribe.push(
+            useDocStore.subscribe(
+                ({ currentPath, files, hasUnsavedChanges }) => ({ currentPath, files, hasUnsavedChanges }),
+                (state) => this.updateDocumentContext(state),
+                { equalityFn: shallow },
+            )
+        );
+
         const footer = document.getElementById('editorFooter');
         // ASR Store - 録音状態
         this.unsubscribe.push(
@@ -473,6 +491,7 @@ export class EditorLayout extends BaseComponent {
         const isPdf = docStore.currentPath.toLowerCase().endsWith('.pdf');
         this.setPdfMode(isPdf);
         this.setEditorReadOnly(docStore.currentPath, docStore.files);
+        this.updateDocumentContext(docStore);
         if (isPdf && docStore.currentPath) {
             this.updatePdfPreview(docStore.currentPath);
         }
@@ -486,6 +505,40 @@ export class EditorLayout extends BaseComponent {
             this.editor.value = docStore.markdownContent;
         }
         this.renderPreview(docStore);
+    }
+
+    private updateDocumentContext({ currentPath, files, hasUnsavedChanges }: Pick<ReturnType<typeof useDocStore.getState>, 'currentPath' | 'files' | 'hasUnsavedChanges'>): void {
+        const file = files.find((item) => item.path === currentPath);
+        const title = currentPath ? fileTitle(file ?? { path: currentPath }) : '文書を選択';
+        const isPdf = currentPath.toLowerCase().endsWith('.pdf');
+        const isBoard = currentPath.toLowerCase().endsWith('.board.md');
+        const state = !currentPath ? 'empty'
+            : isPdf || file?.readOnly === true ? 'readonly'
+            : isBoard ? 'board'
+            : hasUnsavedChanges ? 'unsaved' : 'saved';
+        const labels = {
+            empty: '未選択',
+            readonly: '読み取り専用',
+            board: 'ボードで編集',
+            unsaved: '未保存',
+            saved: '保存済み',
+        };
+
+        if (this.documentKind) this.documentKind.textContent = !currentPath ? '—' : isPdf ? 'PDF' : isBoard ? 'BOARD' : 'MD';
+        if (this.documentTitle) {
+            this.documentTitle.textContent = title;
+            this.documentTitle.title = currentPath;
+        }
+        if (this.documentPath) {
+            this.documentPath.textContent = currentPath;
+            this.documentPath.title = currentPath;
+            this.documentPath.hidden = !currentPath;
+        }
+        if (this.documentState) {
+            this.documentState.dataset.state = state;
+            if (this.documentState.textContent !== labels[state]) this.documentState.textContent = labels[state];
+        }
+        this.editor?.setAttribute('aria-label', currentPath ? `${title}のソース` : '文書のソース');
     }
 
     private updateLayout(uiState: ReturnType<typeof useUIStore.getState>): void {

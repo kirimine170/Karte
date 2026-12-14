@@ -64,9 +64,17 @@ describe('EditorLayout', () => {
                 <div class="editor-pane-wrapper">
                     <div class="tabs"></div>
                     <div class="tab-content active" id="editor-tab">
+                        <div class="document-context" role="group" aria-label="文書情報">
+                            <span id="documentKind"></span>
+                            <div class="document-identity">
+                                <strong id="documentTitle"></strong>
+                                <span id="documentPath"></span>
+                            </div>
+                            <span id="documentState" role="status" aria-live="polite" aria-atomic="true"></span>
+                        </div>
                         <div class="editor-pane">
                             <div class="editor-pane-body">
-                                <textarea id="editor"></textarea>
+                                <textarea id="editor" aria-label="文書のソース" aria-describedby="documentPath documentState"></textarea>
                             </div>
                             <div id="editorFooter">
                                 <button id="recordingBtnFooter">録音</button>
@@ -97,6 +105,81 @@ describe('EditorLayout', () => {
             { component: 'EditorLayout', action: 'init' }
         ]);
         editorLayout.destroy();
+    });
+
+    it('keeps the document identity available without the file tree and follows document changes', () => {
+        useUIStore.getState().setSidebarVisible(false);
+        useDocStore.setState({ files: [
+            { path: 'content/test.md', title: '現地調査' },
+            { path: 'content/shared/plan.md', searchText: '# 次の調査計画' },
+        ] });
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        try {
+            expect(document.getElementById('documentTitle')?.textContent).toBe('現地調査');
+            expect(document.getElementById('documentPath')?.textContent).toBe('content/test.md');
+            expect(document.getElementById('documentKind')?.textContent).toBe('MD');
+            expect(document.getElementById('editor')?.getAttribute('aria-label')).toBe('現地調査のソース');
+
+            useDocStore.getState().setCurrentPath('content/shared/plan.md');
+            expect(document.getElementById('documentTitle')?.textContent).toBe('次の調査計画');
+            expect(document.getElementById('documentPath')?.title).toBe('content/shared/plan.md');
+            expect(document.getElementById('documentTitle')?.title).toBe('content/shared/plan.md');
+            expect(document.getElementById('editor')?.getAttribute('aria-describedby')).toBe('documentPath documentState');
+
+            useDocStore.getState().setCurrentPath('content/new.md');
+            expect(document.getElementById('documentTitle')?.textContent).toBe('new.md');
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('announces unsaved and saved states without rewriting the document preview', () => {
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        const state = document.getElementById('documentState')!;
+        const writes = watchFrameWrites();
+        try {
+            expect(state.textContent).toBe('保存済み');
+            useDocStore.getState().setHasUnsavedChanges(true);
+            expect(state.textContent).toBe('未保存');
+            expect(state.dataset.state).toBe('unsaved');
+            useDocStore.getState().clearUnsavedChanges();
+            expect(state.textContent).toBe('保存済み');
+            expect(state.dataset.state).toBe('saved');
+            expect(writes.write).not.toHaveBeenCalled();
+            expect(mockApi.PreviewMarkdown).not.toHaveBeenCalled();
+        } finally {
+            layout.destroy();
+        }
+        useDocStore.getState().setHasUnsavedChanges(true);
+        expect(state.textContent).toBe('保存済み');
+    });
+
+    it.each([
+        { path: '', readOnly: false, kind: '—', state: 'empty', label: '未選択' },
+        { path: 'content/shared/readme.md', readOnly: true, kind: 'MD', state: 'readonly', label: '読み取り専用' },
+        { path: 'content/survey.PDF', readOnly: false, kind: 'PDF', state: 'readonly', label: '読み取り専用' },
+        { path: 'content/research.board.md', readOnly: false, kind: 'BOARD', state: 'board', label: 'ボードで編集' },
+        { path: 'content/shared/research.board.md', readOnly: true, kind: 'BOARD', state: 'readonly', label: '読み取り専用' },
+    ])('describes the document state for $path', ({ path, readOnly, kind, state, label }) => {
+        useDocStore.setState({ currentPath: path, files: path ? [{ path, readOnly }] : [], hasUnsavedChanges: true });
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        try {
+            expect(document.getElementById('documentKind')?.textContent).toBe(kind);
+            expect(document.getElementById('documentState')?.textContent).toBe(label);
+            expect(document.getElementById('documentState')?.dataset.state).toBe(state);
+            if (!path) {
+                expect(document.getElementById('documentTitle')?.textContent).toBe('文書を選択');
+                expect(document.getElementById('documentPath')?.hidden).toBe(true);
+                expect(document.getElementById('editor')?.getAttribute('aria-label')).toBe('文書のソース');
+            } else {
+                expect((document.getElementById('editor') as HTMLTextAreaElement).readOnly).toBe(true);
+            }
+        } finally {
+            layout.destroy();
+        }
     });
 
     it('should log editor input events', () => {

@@ -173,9 +173,17 @@
             <button class="tab" data-tab="eval">Eval</button>
           </div>
           <div class="tab-content active" id="editor-tab">
+            <div class="document-context" role="group" aria-label="文書情報">
+              <span class="document-kind" id="documentKind">—</span>
+              <div class="document-identity">
+                <strong id="documentTitle">文書を選択</strong>
+                <span id="documentPath" hidden></span>
+              </div>
+              <span class="document-state" id="documentState" data-state="empty" role="status" aria-live="polite" aria-atomic="true">未選択</span>
+            </div>
             <div class="editor-pane">
               <div class="editor-pane-body">
-                <textarea id="editor" spellcheck="false"></textarea>
+                <textarea id="editor" aria-label="文書のソース" aria-describedby="documentPath documentState" spellcheck="false"></textarea>
               </div>
               <div class="editor-footer" id="editorFooter" hidden>
                 <div class="editor-footer-row">

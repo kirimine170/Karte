@@ -15,7 +15,7 @@ beforeEach(() => {
     document.body.innerHTML = '<button id="saveBtn">保存</button><div id="board-tab"></div>';
     useBoardStore.setState({board:structuredClone(original)});
     useDocStore.setState({currentPath:original.path,markdownContent:'original',hasUnsavedChanges:false,files:[]});
-    useUIStore.setState({activeTab:'board'});
+    useUIStore.setState({activeTab:'board',theme:'light'});
     api = {
         GetFileList: vi.fn().mockResolvedValue([]),
         SaveBoard: vi.fn().mockImplementation(async (path, doc) => ({...doc,path,rawContent:'saved'})),
@@ -28,6 +28,24 @@ beforeEach(() => {
 afterEach(() => { component.destroy(); vi.restoreAllMocks(); });
 
 describe('ResearchWall native host', () => {
+    it('sends the current theme after the renderer is ready and follows changes', async () => {
+        const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+        message('load');
+        await vi.waitFor(() => expect(post).toHaveBeenCalledWith({channel:'karte.research-wall.v1',operation:'theme',value:'light'}, location.origin));
+        post.mockClear();
+        useUIStore.setState({theme:'dark'});
+        await vi.waitFor(() => expect(post).toHaveBeenCalledWith({channel:'karte.research-wall.v1',operation:'theme',value:'dark'}, location.origin));
+        post.mockClear();
+        useUIStore.setState({theme:'hc'});
+        expect(post).toHaveBeenCalledWith({channel:'karte.research-wall.v1',operation:'theme',value:'hc'}, location.origin);
+        post.mockClear();
+        useUIStore.setState({theme:'light'});
+        expect(post).toHaveBeenCalledWith({channel:'karte.research-wall.v1',operation:'theme',value:'light'}, location.origin);
+        component.destroy();
+        post.mockClear();
+        useUIStore.setState({theme:'dark'});
+        expect(post).not.toHaveBeenCalled();
+    });
     it('keeps native identity and metadata when saving the renderer projection', async () => {
         message('save',wall);
         await vi.waitFor(() => expect(api.SaveBoard).toHaveBeenCalledOnce());
