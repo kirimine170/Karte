@@ -97,3 +97,83 @@ it('suppresses ASR even when the exported audio notes are empty', async () => {
     message('import',{filename:'audio.wav',data:'AA==',transcript:''});
     await vi.waitFor(()=>expect(api.ImportResearchResource).toHaveBeenCalledWith('audio.wav','AA==',true));
 });
+
+it('refreshes the wall when the same board is reloaded without unsaved edits', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    vi.mocked(api.LoadResearchResource).mockClear();
+    const updated = {...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive', updated: '2026-12-04'};
+    useBoardStore.getState().setBoard(updated);
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+});
+
+it('does not replace a dirty wall when the same board is reloaded', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    vi.mocked(api.LoadResearchResource).mockClear();
+    message('dirty', true);
+    const updated = {...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive'};
+    useBoardStore.getState().setBoard(updated);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(api.LoadResearchResource).not.toHaveBeenCalled();
+});
+
+it('does not replace the wall if it becomes dirty while resources load', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    let resolveResource: (value: unknown) => void = () => {};
+    vi.mocked(api.LoadResearchResource).mockImplementation(() => new Promise((resolve) => {
+        resolveResource = resolve;
+    }));
+    useBoardStore.getState().setBoard({...structuredClone(original), title: 'Driveの更新', rawContent: 'from drive'});
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    message('dirty', true);
+    const posted: unknown[] = [];
+    const originalPost = frame.contentWindow!.postMessage.bind(frame.contentWindow);
+    frame.contentWindow!.postMessage = ((data: unknown, origin: string) => {
+        posted.push(data);
+        return originalPost(data, origin);
+    }) as typeof frame.contentWindow.postMessage;
+    resolveResource({path:'content/note.md',title:'メモ',kind:'markdown',body:'actual text',url:'',editPath:'content/note.md',revision:'1'});
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(posted.some((data) => data && typeof data === 'object' && (data as {operation?: string}).operation === 'board')).toBe(false);
+});
+
+it('does not apply an older hydration after a newer board snapshot loads', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    const pending: Array<(value: unknown) => void> = [];
+    vi.mocked(api.LoadResearchResource).mockImplementation(() => new Promise((resolve) => {
+        pending.push(resolve);
+    }));
+    const first = {...structuredClone(original), title: '古い更新', rawContent: 'old drive'};
+    const second = {...structuredClone(original), title: '新しい更新', rawContent: 'new drive'};
+    useBoardStore.getState().setBoard(first);
+    await vi.waitFor(() => expect(pending.length).toBe(1));
+    useBoardStore.getState().setBoard(second);
+    await vi.waitFor(() => expect(pending.length).toBe(2));
+    const posted: unknown[] = [];
+    const originalPost = frame.contentWindow!.postMessage.bind(frame.contentWindow);
+    frame.contentWindow!.postMessage = ((data: unknown, origin: string) => {
+        posted.push(data);
+        return originalPost(data, origin);
+    }) as typeof frame.contentWindow.postMessage;
+    const resource = {path:'content/note.md',title:'メモ',kind:'markdown',body:'actual text',url:'',editPath:'content/note.md',revision:'1'};
+    const boards = () => posted.filter((data) => data && typeof data === 'object' && (data as {operation?: string}).operation === 'board') as Array<{value?: {title?: string}}>;
+    pending[1]!(resource);
+    await vi.waitFor(() => expect(boards().length).toBeGreaterThan(0));
+    expect(boards().at(-1)?.value?.title).toBe('新しい更新');
+    const afterNewer = boards().length;
+    pending[0]!(resource);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(boards().length).toBe(afterNewer);
+    expect(boards().at(-1)?.value?.title).toBe('新しい更新');
+});
+
+it('shows a newly opened board even if the previous board is dirty', async () => {
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+    message('dirty', true);
+    vi.mocked(api.LoadResearchResource).mockClear();
+    const newer = {...structuredClone(original), path:'content/newer.board.md', title:'別のボード'};
+    useBoardStore.getState().setBoard(newer);
+    await vi.waitFor(() => expect(api.LoadResearchResource).toHaveBeenCalled());
+});
