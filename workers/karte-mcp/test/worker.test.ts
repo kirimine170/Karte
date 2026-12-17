@@ -1356,3 +1356,55 @@ test("removes old inbox documents and schedules a rescan when adding sender IDs"
   expect(await env.DB.prepare("SELECT sender_id FROM docs").first()).toEqual({ sender_id: null });
   expect(await env.DB.prepare("SELECT rebuild FROM sync_state").first()).toEqual({ rebuild: 1 });
 });
+
+test("syncs opted-in CSV separately from Markdown and removes stale copies", async () => {
+  const drive = new FakeDrive();
+  drive.folder("data", root);
+  drive.put("report", "---\ndoc_id: report\nproject: agents\n---\n\n@import content/data/table.csv");
+  drive.put("table", "値\nSyntheticCsvCell", "data", "table.csv");
+  drive.files.get("table")!.description = "karte-web: internal";
+  drive.put("private", "PrivateCsvCell", "data", "private.csv");
+  drive.put("large", "LargeCsvCell", "data", "large.csv");
+  Object.assign(drive.files.get("large")!, { description: "karte-web: public", size: "999999" });
+  drive.put("shortcut", "ShortcutCsvCell", "data", "shortcut.csv");
+  Object.assign(drive.files.get("shortcut")!, {
+    description: "karte-web: public", mimeType: "application/vnd.google-apps.shortcut",
+  });
+  drive.folder("inbox", root);
+  drive.put("attachment", "InboxCsvCell", "inbox", "attachment.csv");
+  drive.files.get("attachment")!.description = "karte-web: public";
+  await drive.tick();
+  await drive.tick();
+  await drive.tick();
+  expect(await paths()).toEqual(["content/report.md"]);
+  expect(drive.downloads).toEqual(["report", "table"]);
+  const files = () => env.DB.prepare("SELECT sensitivity, path, body, issue FROM csv_files ORDER BY path").all();
+  expect((await files()).results).toEqual([
+    { sensitivity: "public", path: "content/data/large.csv", body: null, issue: "size" },
+    { sensitivity: "internal", path: "content/data/table.csv", body: "値\nSyntheticCsvCell", issue: null },
+  ]);
+
+  const token = await issue();
+  const call = async (name: string, args: object) => {
+    const response = await send(rpc("tools/call", { name, arguments: args }), token);
+    const { result } = await response.json<{ result: { content: { text: string }[] } }>();
+    return JSON.parse(result.content[0].text);
+  };
+  expect((await call("karte_search", { query: "SyntheticCsvCell" })).results).toEqual([]);
+  expect((await call("karte_read", { doc_id: "table" })).document).toBeNull();
+  expect((await call("karte_read", { doc_id: "report" })).document.body).toBe("@import content/data/table.csv");
+
+  const table = drive.files.get("table")!;
+  delete table.description;
+  drive.page = { changes: [{ fileId: "table", file: table }], newStartPageToken: "revoked" };
+  await drive.tick();
+  expect((await files()).results).toHaveLength(1);
+
+  // A move or rename of a parent clears its old paths before the next full scan.
+  const data = drive.files.get("data")!;
+  data.name = "renamed";
+  drive.page = { changes: [{ fileId: "data", file: data }], newStartPageToken: "moved" };
+  await drive.tick();
+  expect((await files()).results).toEqual([]);
+  expect(await paths()).toEqual(["content/report.md"]);
+});

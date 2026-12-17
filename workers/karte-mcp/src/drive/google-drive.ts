@@ -2,7 +2,7 @@ import type { Env } from "../shared";
 import { Budget, DriveError, DriveFailure, driveJson, folderMime, type ChangesPage, type DriveAccess, type DriveFile, type FilesPage } from "./access";
 
 const endpoint = "https://www.googleapis.com/drive/v3/";
-const fields = "id,name,mimeType,parents,trashed,md5Checksum,modifiedTime,size,version";
+const fields = "id,name,mimeType,parents,description,trashed,md5Checksum,modifiedTime,size,version";
 const writeFields = fields + ",sha256Checksum";
 
 export interface AccessToken {
