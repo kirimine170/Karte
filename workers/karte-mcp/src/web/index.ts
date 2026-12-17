@@ -5,10 +5,12 @@ import { webScope } from "../policy";
 import type { Env } from "../shared";
 import { syncNotice } from "../sync/health";
 import { callback, cookie, cookieValue, login, loginCookie, session, sessionCookie, webConfig } from "./auth";
+import { renderNote, useCsv } from "./csv";
 import { css } from "./style";
 
 const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
+useCsv(markdown);
 markdown.validateLink = href => {
   try {
     const url = new URL(href, "https://karte.invalid/");
@@ -135,7 +137,7 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
       const doc = found.document;
       title = doc.title;
       printable = true;
-      preview = `${metadata(doc)}<article>${markdown.render(doc.body)}</article>`;
+      preview = `${metadata(doc)}<article>${await renderNote(markdown, env.DB, env.DRIVE_ROOT_FOLDER_ID, doc)}</article>`;
     } else {
       title = "文書が見つかりません．";
       preview = "";

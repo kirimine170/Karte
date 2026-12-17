@@ -5,6 +5,7 @@ export interface DriveFile {
   name: string;
   mimeType: string;
   parents?: string[];
+  description?: string;
   trashed?: boolean;
   md5Checksum?: string;
   sha256Checksum?: string;

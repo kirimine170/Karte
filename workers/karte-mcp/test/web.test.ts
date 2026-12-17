@@ -873,3 +873,111 @@ test("shows a sync notice above the signed-in workspace only when needed", async
   expect(anonymous.status).toBe(302);
   expect(await anonymous.text()).not.toContain(relogin);
 });
+
+test("renders CSV imports only in readable notes and outside Markdown code", async () => {
+  const config = { ...env, DRIVE_ROOT_FOLDER_ID: "csv-root" };
+  const { cookie } = await complete({}, config);
+  const headers = { Cookie: cookie };
+  const body = [
+    "表の前",
+    '@import(type="csv" path="data/csv/metrics.csv", select="値,名前")',
+    "表の後",
+    "",
+    "@import nearby.csv",
+    "",
+    "@import content/tables/other.csv",
+    "",
+    "@import missing.csv",
+    "@import bad.csv",
+    "@import large.csv",
+    "@import wide.csv",
+    "@import tall.csv",
+    "",
+    "```text",
+    "@import nearby.csv",
+    "```",
+    "",
+    "~~~",
+    "@import nearby.csv",
+    "~~~",
+    "",
+    "    @import nearby.csv",
+    "",
+    "`@import nearby.csv`",
+    "",
+    "``multiline",
+    "@import nearby.csv",
+    "code``",
+    "",
+    "| 普通の表 |",
+    "| --- |",
+    "| Markdown |",
+  ].join("\n");
+  const note = (id: string, sensitivity: string, source: string) => db.DB.prepare(`INSERT INTO docs
+    (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256, md5, size,
+     body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+    VALUES (?1, 'content/notes/note.md', ?1, ?1, 'example', 'note', ?2, '[]', '2026-01-02', '', '', 0,
+            ?3, ?1, '', '[]', 'example', 'note', '2026-01-02', 1)`).bind(id, sensitivity, source);
+  const csv = (path: string, contents: string | null, sensitivity = "internal", issue: string | null = null) =>
+    db.DB.prepare("INSERT INTO csv_files VALUES (?, ?, ?, ?, ?, 1)").bind(path, path, sensitivity, contents, issue);
+  const boundaries = [
+    "@import content/data/csv/metrics.csv",
+    "@import content/inbox/no.csv",
+    "@import ../data/csv/metrics.csv",
+    "@import /content/tables/other.csv",
+    "@import https://example.test/no.csv",
+    "@import content\\tables\\other.csv",
+    "@import content/%2e%2e/tables/other.csv",
+  ].join("\n");
+  await db.DB.batch([
+    db.DB.prepare("UPDATE sync_state SET root_id = 'csv-root', generation = 1, rebuild = 0"),
+    note("csv-note", "internal", body),
+    note("public-note", "public", boundaries + "\n@import content/tables/other.csv"),
+    note("private-note", "confidential", body),
+    note("path-note", "internal", boundaries),
+    csv("content/data/csv/metrics.csv", '名前,値,除外\r\n"りんご,青森","一行目\r\n二行目 ""引用""",SKIPPED\r\n'),
+    csv("content/notes/nearby.csv", "名前\n<svg>&値"),
+    csv("content/tables/other.csv", "支店\n外部向け", "public"),
+    csv("content/inbox/no.csv", "HIDDEN"),
+    csv("content/notes/bad.csv", '見出し\n"閉じていない'),
+    csv("content/notes/large.csv", null, "internal", "size"),
+    csv("content/notes/wide.csv", Array(51).fill("列").join(",")),
+    csv("content/notes/tall.csv", "列\n".repeat(502)),
+    csv("../data/csv/metrics.csv", "HIDDEN", "public"),
+    csv("/content/tables/other.csv", "HIDDEN", "public"),
+    csv("https://example.test/no.csv", "HIDDEN", "public"),
+    csv("content\\tables\\other.csv", "HIDDEN", "public"),
+    csv("content/%2e%2e/tables/other.csv", "HIDDEN", "public"),
+  ]);
+  const response = await request("/doc/csv-note", { headers }, config);
+  assertSecurity(response);
+  const html = await response.text();
+  expect(html.match(/<table class="csv">/g)).toHaveLength(3);
+  expect(html).toContain("<p>表の前</p>");
+  expect(html).toContain("<p>表の後</p>");
+  expect(html).toContain("<th>値</th><th>名前</th>");
+  expect(html).toContain("<td>一行目\n二行目 &quot;引用&quot;</td><td>りんご,青森</td>");
+  expect(html).toContain("<td>&lt;svg&gt;&amp;値</td>");
+  expect(html).toContain("<table>");
+  expect(html).not.toMatch(/SKIPPED|<svg>/);
+  expect(html).toContain("<pre><code");
+  expect(html).toContain("<code>@import nearby.csv</code>");
+  expect(html).toContain("<code>multiline @import nearby.csv code</code>");
+  expect(html).toContain("CSV が見つからないか、表示できません。");
+  expect(html).toContain("CSV の形式を確認してください。");
+  expect(html).toContain("CSV のサイズが大きすぎます。");
+  expect(html.match(/CSV の行や列が多すぎます。/g)).toHaveLength(2);
+
+  const publicHtml = await (await request("/doc/public-note", { headers }, config)).text();
+  expect(publicHtml.match(/<table class="csv">/g)).toHaveLength(1);
+  expect(publicHtml).toContain("外部向け");
+  expect(publicHtml).not.toMatch(/HIDDEN|りんご/);
+  const pathHtml = await (await request("/doc/path-note", { headers }, config)).text();
+  expect(pathHtml.match(/<table class="csv">/g)).toHaveLength(1);
+  expect(pathHtml).not.toContain("HIDDEN");
+  expect((await request("/doc/private-note", { headers }, config)).status).toBe(404);
+  const wrongRoot = await request("/doc/csv-note", { headers }, { ...config, DRIVE_ROOT_FOLDER_ID: "other-root" });
+  expect(await wrongRoot.text()).not.toContain("<table class=\"csv\">");
+  const list = await (await request("/?q=りんご", { headers }, config)).text();
+  expect(list).toContain("文書が見つかりませんでした．");
+});
