@@ -17,7 +17,9 @@ const listeners = new Set<(operation: string, value: any) => void>();
 window.addEventListener('message', event => {
     if (event.source !== window.parent || event.origin !== location.origin || event.data?.channel !== channel) return;
     const {id, error, value, operation} = event.data;
-    if (id && pending.has(id)) {
+    if (operation === 'theme') {
+        if (value === 'light' || value === 'dark' || value === 'hc') document.documentElement.dataset.theme = value;
+    } else if (id && pending.has(id)) {
         const item = pending.get(id)!; pending.delete(id); clearTimeout(item.timer);
         if (error) item.reject(new Error(error)); else item.resolve(value);
     } else if (operation) listeners.forEach(listener => listener(operation, value));
