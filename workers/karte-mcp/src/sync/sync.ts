@@ -1,3 +1,4 @@
+import { maxCsvBytes, sharedCsvPath } from "../csv";
 import { Budget, DriveError, DriveFailure, folderMime, type DriveAccess, type DriveFile } from "../drive/access";
 import { lower, now } from "../shared";
 import { errorReason } from "./errors";
@@ -31,6 +32,14 @@ function eligible(name: string) {
 }
 
 const markdown = (file: DriveFile) => /\.md$/i.test(file.name) && !file.mimeType.startsWith("application/vnd.google-apps.");
+
+function csvScope(file: DriveFile, path: string) {
+  if (!sharedCsvPath(path) || file.mimeType.startsWith("application/vnd.google-apps.")) return;
+  const lines = file.description?.split(/\r?\n/).map(line => line.trim()) ?? [];
+  if (lines.includes("karte-web: hidden") || lines.includes("karte-web: confidential")) return;
+  if (lines.includes("karte-web: internal")) return "internal";
+  return lines.includes("karte-web: public") ? "public" : "internal";
+}
 
 export async function sync(db: D1Database, drive: DriveAccess | (() => DriveAccess), root: string, budget = new Budget()) {
   const lease = crypto.randomUUID();
@@ -97,6 +106,7 @@ class SyncRun {
     if (state.scanning && !await this.sql("SELECT 1 FROM scan_queue UNION ALL SELECT 1 FROM pending_files LIMIT 1").first()) {
       await this.db.batch([
         this.sql("DELETE FROM docs WHERE scan_generation <> ?", state.generation),
+        this.sql("DELETE FROM csv_files WHERE scan_generation <> ?", state.generation),
         this.sql("DELETE FROM sync_diagnostics WHERE generation <> ?", state.generation),
         this.sql("UPDATE sync_state SET scanning = 0, last_scan_at = ?", now()),
       ]);
@@ -138,7 +148,7 @@ class SyncRun {
       if (file.mimeType === folderMime) {
         writes.push(this.sql("INSERT OR IGNORE INTO folders VALUES (?, ?)", file.id, path),
           this.sql("INSERT OR IGNORE INTO scan_queue (folder_id, path) VALUES (?, ?)", file.id, path));
-      } else if (markdown(file)) writes.push(this.queue(file.id, path));
+      } else if (markdown(file) || csvScope(file, path)) writes.push(this.queue(file.id, path));
     }
     writes.push(page.nextPageToken
       ? this.sql("UPDATE scan_queue SET page_token = ? WHERE folder_id = ?", page.nextPageToken, folder.folder_id)
@@ -156,6 +166,7 @@ class SyncRun {
     return [
       this.sql("DELETE FROM pending_files WHERE id = ?", id),
       this.sql("DELETE FROM docs WHERE drive_file_id = ?", id),
+      this.sql("DELETE FROM csv_files WHERE drive_file_id = ?", id),
       this.sql("DELETE FROM sync_diagnostics WHERE file_id = ?", id),
     ];
   }
@@ -192,15 +203,17 @@ class SyncRun {
         if (before) {
           const prefix = before + "/";
           writes.push(this.sql("DELETE FROM docs WHERE instr(path, ?) = 1", prefix),
+            this.sql("DELETE FROM csv_files WHERE instr(path, ?) = 1", prefix),
             this.sql("DELETE FROM pending_files WHERE instr(path, ?) = 1", prefix),
             this.sql("DELETE FROM sync_diagnostics WHERE instr(path, ?) = 1", prefix),
             this.sql("DELETE FROM folders WHERE id = ? OR instr(path, ?) = 1", id, prefix));
         }
         await this.db.batch(writes);
-      } else if (path && file && markdown(file)) {
+      } else if (path && file && (markdown(file) || csvScope(file, path))) {
         // An inbox edit can change who may read the message.
         await this.db.batch([
           this.sql("DELETE FROM docs WHERE drive_file_id = ? AND (path <> ? OR ?)", id, path, inboxPath(path) ? 1 : 0),
+          this.sql("DELETE FROM csv_files WHERE drive_file_id = ?", id),
           this.queue(id, path),
         ]);
       } else await this.db.batch(this.remove(id));
@@ -224,7 +237,7 @@ class SyncRun {
 
   private async clearRoot() {
     await this.db.batch([
-      this.sql("DELETE FROM docs"), this.sql("DELETE FROM folders"), this.sql("DELETE FROM scan_queue"),
+      this.sql("DELETE FROM docs"), this.sql("DELETE FROM csv_files"), this.sql("DELETE FROM folders"), this.sql("DELETE FROM scan_queue"),
       this.sql("DELETE FROM pending_files"), this.sql("DELETE FROM sync_diagnostics"),
       this.sql("UPDATE sync_state SET scanning = 0, rebuild = 1, page_token = NULL, last_scan_at = NULL, root_id = ?", this.root),
     ]);
@@ -233,6 +246,7 @@ class SyncRun {
   private async diagnostic(file: Pending, path: string, generation: number, code: string) {
     await this.db.batch([
       this.sql("DELETE FROM docs WHERE drive_file_id = ?", file.id),
+      this.sql("DELETE FROM csv_files WHERE drive_file_id = ?", file.id),
       this.sql("DELETE FROM pending_files WHERE id = ?", file.id),
       this.sql("INSERT OR REPLACE INTO sync_diagnostics VALUES (?, ?, ?, ?)", file.id, path, code, generation),
     ]);
@@ -267,8 +281,13 @@ class SyncRun {
   private async ingestFile(pending: Pending, generation: number) {
     const file = await this.drive.file(pending.id);
     const path = await this.pathFor(file);
-    if (!path || !markdown(file)) {
+    const sensitivity = path && csvScope(file, path);
+    if (!path || (!markdown(file) && !sensitivity)) {
       await this.db.batch(this.remove(pending.id));
+      return;
+    }
+    if (sensitivity) {
+      await this.ingestCsv(file, path, generation, sensitivity);
       return;
     }
     const size = Number(file.size);
@@ -340,6 +359,46 @@ class SyncRun {
       return;
     }
     await this.db.batch([...writes,
+      this.sql("DELETE FROM csv_files WHERE drive_file_id = ?", file.id),
+      this.sql("DELETE FROM sync_diagnostics WHERE file_id = ?", file.id),
+      this.sql("DELETE FROM pending_files WHERE id = ?", file.id),
+    ]);
+  }
+
+  private async ingestCsv(file: DriveFile, path: string, generation: number, sensitivity: string) {
+    const size = Number(file.size);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      await this.saveCsv(file, path, generation, sensitivity, null, "format");
+      return;
+    }
+    if (size > maxCsvBytes) {
+      await this.saveCsv(file, path, generation, sensitivity, null, "size");
+      return;
+    }
+    if (size > this.budget.bytes) return;
+    this.budget.reserve(size);
+    const bytes = size ? await this.drive.download(file.id, 0, size, size) : new ArrayBuffer(0);
+    if (bytes.byteLength !== size) throw new DriveSyncError("Drive download size changed");
+    const after = await this.drive.file(file.id);
+    if (file.version !== after.version || file.md5Checksum !== after.md5Checksum ||
+        file.modifiedTime !== after.modifiedTime || file.size !== after.size ||
+        await this.pathFor(after) !== path || csvScope(after, path) !== sensitivity) return;
+
+    let body;
+    try {
+      body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      await this.saveCsv(file, path, generation, sensitivity, null, "format");
+      return;
+    }
+    await this.saveCsv(file, path, generation, sensitivity, body, null);
+  }
+
+  private async saveCsv(file: DriveFile, path: string, generation: number, sensitivity: string,
+    body: string | null, issue: "format" | "size" | null) {
+    await this.db.batch([
+      this.sql("DELETE FROM docs WHERE drive_file_id = ?", file.id),
+      this.sql("INSERT OR REPLACE INTO csv_files VALUES (?, ?, ?, ?, ?, ?)", file.id, path, sensitivity, body, issue, generation),
       this.sql("DELETE FROM sync_diagnostics WHERE file_id = ?", file.id),
       this.sql("DELETE FROM pending_files WHERE id = ?", file.id),
     ]);

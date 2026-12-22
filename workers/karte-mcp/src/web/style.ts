@@ -108,6 +108,7 @@ blockquote { margin-inline: 0; padding-inline: 1rem; border-left: 3px solid var(
 table { border-collapse: collapse; }
 td, th { padding: .35rem .65rem; border: 1px solid var(--line); }
 th { background: var(--bg); }
+.csv :is(th, td) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 4rem; }
 @media screen and (min-width: 701px) {
   body:has(.workspace) { height: 100dvh; }
   .workspace { min-height: 0; }
