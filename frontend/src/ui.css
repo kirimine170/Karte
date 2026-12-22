@@ -1304,6 +1304,21 @@
     display: none;
   }
 
+  .editor-toolbar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border-subtle-color);
+  }
+
+  .editor-toolbar > .btn,
+  .editor-toolbar > select {
+    min-height: 32px;
+  }
+
   .editor-pane-body,
   .preview-pane-body {
     flex: 1 1 auto;
@@ -3022,7 +3037,6 @@ button.home-card:active::after {
 
 .bar-right > .btn,
 .bar-right > details > summary,
-#printoutSelect,
 .theme-control select {
   box-sizing: border-box;
   min-height: 32px;
