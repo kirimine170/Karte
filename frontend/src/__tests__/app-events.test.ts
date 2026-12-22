@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../app';
+import { useExportStore } from '../stores/export-store';
 import { Sidebar } from '../components/sidebar';
 import { useDocStore } from '../stores/doc-store';
 
@@ -54,5 +55,31 @@ describe('App file events', () => {
         expect(useDocStore.getState().files).toEqual(files);
         expect(app.refreshPreview).toHaveBeenCalledOnce();
         expect(app.refreshGraph).toHaveBeenCalledOnce();
+    });
+});
+
+describe('App PDF export events', () => {
+    it('updates each progress stage and hides progress on completion', () => {
+        const handlers = new Map<string, (data?: unknown) => void>();
+        const app = new App() as any;
+        app.api = {};
+        app.runtime = {
+            EventsOn: (name: string, handler: (data?: unknown) => void) => handlers.set(name, handler),
+        };
+        app.setupWailsEvents();
+        const update = handlers.get('pdf-export-progress')!;
+        const progress = () => useExportStore.getState().pdfExportProgress;
+        try {
+            update({ stage: 'converting-images', currentImage: 2, totalImages: 4 });
+            expect(progress()).toEqual({ visible: true, progress: 35, message: '画像を変換中 (2/4)' });
+            update({ stage: 'loading-webview' });
+            expect(progress()).toMatchObject({ visible: true, progress: 80 });
+            update({ stage: 'generating-pdf' });
+            expect(progress()).toEqual({ visible: true, progress: 95, message: 'PDFを生成中…' });
+            handlers.get('pdf-export-completed')!();
+            expect(progress().visible).toBe(false);
+        } finally {
+            useExportStore.getState().hideAllProgress();
+        }
     });
 });

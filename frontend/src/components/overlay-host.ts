@@ -135,6 +135,7 @@ export class OverlayHost extends BaseComponent {
         // オーバーレイストア
         this.unsubscribe.push(
             useOverlayStore.subscribe((state) => {
+                if (!state.dropOverlay.visible) this.dragDepth = 0;
                 if (this.dropOverlay) {
                     this.toggleClass(this.dropOverlay, 'visible', state.dropOverlay.visible);
                 }

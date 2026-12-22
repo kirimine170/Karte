@@ -1,6 +1,8 @@
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useExportStore, useModalStore, useCustomCssStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
+import { getPrintoutFromMarkdown, setPrintoutInMarkdown } from '../utils/printout-frontmatter';
+import { updateDocumentPreview } from '../utils/preview-renderer';
 import { eventLogger } from '../utils/event-logger';
 
 export class Topbar extends BaseComponent {
@@ -17,6 +19,7 @@ export class Topbar extends BaseComponent {
     private saveBtn: HTMLButtonElement | null = null;
     private newBtn: HTMLButtonElement | null = null;
     private webClipBtn: HTMLButtonElement | null = null;
+    private printoutSelect: HTMLSelectElement | null = null;
     private exportPdfBtn: HTMLButtonElement | null = null;
     private customCssBtn: HTMLButtonElement | null = null;
     private customCssStatus: HTMLElement | null = null;
@@ -46,6 +49,7 @@ export class Topbar extends BaseComponent {
         this.saveBtn = document.getElementById('saveBtn') as HTMLButtonElement;
         this.newBtn = document.getElementById('newBtn') as HTMLButtonElement;
         this.webClipBtn = document.getElementById('webClipBtn') as HTMLButtonElement;
+        this.printoutSelect = document.querySelector('#printoutSelect');
         this.exportPdfBtn = document.getElementById('exportPdfBtn') as HTMLButtonElement;
         this.customCssBtn = document.getElementById('customCssBtn') as HTMLButtonElement;
         this.customCssStatus = document.getElementById('customCssStatus');
@@ -250,6 +254,25 @@ export class Topbar extends BaseComponent {
             );
         }
 
+        if (this.printoutSelect) {
+            const select = this.printoutSelect;
+            this.unsubscribe.push(this.addEventListener(select, 'change', async () => {
+                if (select.disabled) return;
+                const doc = useDocStore.getState();
+                const paper = select.value;
+                const next = setPrintoutInMarkdown(doc.markdownContent, paper);
+                if (next === doc.markdownContent) return;
+                doc.editMarkdown(next);
+                uiStore.setStatusMessage(paper === 'infinite' ? '連続表示に変更しました' : '組版用紙を ' + paper + ' に変更しました', 2000);
+                try {
+                    await updateDocumentPreview(this.api);
+                } catch (error) {
+                    console.error('Failed to update printout preview:', error);
+                    uiStore.setStatusMessage('プレビューを更新できませんでした', 3000);
+                }
+            }));
+        }
+
         // PDFエクスポートボタン
         if (this.exportPdfBtn) {
             this.unsubscribe.push(
@@ -327,6 +350,13 @@ export class Topbar extends BaseComponent {
             })
         );
 
+        this.unsubscribe.push(useDocStore.subscribe((state, previous) => {
+            if (state.currentPath !== previous.currentPath || state.markdownContent !== previous.markdownContent ||
+                state.files !== previous.files) {
+                this.updatePrintout();
+            }
+        }));
+
         // Custom CSS Store
         this.unsubscribe.push(
             useCustomCssStore.subscribe((state) => {
@@ -335,7 +365,17 @@ export class Topbar extends BaseComponent {
         );
     }
 
+    private updatePrintout(): void {
+        if (!this.printoutSelect) return;
+        const { currentPath, markdownContent, files } = useDocStore.getState();
+        this.printoutSelect.disabled = !currentPath || /\.(pdf|board\.md)$/i.test(currentPath) ||
+            files.some((file) => file.path === currentPath && file.readOnly === true);
+        this.printoutSelect.value = currentPath && !/\.pdf$/i.test(currentPath)
+            ? getPrintoutFromMarkdown(markdownContent) : 'infinite';
+    }
+
     private updateUI(): void {
+        this.updatePrintout();
         const uiStore = useUIStore.getState();
         const docStore = useDocStore.getState();
 

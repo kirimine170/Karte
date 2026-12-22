@@ -3022,6 +3022,7 @@ button.home-card:active::after {
 
 .bar-right > .btn,
 .bar-right > details > summary,
+#printoutSelect,
 .theme-control select {
   box-sizing: border-box;
   min-height: 32px;

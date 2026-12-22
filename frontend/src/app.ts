@@ -388,8 +388,22 @@ export class App {
 
         // PDFエクスポート進捗イベント
         this.runtime.EventsOn('pdf-export-progress', (data: unknown) => {
-            console.log('PDF export progress:', data);
-            // TODO: 進捗バーを更新
+            const progress = data as { stage?: string; currentImage?: number; totalImages?: number } | null;
+            const update = useExportStore.getState().setPdfExportProgress;
+            switch (progress?.stage) {
+                case 'converting-images': {
+                    const total = Math.max(0, progress.totalImages ?? 0);
+                    const current = Math.max(0, Math.min(total, progress.currentImage ?? 0));
+                    update(true, total ? Math.round(current / total * 70) : 0, '画像を変換中 (' + current + '/' + total + ')');
+                    break;
+                }
+                case 'loading-webview':
+                    update(true, 80, '文書を読み込み中…');
+                    break;
+                case 'generating-pdf':
+                    update(true, 95, 'PDFを生成中…');
+                    break;
+            }
         });
 
         // PDFエクスポート完了イベント
