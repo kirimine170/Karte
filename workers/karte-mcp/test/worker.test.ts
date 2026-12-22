@@ -1,5 +1,6 @@
 import { applyD1Migrations, type D1Migration, reset, SELF } from "cloudflare:test";
 import { env as bindings } from "cloudflare:workers";
+import MarkdownIt from "markdown-it";
 import { beforeEach, expect, test, vi } from "vitest";
 import { Budget, DriveError, folderMime, type ChangesPage, type DriveAccess, type DriveFile } from "../src/drive/access";
 import { connectDrive } from "../src/drive/connect";
@@ -11,6 +12,7 @@ import { postPreviewPath, postPreviewToolName } from "../src/post-preview";
 import { decode, encode, sha256, type Env } from "../src/shared";
 import { frontmatter } from "../src/sync/document";
 import { maxFileBytes, sync } from "../src/sync/sync";
+import { renderNote, useCsv } from "../src/web/csv";
 import grokPolicy from "../examples/policy.grok-bots.json";
 import policy from "./fixtures/workspace/.mdsys/context/v1/policy.json";
 import queries from "./golden/queries.json";
@@ -1357,13 +1359,13 @@ test("removes old inbox documents and schedules a rescan when adding sender IDs"
   expect(await env.DB.prepare("SELECT rebuild FROM sync_state").first()).toEqual({ rebuild: 1 });
 });
 
-test("syncs opted-in CSV separately from Markdown and removes stale copies", async () => {
+test("syncs CSV as internal by default and updates visibility on description edits", async () => {
   const drive = new FakeDrive();
   drive.folder("data", root);
   drive.put("report", "---\ndoc_id: report\nproject: agents\n---\n\n@import content/data/table.csv");
   drive.put("table", "値\nSyntheticCsvCell", "data", "table.csv");
-  drive.files.get("table")!.description = "karte-web: internal";
   drive.put("private", "PrivateCsvCell", "data", "private.csv");
+  drive.files.get("private")!.description = "karte-web: public\nkarte-web: hidden";
   drive.put("large", "LargeCsvCell", "data", "large.csv");
   Object.assign(drive.files.get("large")!, { description: "karte-web: public", size: "999999" });
   drive.put("shortcut", "ShortcutCsvCell", "data", "shortcut.csv");
@@ -1373,6 +1375,10 @@ test("syncs opted-in CSV separately from Markdown and removes stale copies", asy
   drive.folder("inbox", root);
   drive.put("attachment", "InboxCsvCell", "inbox", "attachment.csv");
   drive.files.get("attachment")!.description = "karte-web: public";
+  drive.folder("dot", root, ".dot");
+  drive.put("dot-folder", "HiddenCsvCell", "dot", "table.csv");
+  drive.put("dot-file", "HiddenCsvCell", "data", ".table.csv");
+  await drive.tick();
   await drive.tick();
   await drive.tick();
   await drive.tick();
@@ -1383,6 +1389,16 @@ test("syncs opted-in CSV separately from Markdown and removes stale copies", asy
     { sensitivity: "public", path: "content/data/large.csv", body: null, issue: "size" },
     { sensitivity: "internal", path: "content/data/table.csv", body: "値\nSyntheticCsvCell", issue: null },
   ]);
+
+  const markdown = new MarkdownIt({ html: false });
+  useCsv(markdown);
+  const render = (sensitivity: string) => renderNote(markdown, env.DB, root, {
+    body: "@import content/data/table.csv\n\n@import content/data/private.csv",
+    relative_path: "content/report.md", sensitivity,
+  });
+  expect(await render("internal")).toContain("<td>SyntheticCsvCell</td>");
+  expect(await render("internal")).not.toContain("PrivateCsvCell");
+  expect(await render("public")).not.toContain("<table");
 
   const token = await issue();
   const call = async (name: string, args: object) => {
@@ -1395,9 +1411,27 @@ test("syncs opted-in CSV separately from Markdown and removes stale copies", asy
   expect((await call("karte_read", { doc_id: "report" })).document.body).toBe("@import content/data/table.csv");
 
   const table = drive.files.get("table")!;
-  delete table.description;
-  drive.page = { changes: [{ fileId: "table", file: table }], newStartPageToken: "revoked" };
-  await drive.tick();
+  const editDescription = async (description?: string) => {
+    table.description = description;
+    table.version = String(Number(table.version) + 1);
+    drive.page = { changes: [{ fileId: "table", file: table }], newStartPageToken: "edited" };
+    await drive.tick();
+  };
+  await editDescription("Synthetic description\r\n  karte-web: public  ");
+  expect(await render("public")).toContain("<td>SyntheticCsvCell</td>");
+  await editDescription("Synthetic description mentions karte-web: public in a sentence.");
+  expect(await render("public")).not.toContain("<table");
+  expect(await render("internal")).toContain("<td>SyntheticCsvCell</td>");
+  await editDescription("karte-web: public\nkarte-web: internal");
+  expect(await render("public")).not.toContain("<table");
+  await editDescription("karte-web: public");
+  await editDescription();
+  expect(await render("public")).not.toContain("<table");
+  expect(await render("internal")).toContain("<td>SyntheticCsvCell</td>");
+  await editDescription("karte-web: public");
+  await editDescription("karte-web: confidential");
+  expect(await render("public")).not.toContain("<table");
+  expect(await render("internal")).not.toContain("<table");
   expect((await files()).results).toHaveLength(1);
 
   // A move or rename of a parent clears its old paths before the next full scan.

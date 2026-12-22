@@ -33,12 +33,12 @@ function eligible(name: string) {
 
 const markdown = (file: DriveFile) => /\.md$/i.test(file.name) && !file.mimeType.startsWith("application/vnd.google-apps.");
 
-// Drive file owners or editors opt in using the file description.
 function csvScope(file: DriveFile, path: string) {
   if (!sharedCsvPath(path) || file.mimeType.startsWith("application/vnd.google-apps.")) return;
-  const description = file.description?.trim();
-  if (description === "karte-web: public") return "public";
-  if (description === "karte-web: internal") return "internal";
+  const lines = file.description?.split(/\r?\n/).map(line => line.trim()) ?? [];
+  if (lines.includes("karte-web: hidden") || lines.includes("karte-web: confidential")) return;
+  if (lines.includes("karte-web: internal")) return "internal";
+  return lines.includes("karte-web: public") ? "public" : "internal";
 }
 
 export async function sync(db: D1Database, drive: DriveAccess | (() => DriveAccess), root: string, budget = new Budget()) {
