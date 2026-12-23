@@ -9,10 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
+	"karte/internal/board"
 	"karte/internal/canonical"
 	"karte/internal/inbox"
 	"karte/internal/preview"
@@ -33,10 +36,12 @@ type noteEdit struct {
 const importSpace = `\t\n\v\f\r \p{Zs}\x{2028}\x{2029}\x{FEFF}`
 
 var (
-	linkTarget   = regexp.MustCompile(`(?m)(?:\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\]\\\n])*\])*\]\([ \t]*(?:\r?\n[ \t]*)?|^[ \t]{0,3}\[(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:\r?\n[ \t]*)?)`)
-	csvImport    = regexp.MustCompile(`^[` + importSpace + `]*@import\(([^\r\x{2028}\x{2029}]*)\)[` + importSpace + `]*$`)
-	importArg    = regexp.MustCompile(`(\w+)[` + importSpace + `]*=[` + importSpace + `]*(?:"([^"]*)"|'([^']*)'|([^` + importSpace + `,]+))`)
-	simpleImport = regexp.MustCompile(`(?i)^([` + importSpace + `]*)@import[` + importSpace + `]+([^` + importSpace + `]+\.csv)([` + importSpace + `]*)$`)
+	linkTarget     = regexp.MustCompile(`(?m)(?:\[(?:\\.|[^\[\]\\\n]|\[(?:\\.|[^\]\\\n])*\])*\]\([ \t]*(?:\r?\n[ \t]*)?|^[ \t]{0,3}\[(?:\\.|[^\]\\\r\n])+\]:[ \t]*(?:\r?\n[ \t]*)?)`)
+	csvImport      = regexp.MustCompile(`^[` + importSpace + `]*@import\(([^\r\x{2028}\x{2029}]*)\)[` + importSpace + `]*$`)
+	importArg      = regexp.MustCompile(`(\w+)[` + importSpace + `]*=[` + importSpace + `]*(?:"([^"]*)"|'([^']*)'|([^` + importSpace + `,]+))`)
+	assetDirective = regexp.MustCompile(`^@(chart|figure)\((.*)\)$`)
+	assetArg       = regexp.MustCompile(`(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s]+))`)
+	simpleImport   = regexp.MustCompile(`(?i)^([` + importSpace + `]*)@import[` + importSpace + `]+([^` + importSpace + `]+\.csv)([` + importSpace + `]*)$`)
 )
 
 func (s Service) findNoteEdits(root *os.Root, writer *canonical.Writer, moves []fileMove) ([]noteEdit, error) {
@@ -76,6 +81,16 @@ func (s Service) findNoteEdits(root *os.Root, writer *canonical.Writer, moves []
 			return nil
 		}
 		updated := rewriteNote(root, string(data), name, moves)
+		if strings.HasSuffix(strings.ToLower(name), ".board.md") && strings.HasPrefix(moves[0].from, "data/image/") {
+			updated = board.RewriteSources(updated, func(source string) string {
+				for _, move := range moves {
+					if source == move.from {
+						return move.to
+					}
+				}
+				return source
+			})
+		}
 		if updated != string(data) {
 			info, err := entry.Info()
 			if err != nil {
@@ -138,6 +153,9 @@ func rewriteNote(root *os.Root, content, name string, moves []fileMove) string {
 	offset := 0
 	for line := range strings.SplitSeq(content, "\n") {
 		add(offset, offset+len(line), rewriteImport(root, line, moves), fenced)
+		if !strings.HasPrefix(strings.TrimLeft(line, " "), "\t") && len(line)-len(strings.TrimLeft(line, " ")) < 4 {
+			add(offset, offset+len(line), rewriteAssetDirective(root, line, moves), fenced)
+		}
 		offset += len(line) + 1
 	}
 	for _, match := range linkTarget.FindAllStringIndex(content, -1) {
@@ -169,36 +187,84 @@ func rewriteNote(root *os.Root, content, name string, moves []fileMove) string {
 	return output.String()
 }
 
-func rewriteImport(root *os.Root, line string, moves []fileMove) string {
-	if args := csvImport.FindStringSubmatchIndex(line); args != nil {
-		found := importArg.FindAllStringSubmatchIndex(line[args[2]:args[3]], -1)
-		values := make(map[string][]int)
-		for _, arg := range found {
-			key := line[args[2]+arg[2] : args[2]+arg[3]]
-			for i := 4; i < len(arg); i += 2 {
-				if arg[i] >= 0 {
-					values[key] = []int{args[2] + arg[i], args[2] + arg[i+1]}
-					break
-				}
+func rewriteAssetDirective(root *os.Root, line string, moves []fileMove) string {
+	trimmed := strings.TrimLeftFunc(line, unicode.IsSpace)
+	args := assetDirective.FindStringSubmatchIndex(strings.TrimRightFunc(trimmed, unicode.IsSpace))
+	if args == nil {
+		return line
+	}
+	key, prefix := "path", "data/csv/"
+	if trimmed[args[2]:args[3]] == "figure" {
+		key, prefix = "src", "data/image/"
+	}
+	base := len(line) - len(trimmed) + args[4]
+	values := argumentRanges(line, base, base+args[5]-args[4], assetArg)
+	target := values[key]
+	if len(target) == 0 {
+		return line
+	}
+	value := strings.TrimSpace(line[target[0]:target[1]])
+	resolved := filepath.Clean(value)
+	absolute := filepath.IsAbs(resolved)
+	if absolute {
+		var err error
+		resolved, err = filepath.Rel(root.Name(), resolved)
+		if err != nil {
+			return line
+		}
+	}
+	for _, move := range moves {
+		if strings.HasPrefix(move.from, prefix) && filepath.ToSlash(resolved) == move.from {
+			next := move.to
+			if absolute {
+				next = filepath.Join(root.Name(), next)
+			} else if strings.HasPrefix(value, "./") {
+				next = "./" + next
+			}
+			return replaceArgument(line, target, next)
+		}
+	}
+	return line
+}
+
+func argumentRanges(line string, start, end int, pattern *regexp.Regexp) map[string][]int {
+	values := make(map[string][]int)
+	for _, arg := range pattern.FindAllStringSubmatchIndex(line[start:end], -1) {
+		key := line[start+arg[2] : start+arg[3]]
+		for i := 4; i < len(arg); i += 2 {
+			if arg[i] >= 0 {
+				values[key] = []int{start + arg[i], start + arg[i+1]}
+				break
 			}
 		}
+	}
+	return values
+}
+
+func replaceArgument(line string, target []int, next string) string {
+	start, end := target[0], target[1]
+	if next == line[start:end] {
+		return line
+	}
+	switch {
+	case line[start-1] == '\x27' && strings.ContainsRune(next, '\x27'):
+		return line[:start-1] + `"` + next + `"` + line[end+1:]
+	case line[start-1] != '"' && line[start-1] != '\x27' && strings.ContainsAny(next, " \t"):
+		next = `"` + next + `"`
+	}
+	return line[:start] + next + line[end:]
+}
+
+func rewriteImport(root *os.Root, line string, moves []fileMove) string {
+	if args := csvImport.FindStringSubmatchIndex(line); args != nil {
+		values := argumentRanges(line, args[2], args[3], importArg)
 		kind := values["type"]
 		target := values["path"]
 		if len(target) == 0 || target[0] == target[1] {
 			target = values["src"]
 		}
 		if len(kind) > 0 && line[kind[0]:kind[1]] == "csv" && len(target) > 0 {
-			start, end := target[0], target[1]
-			next := rewriteImportPath(root, line[start:end], moves)
-			if next != line[start:end] {
-				switch {
-				case line[start-1] == '\x27' && strings.ContainsRune(next, '\x27'):
-					return line[:start-1] + `"` + next + `"` + line[end+1:]
-				case line[start-1] != '"' && line[start-1] != '\x27' && strings.ContainsAny(next, " \t"):
-					next = `"` + next + `"`
-				}
-			}
-			return line[:start] + next + line[end:]
+			return replaceArgument(line, target, rewriteImportPath(root, line[target[0]:target[1]], moves))
 		}
 		return line
 	}

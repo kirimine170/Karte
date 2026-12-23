@@ -263,7 +263,7 @@ func parseCards(section string) ([]Card, error) {
 	parts := splitCardBlocks(trimmed)
 	cards := make([]Card, 0, len(parts))
 	for _, part := range parts {
-		card, err := parseCard(part)
+		card, err := parseCard(part.text)
 		if err != nil {
 			return nil, err
 		}
@@ -272,18 +272,26 @@ func parseCards(section string) ([]Card, error) {
 	return cards, nil
 }
 
-func splitCardBlocks(section string) []string {
-	lines := strings.Split(section, "\n")
-	var blocks []string
+type cardBlock struct {
+	text  string
+	start int
+}
+
+func splitCardBlocks(section string) []cardBlock {
+	var blocks []cardBlock
 	var current []string
 	inFence := false
-	for _, line := range lines {
+	start, offset := 0, 0
+	for line := range strings.SplitSeq(section, "\n") {
+		lineStart := offset
+		offset += len(line) + 1
 		if strings.HasPrefix(line, "```") {
 			inFence = !inFence
 		}
 		if !inFence && strings.HasPrefix(line, "### ") && len(current) > 0 {
-			blocks = append(blocks, strings.Join(current, "\n"))
+			blocks = append(blocks, cardBlock{strings.Join(current, "\n"), start})
 			current = []string{line}
+			start = lineStart
 			continue
 		}
 		if !inFence && strings.TrimSpace(line) == "---" {
@@ -292,7 +300,7 @@ func splitCardBlocks(section string) []string {
 		current = append(current, line)
 	}
 	if len(current) > 0 {
-		blocks = append(blocks, strings.Join(current, "\n"))
+		blocks = append(blocks, cardBlock{strings.Join(current, "\n"), start})
 	}
 	return blocks
 }
@@ -388,55 +396,67 @@ func parseLayout(section string) (Layout, error) {
 	}, nil
 }
 
+type sectionSpan struct {
+	start, end int
+}
+
 func parseSections(body string) map[string]string {
-	lines := strings.Split(body, "\n")
 	sections := map[string]string{}
-	current := ""
-	var buf strings.Builder
-	flush := func() {
-		if current == "" {
-			return
-		}
-		sections[current] = strings.TrimSpace(buf.String())
-		buf.Reset()
+	for name, span := range sectionSpans(body) {
+		sections[name] = strings.TrimSpace(body[span.start:span.end])
 	}
+	return sections
+}
+
+func sectionSpans(body string) map[string]sectionSpan {
+	sections := map[string]sectionSpan{}
+	current := ""
+	start, offset := 0, 0
 	inFence := false
-	for _, line := range lines {
+	for line := range strings.SplitAfterSeq(body, "\n") {
 		if strings.HasPrefix(line, "```") {
 			inFence = !inFence
 		}
 		if !inFence && strings.HasPrefix(line, "## ") {
-			flush()
+			if current != "" {
+				sections[current] = sectionSpan{start, offset}
+			}
 			current = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "## ")))
-			continue
+			start = offset + len(line)
 		}
-		if current == "" {
-			continue
-		}
-		buf.WriteString(line)
-		buf.WriteString("\n")
+		offset += len(line)
 	}
-	flush()
+	if current != "" {
+		sections[current] = sectionSpan{start, len(body)}
+	}
 	return sections
+}
+
+func yamlBounds(section string) (start, end int, err error) {
+	start = strings.Index(section, "```yaml")
+	if start < 0 {
+		return 0, 0, fmt.Errorf("yaml code block not found")
+	}
+	start += len("```yaml")
+	if strings.HasPrefix(section[start:], "\r\n") {
+		start += 2
+	} else if strings.HasPrefix(section[start:], "\n") {
+		start++
+	}
+	end = strings.Index(section[start:], "\n```")
+	if end < 0 {
+		return 0, 0, fmt.Errorf("yaml code block is not closed")
+	}
+	return start, start + end + 1, nil
 }
 
 func extractFirstYAMLBlock(section string) (string, string, error) {
 	normalized := strings.ReplaceAll(section, "\r\n", "\n")
-	start := strings.Index(normalized, "```yaml")
-	if start < 0 {
-		return "", "", fmt.Errorf("yaml code block not found")
+	start, end, err := yamlBounds(normalized)
+	if err != nil {
+		return "", "", err
 	}
-	afterStart := normalized[start+len("```yaml"):]
-	if strings.HasPrefix(afterStart, "\n") {
-		afterStart = afterStart[1:]
-	}
-	end := strings.Index(afterStart, "\n```")
-	if end < 0 {
-		return "", "", fmt.Errorf("yaml code block is not closed")
-	}
-	yamlBlock := afterStart[:end+1]
-	body := strings.TrimSpace(afterStart[end+len("\n```"):])
-	return yamlBlock, body, nil
+	return normalized[start:end], strings.TrimSpace(normalized[end+len("```"):]), nil
 }
 
 func serializeCardYAML(card Card) string {
