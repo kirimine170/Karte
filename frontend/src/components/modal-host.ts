@@ -1,3 +1,4 @@
+import { askFileName, confirmFileDelete, reportFileError } from './media-actions';
 import { BaseComponent } from './component-base';
 import { useModalStore, useDocStore, useUIStore, useCustomCssStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
@@ -37,6 +38,7 @@ export class ModalHost extends BaseComponent {
     private cancelWebClipBtn: HTMLButtonElement | null = null;
     private webClipWarnings: HTMLElement | null = null;
 
+    private csvFileBusy = false;
     private csvEditModal: HTMLElement | null = null;
     private csvEditFileName: HTMLElement | null = null;
     private csvEditTableHead: HTMLElement | null = null;
@@ -340,10 +342,15 @@ export class ModalHost extends BaseComponent {
             this.unsubscribe.push(
                 this.addEventListener(this.csvCancelBtn, 'click', () => {
                     eventLogger.log('ModalHost', 'csv-edit-cancel-click');
-                    useModalStore.getState().hideCsvEditModal();
+                    if (!this.csvFileBusy) useModalStore.getState().hideCsvEditModal();
                 })
             );
         }
+
+        const renameCsv = document.getElementById('csvRenameBtn');
+        const trashCsv = document.getElementById('csvTrashBtn');
+        if (renameCsv) this.unsubscribe.push(this.addEventListener(renameCsv, 'click', () => void this.changeCsvFile('rename')));
+        if (trashCsv) this.unsubscribe.push(this.addEventListener(trashCsv, 'click', () => void this.changeCsvFile('delete')));
 
         if (this.csvEditTableHead) {
             this.unsubscribe.push(
@@ -445,7 +452,7 @@ export class ModalHost extends BaseComponent {
     private subscribeToStores(): void {
         // モーダルの表示/非表示
         this.unsubscribe.push(
-            useModalStore.subscribe((state) => {
+            useModalStore.subscribe((state, previous) => {
                 // ファイル名モーダル
                 if (this.filenameModal) {
                     const wasVisible = this.filenameModal.style.display === 'flex';
@@ -508,7 +515,7 @@ export class ModalHost extends BaseComponent {
                 }
 
                 // CSV編集モーダル
-                if (this.csvEditModal) {
+                if (this.csvEditModal && state.csvEditModal !== previous.csvEditModal) {
                     this.csvEditModal.style.display = state.csvEditModal.visible ? 'flex' : 'none';
                     if (state.csvEditModal.visible) {
                         this.csvSelectedRow = null;
@@ -727,13 +734,12 @@ export class ModalHost extends BaseComponent {
         this.csvEditTableHead.innerHTML = '';
         this.csvEditTableBody.innerHTML = '';
 
-        if (data.length === 0) {
-            return;
-        }
+        const [headers, ...rows] = data;
+        if (!headers) return;
 
         // ヘッダー行
         const headerRow = document.createElement('tr');
-        data[0].forEach((cell, colIndex) => {
+        headers.forEach((cell, colIndex) => {
             const th = document.createElement('th');
             th.contentEditable = 'true';
             th.textContent = cell;
@@ -743,18 +749,18 @@ export class ModalHost extends BaseComponent {
         this.csvEditTableHead.appendChild(headerRow);
 
         // データ行
-        for (let i = 1; i < data.length; i++) {
+        rows.forEach((cells, rowIndex) => {
             const row = document.createElement('tr');
-            data[i].forEach((cell, colIndex) => {
+            cells.forEach((cell, colIndex) => {
                 const td = document.createElement('td');
                 td.contentEditable = 'true';
                 td.textContent = cell;
-                td.dataset.row = String(i - 1);
+                td.dataset.row = String(rowIndex);
                 td.dataset.col = String(colIndex);
                 row.appendChild(td);
             });
-            this.csvEditTableBody.appendChild(row);
-        }
+            this.csvEditTableBody?.appendChild(row);
+        });
 
         this.applyCsvSelection();
     }
@@ -883,30 +889,46 @@ export class ModalHost extends BaseComponent {
     private async handleSaveCsv(): Promise<void> {
         const modalStore = useModalStore.getState();
         const filePath = modalStore.csvEditModal.filePath;
+        if (!filePath || this.csvFileBusy) return;
 
-        // テーブルからデータを取得
-        const data: string[][] = [];
-        if (this.csvEditTableHead && this.csvEditTableBody) {
-            const headerRow = this.csvEditTableHead.querySelector('tr');
-            if (headerRow) {
-                const headerCells = Array.from(headerRow.querySelectorAll('th'));
-                data.push(headerCells.map((th) => th.textContent || ''));
-            }
-
-            const rows = this.csvEditTableBody.querySelectorAll('tr');
-            rows.forEach((row) => {
-                const cells = Array.from(row.querySelectorAll('td'));
-                data.push(cells.map((td) => td.textContent || ''));
-            });
-        }
-
+        this.csvFileBusy = true;
         try {
-            await this.api.SaveCsvFile(filePath, data);
+            await this.api.SaveCsvFile(filePath, this.collectCsvTableData());
             modalStore.hideCsvEditModal();
+            document.body.dispatchEvent(new Event('csv-changed'));
             useUIStore.getState().setStatusMessage('CSVファイルを保存しました', 2000);
         } catch (error) {
-            console.error('Failed to save CSV:', error);
-            useUIStore.getState().setStatusMessage('CSVファイルの保存に失敗しました', 3000);
+            reportFileError('CSVファイルを保存できませんでした', error);
+        } finally {
+            this.csvFileBusy = false;
+        }
+    }
+
+    private async changeCsvFile(action: 'rename' | 'delete'): Promise<void> {
+        const modalStore = useModalStore.getState();
+        const { filePath } = modalStore.csvEditModal;
+        if (!filePath || this.csvFileBusy) return;
+
+        this.csvFileBusy = true;
+        const name = filePath.slice(filePath.lastIndexOf('/') + 1);
+        try {
+            if (action === 'rename') {
+                const next = await askFileName(name);
+                if (!next) return;
+                const newPath = await this.api.RenameCsvFile(filePath, next);
+                if (useModalStore.getState().csvEditModal.filePath === filePath) {
+                    modalStore.showCsvEditModal(newPath, this.collectCsvTableData());
+                }
+            } else {
+                if (!confirmFileDelete(name)) return;
+                await this.api.DeleteCsvFile(filePath);
+                if (useModalStore.getState().csvEditModal.filePath === filePath) modalStore.hideCsvEditModal();
+            }
+            document.body.dispatchEvent(new Event('csv-changed'));
+        } catch (error) {
+            reportFileError('CSVファイルを変更できませんでした', error);
+        } finally {
+            this.csvFileBusy = false;
         }
     }
 

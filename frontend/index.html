@@ -299,6 +299,10 @@
           <div class="image-gallery-container" id="imageGalleryContainer">
             <div class="image-gallery-header">
               <div class="image-gallery-title">画像ギャラリー</div>
+              <input id="imageSearch" type="search" aria-label="画像のファイル名で検索" placeholder="ファイル名で検索">
+              <label class="media-picker">ファイルから追加
+                <input id="imageFilePicker" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" aria-label="画像をファイルから追加">
+              </label>
               <button id="captureScreenBtn" class="btn gallery-action-button"
                 title="画面キャプチャを撮ってギャラリーに保存">
                 画面キャプチャ
@@ -312,6 +316,10 @@
           <div class="csv-gallery-container" id="csvGalleryContainer">
             <div class="csv-gallery-header">
               <div class="csv-gallery-title">CSV管理</div>
+              <input id="csvSearch" type="search" aria-label="CSVのファイル名で検索" placeholder="ファイル名で検索">
+              <label class="media-picker">ファイルから追加
+                <input id="csvFilePicker" type="file" accept=".csv" aria-label="CSVをファイルから追加">
+              </label>
             </div>
             <div class="csv-gallery-grid gallery-pane-body" id="csvGalleryGrid"></div>
             <div class="csv-gallery-empty" id="csvGalleryEmpty" style="display: none;">
@@ -476,11 +484,26 @@
         <button id="csvDeleteColBtn" class="btn btn-secondary">列を削除</button>
       </div>
       <div class="modal-buttons">
+        <button id="csvRenameBtn" class="btn btn-secondary">名前を変更</button>
+        <button id="csvTrashBtn" class="btn btn-secondary">ファイルを削除</button>
         <button id="csvSaveBtn" class="btn">保存</button>
         <button id="csvCancelBtn" class="btn btn-secondary">キャンセル</button>
       </div>
     </div>
   </div>
+
+  <div id="mediaFeedback" role="status" aria-live="polite"></div>
+
+  <dialog id="mediaRenameDialog" aria-labelledby="mediaRenameTitle">
+    <form method="dialog">
+      <h3 id="mediaRenameTitle">ファイル名を変更</h3>
+      <label>新しいファイル名 <input type="text" required autofocus></label>
+      <div class="modal-buttons">
+        <button class="btn" value="rename">変更</button>
+        <button class="btn btn-secondary" value="cancel" formnovalidate>キャンセル</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Conflict resolution modal -->
   <div id="conflictModal" class="modal" style="display:none;">

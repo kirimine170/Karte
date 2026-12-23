@@ -33,7 +33,9 @@ export function readBase64(file: Blob): Promise<string> {
 export function formatMarkdownImage(path: string, name: string): string {
     const alt = name.replace(/\.[^/.]+$/, '').replace(/[\\[\]]/g, '\\$&');
     const title = name.replace(/[\\"]/g, '\\$&');
-    return '![' + alt + '](' + path + ' "' + title + '")';
+    const destination = path.split('/').map(part => encodeURIComponent(part).replace(/[()]/g,
+        character => character === '(' ? '%28' : '%29')).join('/');
+    return '![' + alt + '](' + destination + ' "' + title + '")';
 }
 
 function formatTable(rows: string[][]): string {

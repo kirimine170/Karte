@@ -1,9 +1,8 @@
 import type { WailsAppAPI } from '../types/wails-api';
-import { parseCsvContent } from '../logic';
 
 const importArgsRegex = /([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"/g;
 const importCsvLineRegex = /^\s*@import\((.*?)\)\s*$/;
-const importCsvSimpleRegex = /^\s*@import\s+([^\s]+\.csv)\s*$/;
+const importCsvSimpleRegex = /^\s*@import\s+([^\s]+\.csv)\s*$/i;
 
 function parseImportArgs(line: string): Record<string, string> {
     const args: Record<string, string> = {};
@@ -23,33 +22,9 @@ function escapeHtml(value: string): string {
         .replace(/'/g, '&#39;');
 }
 
-function buildCsvHtmlTableFromText(csvText: string): string {
-    const { headers, rows } = parseCsvContent(csvText);
-    if (headers.length === 0 && rows.length === 0) {
-        return '';
-    }
-    const columnHeaders = headers.length > 0
-        ? headers
-        : (rows[0] || []).map((_, index) => `Column ${index + 1}`);
-    const headerCells = columnHeaders.map((cell) => `<th>${escapeHtml(String(cell))}</th>`).join('');
-    const bodyRows = rows.map((row) => {
-        const cells = columnHeaders.map((_, index) => {
-            const cell = row[index] ?? '';
-            return `<td>${escapeHtml(String(cell))}</td>`;
-        }).join('');
-        return `<tr>${cells}</tr>`;
-    }).join('');
-    return `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
-}
-
 async function resolveCsvImportToHtml(path: string, api: WailsAppAPI): Promise<string> {
     try {
-        if (path.startsWith('content/')) {
-            const csvText = await api.LoadFile(path);
-            const table = buildCsvHtmlTableFromText(csvText);
-            return table || `@import(type="csv", path="${path}")`;
-        }
-        const data = await api.GetCsvFile(path);
+        const data = (await api.GetCsvFile(path)) ?? [];
         const headers = data[0] || [];
         const rows = data.slice(1);
         const headerCells = headers.map((cell) => `<th>${escapeHtml(String(cell ?? ''))}</th>`).join('');

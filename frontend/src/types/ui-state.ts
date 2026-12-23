@@ -2,7 +2,7 @@
 
 export type Theme = 'light' | 'dark' | 'hc';
 
-export type ActiveTab = 'editor' | 'graph' | 'board' | 'postlab' | 'accounting' | 'eval';
+export type ActiveTab = 'editor' | 'graph' | 'board' | 'postlab' | 'accounting' | 'eval' | 'image' | 'csv';
 
 export interface UIState {
     // レイアウト

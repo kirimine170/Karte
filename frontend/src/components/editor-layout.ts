@@ -183,6 +183,8 @@ export class EditorLayout extends BaseComponent {
             this.unsubscribe.push(
                 this.addEventListener(this.editor, 'drop', (e) => {
                     e.preventDefault();
+                    this.previewDragDepth = 0;
+                    this.previewBody?.classList.remove('preview-drop-active');
                     const files: File[] = [];
                     const remainingFiles: File[] = [];
                     for (const file of Array.from(e.dataTransfer?.files ?? [])) {
@@ -190,8 +192,6 @@ export class EditorLayout extends BaseComponent {
                     }
                     if (files.length && this.hasEditableDocument()) {
                         e.stopPropagation();
-                        this.previewDragDepth = 0;
-                        this.previewBody?.classList.remove('preview-drop-active');
                         useOverlayStore.getState().hideDropOverlay();
                         void this.importEditorFiles(files.map((file) => ({ file, name: file.name })), false);
                         if (remainingFiles.length) {
@@ -526,76 +526,18 @@ export class EditorLayout extends BaseComponent {
         this.toggleClass(contentArea, 'accounting-mode', uiState.activeTab === 'accounting');
         if (mainContainer) this.toggleClass(mainContainer, 'accounting-mode', uiState.activeTab === 'accounting');
 
-        // まず、galleryAreaの表示/非表示を決定
-        const shouldShowGalleryArea = uiState.imageGalleryVisible || uiState.csvGalleryVisible;
-
-        // 現在のgalleryAreaの表示状態を確認
-        const currentGalleryAreaVisible = galleryArea ? galleryArea.style.display !== 'none' : false;
-
-        if (galleryArea) {
-            if (shouldShowGalleryArea) {
-                // galleryAreaを先に表示（これがないと子要素が表示されない）
-                if (!currentGalleryAreaVisible) {
-                    contentArea.classList.remove('gallery-hidden');
-                    galleryArea.style.display = 'flex';
-                    eventLogger.log('EditorLayout', 'gallery-area-show', {
-                        imageGalleryVisible: uiState.imageGalleryVisible,
-                        csvGalleryVisible: uiState.csvGalleryVisible
-                    });
-                }
-            } else {
-                // 両方非表示の場合は、galleryAreaも非表示
-                if (currentGalleryAreaVisible) {
-                    contentArea.classList.add('gallery-hidden');
-                    galleryArea.style.display = 'none';
-                    eventLogger.log('EditorLayout', 'gallery-area-hide', {
-                        imageGalleryVisible: uiState.imageGalleryVisible,
-                        csvGalleryVisible: uiState.csvGalleryVisible
-                    });
-                }
-            }
-        }
-
-        // 個別のギャラリーの表示/非表示（galleryAreaが表示されている状態で制御）
-        if (imageGallery) {
-            const currentImageGalleryVisible = imageGallery.style.display !== 'none';
-            if (uiState.imageGalleryVisible) {
-                if (!currentImageGalleryVisible) {
-                    contentArea.classList.remove('image-gallery-hidden');
-                    imageGallery.style.display = 'flex';
-                    eventLogger.log('EditorLayout', 'image-gallery-show');
-                }
-            } else {
-                if (currentImageGalleryVisible) {
-                    contentArea.classList.add('image-gallery-hidden');
-                    imageGallery.style.display = 'none';
-                    eventLogger.log('EditorLayout', 'image-gallery-hide');
-                }
-            }
-        }
-
-        if (csvGallery) {
-            const currentCsvGalleryVisible = csvGallery.style.display !== 'none';
-            if (uiState.csvGalleryVisible) {
-                if (!currentCsvGalleryVisible) {
-                    contentArea.classList.remove('csv-gallery-hidden');
-                    csvGallery.style.display = 'flex';
-                    eventLogger.log('EditorLayout', 'csv-gallery-show');
-                }
-            } else {
-                if (currentCsvGalleryVisible) {
-                    contentArea.classList.add('csv-gallery-hidden');
-                    csvGallery.style.display = 'none';
-                    eventLogger.log('EditorLayout', 'csv-gallery-hide');
-                }
-            }
-        }
-
-        eventLogger.log('EditorLayout', 'layout-update', {
-            imageGalleryVisible: uiState.imageGalleryVisible,
-            csvGalleryVisible: uiState.csvGalleryVisible,
-            galleryAreaVisible: shouldShowGalleryArea
-        });
+        const mediaView = uiState.activeTab === 'image' || uiState.activeTab === 'csv';
+        const showImages = mediaView ? uiState.activeTab === 'image' : uiState.imageGalleryVisible;
+        const showCsv = mediaView ? uiState.activeTab === 'csv' : uiState.csvGalleryVisible;
+        const showGallery = showImages || showCsv;
+        this.toggleClass(contentArea, 'media-view', mediaView);
+        if (mainContainer) this.toggleClass(mainContainer, 'media-view', mediaView);
+        this.toggleClass(contentArea, 'gallery-hidden', !showGallery);
+        this.toggleClass(contentArea, 'image-gallery-hidden', !showImages);
+        this.toggleClass(contentArea, 'csv-gallery-hidden', !showCsv);
+        if (galleryArea) galleryArea.style.display = showGallery ? 'flex' : 'none';
+        if (imageGallery) imageGallery.style.display = showImages ? 'flex' : 'none';
+        if (csvGallery) csvGallery.style.display = showCsv ? 'flex' : 'none';
     }
 
     private async updatePreview(): Promise<void> {
@@ -1399,8 +1341,7 @@ export class EditorLayout extends BaseComponent {
             return;
         }
         const cursorPos = this.editor.selectionStart ?? this.editor.value.length;
-        const nameWithoutExt = name.replace(/\.[^/.]+$/, '');
-        const imageMarkdown = `![${nameWithoutExt}](${path} "${name}")`;
+        const imageMarkdown = formatMarkdownImage(path, name);
         const currentValue = this.editor.value;
         const nextValue = currentValue.slice(0, cursorPos) + imageMarkdown + currentValue.slice(cursorPos);
         this.editor.value = nextValue;
@@ -1417,8 +1358,7 @@ export class EditorLayout extends BaseComponent {
         }
         const markdownContent = this.editor.value;
         const position = this.findMarkdownPositionFromElement(element, markdownContent);
-        const nameWithoutExt = name.replace(/\.[^/.]+$/, '');
-        const imageMarkdown = `\n\n![${nameWithoutExt}](${path} "${name}")\n`;
+        const imageMarkdown = `\n\n${formatMarkdownImage(path, name)}\n`;
         const insertAt = position === -1 ? markdownContent.length : position;
         const nextValue = markdownContent.slice(0, insertAt) + imageMarkdown + markdownContent.slice(insertAt);
         this.editor.value = nextValue;

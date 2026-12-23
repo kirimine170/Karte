@@ -337,6 +337,8 @@ export interface WailsAppAPI {
     ResolveConflict(path: string, strategy: ConflictResolutionStrategy): Promise<boolean>;
     ImportAudioFile(path: string): Promise<string>;
     ImportAudioBase64(name: string, data: string): Promise<string>;
+    RenameImageFile(path: string, name: string): Promise<string>;
+    DeleteImageFile(path: string): Promise<void>;
     ImportImageFile(path: string): Promise<string>;
     ImportImageBase64(name: string, data: string): Promise<string>;
     ImportPdfFile(path: string): Promise<string>;
@@ -361,7 +363,9 @@ export interface WailsAppAPI {
     AllowClose(): Promise<boolean>;
     GetCsvList(): Promise<CsvInfo[]>;
     GetCsvFile(path: string): Promise<string[][]>;
-    SaveCsvFile(path: string, data: string[][]): Promise<boolean>;
+    SaveCsvFile(path: string, data: string[][]): Promise<void>;
+    RenameCsvFile(path: string, name: string): Promise<string>;
+    DeleteCsvFile(path: string): Promise<void>;
     ImportCsvFile(src: string): Promise<string>;
     ImportCsvBase64(filename: string, base64Data: string): Promise<string>;
     SaveEventLogs(logsJson: string): Promise<boolean>;

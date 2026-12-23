@@ -87,7 +87,7 @@ describe('gallery lifecycle', () => {
         const thumbnail = document.querySelector<HTMLImageElement>('.image-thumbnail')!;
         const csvIcon = document.querySelector('.csv-icon')!;
         thumbnail.click();
-        csvIcon.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        csvIcon.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         expect(api.GetImageFileURL).toHaveBeenCalledExactlyOnceWith('image.png');
         expect(api.GetCsvFile).toHaveBeenCalledExactlyOnceWith('table.csv');
         await Promise.resolve();
@@ -98,7 +98,7 @@ describe('gallery lifecycle', () => {
         expect(images['unsubscribe']).toHaveLength(0);
         expect(csvs['unsubscribe']).toHaveLength(0);
         thumbnail.click();
-        csvIcon.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        csvIcon.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         expect(api.GetImageFileURL).toHaveBeenCalledTimes(1);
         expect(api.GetCsvFile).toHaveBeenCalledTimes(1);
     });

@@ -3,8 +3,10 @@ package preview
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -146,56 +148,24 @@ func (s Service) Render(currentPath, content string) (string, error) {
 	return s.finish(html, markdownBody, frontMatter, false), nil
 }
 
+// ImageSource matches quoted src attributes in preview HTML.
+var ImageSource = regexp.MustCompile(`(?i)(<img\b(?:[^"'<>]|"[^"]*"|'[^']*')*?\s+src\s*=\s*)(?:"([^"]*)"|'([^']*)')`)
+
 func (s Service) rewritePreviewImageSources(htmlContent, currentPath string) string {
-	imgPathRegex := regexp.MustCompile(`(<img[^>]+src=["'])([^"']+)(["'][^>]*>)`)
-	return imgPathRegex.ReplaceAllStringFunc(htmlContent, func(match string) string {
-		parts := imgPathRegex.FindStringSubmatch(match)
-		if len(parts) < 4 {
-			return match
-		}
-		urlPath, ok := s.ResolveImageURL(parts[2], currentPath)
+	return ImageSource.ReplaceAllStringFunc(htmlContent, func(match string) string {
+		groups := ImageSource.FindStringSubmatch(match)
+		source := groups[2] + groups[3]
+		urlPath, ok := s.ResolveImageURL(html.UnescapeString(source), currentPath)
 		if !ok {
 			return match
 		}
-		return parts[1] + urlPath + parts[3]
+		return groups[1] + `"` + html.EscapeString(urlPath) + `"`
 	})
 }
 
 func (s Service) ResolveImageURL(imagePath, currentPath string) (string, bool) {
-	imagePath = strings.TrimSpace(strings.ReplaceAll(imagePath, "\\", "/"))
-	if imagePath == "" ||
-		strings.HasPrefix(imagePath, "#") ||
-		strings.HasPrefix(imagePath, "/image/") ||
-		strings.HasPrefix(imagePath, "data:") ||
-		strings.HasPrefix(imagePath, "blob:") ||
-		strings.HasPrefix(imagePath, "http://") ||
-		strings.HasPrefix(imagePath, "https://") ||
-		strings.HasPrefix(imagePath, "//") {
-		return "", false
-	}
-
-	parsed, err := url.Parse(imagePath)
-	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
-		return "", false
-	}
-	pathPart := parsed.Path
-	if unescaped, err := url.PathUnescape(pathPart); err == nil {
-		pathPart = unescaped
-	}
-	pathPart = strings.TrimPrefix(strings.ReplaceAll(pathPart, "\\", "/"), "/")
-
-	relPath := ""
-	switch {
-	case strings.HasPrefix(pathPart, "data/image/"), strings.HasPrefix(pathPart, "content/"):
-		relPath = pathPart
-	case currentPath != "" && strings.HasPrefix(filepath.ToSlash(currentPath), "content/"):
-		baseDir := filepath.Dir(filepath.ToSlash(currentPath))
-		relPath = filepath.ToSlash(filepath.Clean(filepath.Join(baseDir, pathPart)))
-	default:
-		return "", false
-	}
-
-	if relPath == "." || strings.HasPrefix(relPath, "../") || strings.Contains(relPath, "/../") {
+	parsed, relPath := ImagePath(imagePath, currentPath)
+	if parsed == nil || strings.HasPrefix(strings.TrimSpace(strings.ReplaceAll(imagePath, "\\", "/")), "/image/") {
 		return "", false
 	}
 	absPath := filepath.Join(s.DataDir, filepath.FromSlash(relPath))
@@ -209,6 +179,35 @@ func (s Service) ResolveImageURL(imagePath, currentPath string) (string, bool) {
 	parsed.Path = "/image/" + relPath
 	parsed.RawPath = ""
 	return parsed.String(), true
+}
+
+// ImagePath resolves a local preview URL to its path under the data root.
+func ImagePath(imagePath, currentPath string) (*url.URL, string) {
+	imagePath = strings.TrimSpace(strings.ReplaceAll(imagePath, "\\", "/"))
+	if imagePath == "" || strings.HasPrefix(imagePath, "#") || strings.HasPrefix(imagePath, "//") {
+		return nil, ""
+	}
+	parsed, err := url.Parse(imagePath)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" {
+		return nil, ""
+	}
+	pathPart := strings.TrimPrefix(strings.ReplaceAll(parsed.Path, "\\", "/"), "/")
+	var relPath string
+	switch {
+	case strings.HasPrefix(imagePath, "/image/"):
+		relPath = strings.TrimPrefix(parsed.Path, "/image/")
+	case strings.HasPrefix(pathPart, "data/image/"), strings.HasPrefix(pathPart, "content/"):
+		relPath = pathPart
+	case strings.HasPrefix(filepath.ToSlash(currentPath), "content/"):
+		relPath = path.Join(path.Dir(filepath.ToSlash(currentPath)), pathPart)
+	default:
+		return nil, ""
+	}
+	if relPath == "." || relPath == ".." || strings.HasPrefix(relPath, "/") ||
+		strings.HasPrefix(relPath, "../") || strings.Contains(relPath, "/../") {
+		return nil, ""
+	}
+	return parsed, path.Clean(relPath)
 }
 
 func (s Service) customCSSPath() string {

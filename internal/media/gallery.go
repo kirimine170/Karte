@@ -31,11 +31,16 @@ type CSVItem struct {
 func (s Service) GetImageList() []ImageItem {
 	var images []ImageItem
 	imageDir := filepath.Join(s.DataDir, "data", "image")
+	root, rootErr := os.OpenRoot(s.DataDir)
+	if rootErr == nil {
+		defer root.Close()
+	}
+	originals := make(map[string]bool)
 
 	s.logInfo(fmt.Sprintf("GetImageList: imageDir=%s", imageDir))
 
 	// Check if image directory exists
-	if _, err := os.Stat(imageDir); os.IsNotExist(err) {
+	if rootErr != nil {
 		s.logInfo(fmt.Sprintf("Image directory does not exist: %s", imageDir))
 	} else {
 		err := filepath.Walk(imageDir, func(p string, info os.FileInfo, err error) error {
@@ -43,7 +48,7 @@ func (s Service) GetImageList() []ImageItem {
 				s.logError(fmt.Sprintf("Error walking path %s: %v", p, err))
 				return nil
 			}
-			if info.IsDir() {
+			if !info.Mode().IsRegular() {
 				return nil
 			}
 			if strings.ToLower(filepath.Ext(info.Name())) != ".webp" || s.isDecisionPath(p) {
@@ -52,14 +57,24 @@ func (s Service) GetImageList() []ImageItem {
 
 			rel, _ := filepath.Rel(s.DataDir, p)
 			rel = filepath.ToSlash(rel)
-			metadataPath := strings.TrimSuffix(rel, ".webp") + ".yaml"
+			if _, err := fileInfo(root, rel); err != nil {
+				return nil
+			}
+			source, _ := webpSource(root, rel)
+			original := s.findOriginalImagePath(rel)
+			if source != "" {
+				originals[source] = true
+				if original == "" {
+					original = source
+				}
+			}
 			imageItem := ImageItem{
 				Path:         rel,
 				Name:         info.Name(),
 				Size:         info.Size(),
 				ModTime:      info.ModTime(),
-				MetadataPath: metadataPath,
-				OriginalPath: s.findOriginalImagePath(rel),
+				MetadataPath: metadataPathFromImage(rel),
+				OriginalPath: original,
 			}
 			images = append(images, imageItem)
 			s.logInfo(fmt.Sprintf("Found image: %s", imageItem.Path))
@@ -71,6 +86,13 @@ func (s Service) GetImageList() []ImageItem {
 		}
 	}
 
+	visible := images[:0]
+	for _, item := range images {
+		if !originals[item.Path] {
+			visible = append(visible, item)
+		}
+	}
+	images = visible
 	clipImages := s.getWebClipAssetImageList()
 	images = append(images, clipImages...)
 
@@ -99,7 +121,7 @@ func (s Service) getWebClipAssetImageList() []ImageItem {
 			s.logError(fmt.Sprintf("Error walking web clip asset path %s: %v", p, err))
 			return nil
 		}
-		if info.IsDir() {
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(info.Name()))
@@ -148,7 +170,7 @@ func isGalleryImageExt(ext string) bool {
 
 // GetCsvList returns a list of CSV files in the data/csv directory
 func (s Service) GetCsvList() []CSVItem {
-	var csvs []CSVItem
+	csvs := []CSVItem{}
 	csvDir := filepath.Join(s.DataDir, "data", "csv")
 
 	s.logInfo(fmt.Sprintf("GetCsvList: csvDir=%s", csvDir))
@@ -164,7 +186,7 @@ func (s Service) GetCsvList() []CSVItem {
 			s.logError(fmt.Sprintf("Error walking path %s: %v", p, err))
 			return nil
 		}
-		if info.IsDir() {
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		if strings.ToLower(filepath.Ext(info.Name())) != ".csv" || s.isDecisionPath(p) {
@@ -173,6 +195,9 @@ func (s Service) GetCsvList() []CSVItem {
 
 		rel, _ := filepath.Rel(s.DataDir, p)
 		rel = filepath.ToSlash(rel)
+		if _, err := csvName(rel); err != nil {
+			return nil
+		}
 		csvItem := CSVItem{
 			Path:    rel,
 			Name:    info.Name(),
@@ -201,18 +226,13 @@ func (s Service) findOriginalImagePath(webpRelPath string) string {
 	if webpRelPath == "" {
 		return ""
 	}
-	base := strings.TrimSuffix(webpRelPath, ".webp")
+	base := strings.TrimSuffix(webpRelPath, filepath.Ext(webpRelPath))
 	for _, ext := range backupImageExtCandidates {
 		candidate := base + ext
 		abs := filepath.Join(s.DataDir, filepath.FromSlash(candidate))
 		if fileExists(abs) && !s.isDecisionPath(abs) {
 			return filepath.ToSlash(candidate)
 		}
-	}
-	sourceCandidate := base + "_source.webp"
-	abs := filepath.Join(s.DataDir, filepath.FromSlash(sourceCandidate))
-	if fileExists(abs) && !s.isDecisionPath(abs) {
-		return filepath.ToSlash(sourceCandidate)
 	}
 	return ""
 }

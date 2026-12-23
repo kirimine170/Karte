@@ -167,9 +167,7 @@ export async function GetCsvFile() {
   return [];
 }
 
-export async function SaveCsvFile() {
-  return true;
-}
+export async function SaveCsvFile() {}
 
 export async function SaveEventLogs() {
   return true;
@@ -194,3 +192,24 @@ export async function TrashInboxItem() {}
 export async function RestoreInboxItem() {}
 
 export async function ReturnToInbox() {}
+
+
+export async function RenameImageFile(path: string, name: string) {
+    return path.slice(0, path.lastIndexOf('/') + 1) + name;
+}
+
+export async function DeleteImageFile() {}
+
+export async function RenameCsvFile(path: string, name: string) {
+    return RenameImageFile(path, name);
+}
+
+export async function DeleteCsvFile() {}
+
+export async function ImportCsvFile() {
+    return 'data/csv/mock.csv';
+}
+
+export async function ImportCsvBase64() {
+    return 'data/csv/mock.csv';
+}

@@ -103,7 +103,7 @@ describe('Home', () => {
 
 describe('Rail', () => {
     it('labels every icon and marks the current page as the user switches views', () => {
-        const labels = ['ホーム', 'ファイル', '受信箱', 'コルクボード', '会計', 'グラフ'];
+        const labels = ['ホーム', 'ファイル', '受信箱', 'コルクボード', '会計', '画像', '表（CSV）', 'グラフ'];
         const buttons = within(nav).getAllByRole('button');
         expect(buttons.map((button) => button.title)).toEqual(labels);
         expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(labels);

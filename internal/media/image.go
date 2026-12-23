@@ -3,12 +3,14 @@ package media
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -71,13 +73,22 @@ func (s Service) importImageFromReader(originalName string, src io.Reader) (stri
 		return "", fmt.Errorf("unsupported image format: %s", filepath.Ext(originalName))
 	}
 
-	destDir := filepath.Join(s.DataDir, "data", "image")
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return "", fmt.Errorf("prepare image dir: %w", err)
+	fileMu.Lock()
+	defer fileMu.Unlock()
+
+	const destDir = "data/image"
+	root, err := os.OpenRoot(s.DataDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	if err := prepareMediaDir(root, destDir); err != nil {
+		return "", err
 	}
 
-	ext := strings.ToLower(filepath.Ext(originalName))
-	base := sanitizeImageBaseName(strings.TrimSuffix(originalName, ext))
+	originalExt := filepath.Ext(originalName)
+	ext := strings.ToLower(originalExt)
+	base := sanitizeImageBaseName(strings.TrimSuffix(originalName, originalExt))
 	timestamp := time.Now().Format("20060102-150405")
 	prefix := fmt.Sprintf("%s_%s", timestamp, base)
 
@@ -100,48 +111,49 @@ func (s Service) importImageFromReader(originalName string, src io.Reader) (stri
 		}
 		originalFilename = baseName + originalSuffix + ext
 		webpFilename = baseName + ".webp"
-		if !fileExists(filepath.Join(destDir, originalFilename)) && !fileExists(filepath.Join(destDir, webpFilename)) {
+		taken := false
+		dest := path.Join(destDir, webpFilename)
+		for _, candidate := range append([]string{dest, sourceMarker(dest), sourceName(dest)}, imageCompanions(dest)...) {
+			if _, err := root.Lstat(candidate); err == nil {
+				taken = true
+				break
+			} else if !os.IsNotExist(err) {
+				return "", err
+			}
+		}
+		if !taken {
 			break
 		}
 		baseIndex++
-	}
-
-	originalDestPath := filepath.Join(destDir, originalFilename)
-	if err := os.WriteFile(originalDestPath, data, 0o644); err != nil {
-		return "", fmt.Errorf("write original image file: %w", err)
 	}
 
 	img, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return "", fmt.Errorf("decode image for webp conversion: %w", err)
 	}
-
-	webpDestPath := filepath.Join(destDir, webpFilename)
-	webpFile, err := os.OpenFile(webpDestPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return "", fmt.Errorf("create webp image file: %w", err)
-	}
-
-	lossless := format == "png" || format == "gif"
-	if err := webputil.EncodeWebP(webpFile, img, lossless); err != nil {
-		webpFile.Close()
+	var encoded bytes.Buffer
+	if err := webputil.EncodeWebP(&encoded, img, format == "png" || format == "gif"); err != nil {
 		return "", fmt.Errorf("encode webp image: %w", err)
 	}
-	if err := webpFile.Close(); err != nil {
-		return "", fmt.Errorf("close webp file: %w", err)
+
+	originalDestPath := path.Join(destDir, originalFilename)
+	if err := writeImportedFile(root, originalDestPath, bytes.NewReader(data)); err != nil {
+		return "", fmt.Errorf("write original image file: %w", err)
+	}
+	webpDestPath := path.Join(destDir, webpFilename)
+	if err := writeImportedFile(root, webpDestPath, &encoded); err != nil {
+		return "", fmt.Errorf("write webp image: %w", errors.Join(err, root.Remove(originalDestPath)))
 	}
 
-	relOriginalPath, err := filepath.Rel(s.DataDir, originalDestPath)
-	if err != nil {
-		relOriginalPath = originalDestPath
+	if ext == ".webp" {
+		marker := sourceHash(data)
+		if err := writeImportedFile(root, sourceMarker(webpDestPath), strings.NewReader(marker)); err != nil {
+			return "", fmt.Errorf("write image source marker: %w",
+				errors.Join(err, root.Remove(webpDestPath), root.Remove(originalDestPath)))
+		}
 	}
-	relOriginalPath = filepath.ToSlash(relOriginalPath)
-
-	relWebPPath, err := filepath.Rel(s.DataDir, webpDestPath)
-	if err != nil {
-		relWebPPath = webpDestPath
-	}
-	relWebPPath = filepath.ToSlash(relWebPPath)
+	relOriginalPath := filepath.ToSlash(originalDestPath)
+	relWebPPath := filepath.ToSlash(webpDestPath)
 
 	payload := map[string]interface{}{
 		"path":          relWebPPath,
@@ -154,6 +166,19 @@ func (s Service) importImageFromReader(originalName string, src io.Reader) (stri
 	s.logInfo(fmt.Sprintf("Image imported: %s -> webp=%s (original=%s)", originalName, relWebPPath, relOriginalPath))
 
 	return relWebPPath, nil
+}
+
+func writeImportedFile(root *os.Root, name string, source io.Reader) error {
+	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, source)
+	err = errors.Join(err, file.Close())
+	if err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
 }
 
 func isSupportedImageExt(name string) bool {

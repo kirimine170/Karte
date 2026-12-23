@@ -269,6 +269,12 @@ export class App {
             this.refreshGraph();
         });
 
+        this.runtime.EventsOn('media-notes-changed', (data: unknown) => {
+            const { paths } = data as { paths: string[] };
+            if (paths.includes(useDocStore.getState().currentPath)) void this.refreshPreview();
+            void this.refreshGraph();
+        });
+
         // リンク更新イベント
         this.runtime.EventsOn('link-updated', (data: unknown) => {
             console.log('Link updated:', data);

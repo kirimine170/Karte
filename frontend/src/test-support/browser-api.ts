@@ -74,6 +74,36 @@ export function createBrowserApi() {
         return null;
     }
 
+    const csvFiles = new Map([
+        ['data/csv/mock-1.csv', { name: 'mock-1.csv', data: [['項目', '値'], ['サンプル', '1']], size: 512, modTime: '2026-06-07T10:00:00.000Z' }],
+        ['data/csv/mock-2.csv', { name: 'mock-2.csv', data: [['項目', '値'], ['サンプル', '2']], size: 768, modTime: '2026-06-06T10:00:00.000Z' }],
+    ]);
+    const imageFiles = new Map([
+        ['data/image/mock-1.png', { name: 'mock-1.png', size: 1024, modTime: '2026-06-07T09:00:00.000Z' }],
+        ['data/image/mock-2.jpg', { name: 'mock-2.jpg', size: 2048, modTime: '2026-06-05T09:00:00.000Z' }],
+    ]);
+    const list = (files) => Array.from(files, ([path, { name, size, modTime }]) => ({ path, name, size, modTime }))
+        .sort((a, b) => b.modTime.localeCompare(a.modTime));
+    const rename = (files, path, name) => {
+        const next = path.slice(0, path.lastIndexOf('/') + 1) + name;
+        if (!files.has(path) || files.has(next)) throw new Error('ファイル名を変更できません');
+        files.set(next, { ...files.get(path), name });
+        files.delete(path);
+        return next;
+    };
+    const store = (files, path, data) => {
+        files.set(path, { name: path.split('/').at(-1), size: 0, modTime: new Date().toISOString(), data });
+    };
+    const add = (files, dir, name, data) => {
+        const dot = name.lastIndexOf('.');
+        let path = dir + name;
+        for (let number = 1; files.has(path); number++) {
+            path = dir + name.slice(0, dot) + '_' + number + name.slice(dot);
+        }
+        store(files, path, data);
+        return path;
+    };
+
     return researchWallPreview({
         async IsTranslocated() {
             return false;
@@ -314,6 +344,8 @@ export function createBrowserApi() {
         },
 
         async GetCsvFile(path) {
+            const saved = csvFiles.get(path)?.data;
+            if (saved) return saved;
             const url = path.startsWith('http')
                 ? path
                 : `/${path.replace(/^\//, '')}`;
@@ -330,14 +362,29 @@ export function createBrowserApi() {
         },
 
         async GetCsvList() {
-            return [
-                { path: 'data/csv/mock-1.csv', name: 'mock-1.csv', size: 512, modTime: '2026-06-07T10:00:00.000Z' },
-                { path: 'data/csv/mock-2.csv', name: 'mock-2.csv', size: 768, modTime: '2026-06-06T10:00:00.000Z' }
-            ];
+            return list(csvFiles);
         },
 
-        async SaveCsvFile() {
-            return true;
+        async SaveCsvFile(path, data) {
+            store(csvFiles, path, data);
+        },
+
+        async ImportCsvFile(path) {
+            return add(csvFiles, 'data/csv/', path.split(/[\\/]/).at(-1), []);
+        },
+
+        async ImportCsvBase64(name, data) {
+            const text = new TextDecoder().decode(Uint8Array.from(atob(data), character => character.charCodeAt(0)));
+            const parsed = parseCsvContent(text);
+            return add(csvFiles, 'data/csv/', name, parsed ? [parsed.headers, ...parsed.rows] : []);
+        },
+
+        async RenameCsvFile(path, name) {
+            return rename(csvFiles, path, name);
+        },
+
+        async DeleteCsvFile(path) {
+            csvFiles.delete(path);
         },
 
         async CreateNewFile(filename) {
@@ -386,13 +433,20 @@ export function createBrowserApi() {
         },
 
         async ImportImageFile(path) {
-            console.log('Mock ImportImageFile called:', path);
-            return `data/image/mock-${Date.now()}.png`;
+            return add(imageFiles, 'data/image/', path.split(/[\\/]/).at(-1));
         },
 
         async ImportImageBase64(name, data) {
-            console.log('Mock ImportImageBase64 called:', name, data.length);
-            return `data/image/mock-${Date.now()}.png`;
+            const ext = name.split('.').at(-1).toLowerCase();
+            return add(imageFiles, 'data/image/', name, `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${data}`);
+        },
+
+        async RenameImageFile(path, name) {
+            return rename(imageFiles, path, name);
+        },
+
+        async DeleteImageFile(path) {
+            imageFiles.delete(path);
         },
 
         async GetASRStatus() {
@@ -406,6 +460,7 @@ export function createBrowserApi() {
         },
 
         async GetImageFileURL(imagePath) {
+            if (imageFiles.get(imagePath)?.data) return imageFiles.get(imagePath).data;
             console.log('Mock GetImageFileURL called:', imagePath);
             return `/image/${imagePath}`;
         },
@@ -431,11 +486,7 @@ export function createBrowserApi() {
         },
 
         async GetImageList() {
-            console.log('Mock GetImageList called');
-            return [
-                { path: 'data/image/mock-1.png', name: 'mock-1.png', size: 1024, modTime: '2026-06-07T09:00:00.000Z' },
-                { path: 'data/image/mock-2.jpg', name: 'mock-2.jpg', size: 2048, modTime: '2026-06-05T09:00:00.000Z' }
-            ];
+            return list(imageFiles);
         },
 
         async GetImageMetadata(path) {
