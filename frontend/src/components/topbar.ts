@@ -84,7 +84,7 @@ export class Topbar extends BaseComponent {
                     const uiStore = useUIStore.getState();
                     const currentState = uiStore.sidebarVisible;
                     const fullView = document.getElementById('mainContainer')
-                        ?.matches('.workspace-mode, .postlab-mode, .accounting-mode');
+                        ?.matches('.workspace-mode, .postlab-mode, .accounting-mode, .media-view');
                     const showTree = uiStore.homeVisible || fullView;
                     const newState = showTree || !currentState;
                     if (showTree) {
@@ -115,7 +115,12 @@ export class Topbar extends BaseComponent {
                         newState,
                         visible: newState
                     });
-                    uiStore.setImageGalleryVisible(newState);
+                    if (uiStore.activeTab === 'image' || uiStore.activeTab === 'csv') {
+                        uiStore.setImageGalleryVisible(uiStore.activeTab !== 'image');
+                        uiStore.setActiveTab('editor');
+                    } else {
+                        uiStore.setImageGalleryVisible(newState);
+                    }
                 })
             );
         } else {
@@ -134,7 +139,12 @@ export class Topbar extends BaseComponent {
                         newState,
                         visible: newState
                     });
-                    uiStore.setCsvGalleryVisible(newState);
+                    if (uiStore.activeTab === 'image' || uiStore.activeTab === 'csv') {
+                        uiStore.setCsvGalleryVisible(uiStore.activeTab !== 'csv');
+                        uiStore.setActiveTab('editor');
+                    } else {
+                        uiStore.setCsvGalleryVisible(newState);
+                    }
                 })
             );
         } else {
@@ -315,7 +325,7 @@ export class Topbar extends BaseComponent {
                 }
 
                 if (this.galleryToggleBtn) {
-                    if (state.imageGalleryVisible) {
+                    if (state.activeTab === 'image' || (state.activeTab !== 'csv' && state.imageGalleryVisible)) {
                         this.galleryToggleBtn.style.backgroundColor = 'var(--color-lavender-100)';
                     } else {
                         this.galleryToggleBtn.style.backgroundColor = '';
@@ -323,7 +333,7 @@ export class Topbar extends BaseComponent {
                 }
 
                 if (this.csvToggleBtn) {
-                    if (state.csvGalleryVisible) {
+                    if (state.activeTab === 'csv' || (state.activeTab !== 'image' && state.csvGalleryVisible)) {
                         this.csvToggleBtn.style.backgroundColor = 'var(--color-lavender-100)';
                     } else {
                         this.csvToggleBtn.style.backgroundColor = '';

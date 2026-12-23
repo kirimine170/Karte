@@ -7,6 +7,8 @@ const items = [
     { name: 'inbox', label: '受信箱', glyph: 'inbox' },
     { name: 'board', label: 'ボード', fullLabel: 'コルクボード', glyph: 'layout-grid' },
     { name: 'accounting', label: '会計', glyph: 'calculator' },
+    { name: 'image', label: '画像', glyph: 'image' },
+    { name: 'csv', label: '表（CSV）', glyph: 'file-spreadsheet' },
     { name: 'graph', label: 'グラフ', glyph: 'share-2' },
 ] as const;
 
@@ -58,7 +60,7 @@ export class Rail {
                 if (button.dataset.rail === current) button.setAttribute('aria-current', 'page');
                 else button.removeAttribute('aria-current');
             }
-            const fullView = this.nav.parentElement?.matches('.workspace-mode, .postlab-mode, .accounting-mode');
+            const fullView = this.nav.parentElement?.matches('.workspace-mode, .postlab-mode, .accounting-mode, .media-view');
             this.nav.querySelector('[data-rail="files"]')
                 ?.setAttribute('aria-expanded', String(!homeVisible && !fullView && sidebarVisible));
         };

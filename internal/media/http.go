@@ -3,6 +3,7 @@ package media
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +67,7 @@ func (s Service) GetImageFileURL(imagePath string) (string, error) {
 		return "", fmt.Errorf("failed to stat image file: %w", err)
 	}
 
-	urlPath := "/image/" + filepath.ToSlash(imagePath)
+	urlPath := (&url.URL{Path: "/image/" + filepath.ToSlash(imagePath)}).EscapedPath()
 	s.logInfo(fmt.Sprintf("Image file URL: %s (size: %d bytes)", urlPath, info.Size()))
 	return urlPath, nil
 }

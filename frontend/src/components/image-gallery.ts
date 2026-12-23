@@ -1,3 +1,4 @@
+import { askFileName, bindFilePicker, confirmFileDelete, fileActionButtons, matchesFile, reportFileError } from './media-actions';
 import { BaseComponent } from './component-base';
 import type { WailsAppAPI, ImageInfo } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
@@ -11,6 +12,9 @@ export class ImageGallery extends BaseComponent {
     private imageGalleryGrid: HTMLElement | null = null;
     private imageGalleryEmpty: HTMLElement | null = null;
     private imageGalleryRequestId = 0;
+    private images: ImageInfo[] = [];
+    private search: HTMLInputElement | null = null;
+    private changingFile = false;
     private renderId = 0;
     private renderFrame: number | null = null;
     private imageObserver: IntersectionObserver | null = null;
@@ -30,6 +34,14 @@ export class ImageGallery extends BaseComponent {
         this.captureScreenBtn = document.getElementById('captureScreenBtn') as HTMLButtonElement;
         this.imageGalleryGrid = document.getElementById('imageGalleryGrid');
         this.imageGalleryEmpty = document.getElementById('imageGalleryEmpty');
+        this.search = document.querySelector('#imageSearch');
+        if (this.search) {
+            this.unsubscribe.push(this.addEventListener(this.search, 'input', () => this.renderImageGallery()));
+        }
+        const unbindPicker = bindFilePicker('imageFilePicker',
+            (name, data) => this.api.ImportImageBase64(name, data), () => this.refresh());
+        if (unbindPicker) this.unsubscribe.push(unbindPicker);
+
 
         // キャプチャボタンの設定
         if (this.captureScreenBtn) {
@@ -59,6 +71,11 @@ export class ImageGallery extends BaseComponent {
 
         this.unsubscribe.push(
             this.addEventListener(grid, 'click', (event) => {
+                if (event.target instanceof HTMLButtonElement && event.target.dataset.mediaAction) {
+                    const { imagePath, imageName } = event.target.closest<HTMLElement>('.image-card')?.dataset ?? {};
+                    if (imagePath && imageName) void this.changeFile(event.target.dataset.mediaAction, imagePath, imageName);
+                    return;
+                }
                 if (!(event.target instanceof HTMLImageElement)) return;
                 const { imagePath, imageName } = event.target.dataset;
                 if (imagePath && imageName !== undefined) {
@@ -76,6 +93,11 @@ export class ImageGallery extends BaseComponent {
                 event.dataTransfer.setData('text/plain', path);
                 event.dataTransfer.setData('application/json', JSON.stringify({ path, name }));
                 thumbnail.style.opacity = '0.5';
+                const ui = useUIStore.getState();
+                if (ui.activeTab === 'image') {
+                    ui.setImageGalleryVisible(true);
+                    ui.setActiveTab('editor');
+                }
             }),
             this.addEventListener(grid, 'dragend', (event) => {
                 if (event.target instanceof HTMLImageElement && event.target.dataset.imagePath) {
@@ -111,7 +133,7 @@ export class ImageGallery extends BaseComponent {
             if (!this.captureScreenBtn) return;
             console.error('Failed to capture screenshot:', error);
             eventLogger.log('ImageGallery', 'capture-screen-error', { error: String(error) });
-            const msg = (error && (error as Error).message) || String(error) || 'スクリーンショットに失敗しました';
+            const msg = (error instanceof Error && error.message) || String(error) || 'スクリーンショットに失敗しました';
             useUIStore.getState().setStatusMessage(msg, 5000);
         } finally {
             if (this.captureScreenBtn) {
@@ -137,8 +159,8 @@ export class ImageGallery extends BaseComponent {
             }
 
             eventLogger.log('ImageGallery', 'load-gallery-success', { count: images.length });
-            const dedupedImages = this.deduplicateImages(images);
-            this.renderImageGallery(dedupedImages);
+            this.images = this.deduplicateImages(images);
+            this.renderImageGallery();
         } catch (error) {
             if (requestId !== this.imageGalleryRequestId) return;
             console.error('Failed to load image gallery:', error);
@@ -162,7 +184,7 @@ export class ImageGallery extends BaseComponent {
         return Array.from(seen.values());
     }
 
-    private renderImageGallery(images: ImageInfo[]): void {
+    private renderImageGallery(): void {
         if (!this.imageGalleryGrid || !this.imageGalleryEmpty) {
             return;
         }
@@ -171,7 +193,9 @@ export class ImageGallery extends BaseComponent {
         (window as any).currentDragImageData = null;
         this.imageGalleryGrid.innerHTML = '';
 
+        const images = this.images.filter(image => matchesFile(image.name, this.search));
         if (images.length === 0) {
+            this.imageGalleryEmpty.textContent = this.search?.value.trim() ? '一致する画像がありません' : '画像がありません';
             this.imageGalleryEmpty.style.display = 'block';
             this.imageGalleryGrid.style.display = 'none';
             return;
@@ -220,8 +244,14 @@ export class ImageGallery extends BaseComponent {
             const end = Math.min(index + this.renderChunkSize, total);
             for (; index < end; index += 1) {
                 const image = images[index];
+                if (!image) continue;
                 const thumbnail = this.createImageThumbnail(image);
-                fragment.appendChild(thumbnail);
+                const card = this.createElement('figure', 'image-card');
+                card.dataset.imagePath = image.path;
+                card.dataset.imageName = image.name;
+                card.append(thumbnail, this.createElement('figcaption', '', image.name));
+                if (image.path.startsWith('data/image/')) card.append(fileActionButtons(image.name));
+                fragment.appendChild(card);
                 observer.observe(thumbnail);
             }
             grid.appendChild(fragment);
@@ -289,6 +319,29 @@ export class ImageGallery extends BaseComponent {
         thumbnail.draggable = true;
 
         return thumbnail;
+    }
+
+    private async changeFile(action: string, path: string, name: string): Promise<void> {
+        if (this.changingFile) return;
+        this.changingFile = true;
+        const grid = this.imageGalleryGrid;
+        grid?.setAttribute('aria-busy', 'true');
+        try {
+            if (action === 'rename') {
+                const next = await askFileName(name);
+                if (!next) return;
+                await this.api.RenameImageFile(path, next);
+            } else {
+                if (!confirmFileDelete(name)) return;
+                await this.api.DeleteImageFile(path);
+            }
+            await this.refresh();
+        } catch (error) {
+            reportFileError('画像を変更できませんでした', error);
+        } finally {
+            this.changingFile = false;
+            grid?.removeAttribute('aria-busy');
+        }
     }
 
     private async showImagePreview(imagePath: string, imageName: string, imageURL?: string): Promise<void> {

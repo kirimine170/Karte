@@ -149,3 +149,19 @@ func (a *App) createAssetHandler() http.Handler {
 		}
 	})
 }
+
+func (a *App) RenameImageFile(path, name string) (string, error) {
+	return a.mediaService().RenameImageFile(path, name)
+}
+
+func (a *App) DeleteImageFile(path string) error {
+	return a.mediaService().DeleteImageFile(path)
+}
+
+func (a *App) RenameCsvFile(path, name string) (string, error) {
+	return a.mediaService().RenameCsvFile(path, name)
+}
+
+func (a *App) DeleteCsvFile(path string) error {
+	return a.mediaService().DeleteCsvFile(path)
+}

@@ -78,7 +78,7 @@ export const useUIStore = createStore<UIStore>((set, get) => ({
     setWorkspaceMode: (workspaceMode) => set({ workspaceMode }),
     setActiveTab: (tab) => set((state) => ({
         activeTab: tab,
-        workspaceMode: tab === 'editor' ? false : state.workspaceMode,
+        workspaceMode: tab === 'editor' || tab === 'image' || tab === 'csv' ? false : state.workspaceMode,
     })),
     setTheme: (theme) => {
         applyThemeToDocument(theme);
