@@ -93,7 +93,6 @@
           </label>
           <button class="btn" id="webClipBtn">ウェブを取り込む</button>
           <button class="btn" id="ephyReviewBtn">候補レビュー</button>
-          <button class="btn" id="exportPdfBtn">PDFを書き出す</button>
           <button class="btn" id="customCssBtn">プレビューのCSS</button>
           <span id="customCssStatus" class="custom-css-status"></span>
           <button class="btn" id="galleryToggle"><span data-icon="image" data-icon-size="16" aria-hidden="true"></span>画像ギャラリー</button>
@@ -174,6 +173,18 @@
           </div>
           <div class="tab-content active" id="editor-tab">
             <div class="editor-pane">
+              <div class="editor-toolbar">
+                <label for="printoutSelect">用紙</label>
+                <select id="printoutSelect" aria-label="用紙サイズ" disabled>
+                  <option value="infinite">連続</option>
+                  <option value="A4">A4</option>
+                  <option value="B5">B5</option>
+                  <option value="A5">A5</option>
+                  <option value="A3">A3</option>
+                  <option value="B4">B4</option>
+                </select>
+                <button class="btn" id="exportPdfBtn">PDFを書き出す</button>
+              </div>
               <div class="editor-pane-body">
                 <textarea id="editor" spellcheck="false"></textarea>
               </div>

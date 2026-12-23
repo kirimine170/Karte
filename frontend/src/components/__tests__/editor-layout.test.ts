@@ -3,7 +3,7 @@ import { EditorLayout } from '../editor-layout';
 import { GraphView } from '../graph-view';
 import { Sidebar } from '../sidebar';
 import GraphModule from '../../graph-d3';
-import { useUIStore, useDocStore, useASRStore } from '../../stores/index';
+import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../../stores/index';
 import { clearLogs, expectLogContainsSequence } from '../../test-support/log-verifier';
 import { updateDocumentPreview } from '../../utils/preview-renderer';
 
@@ -86,6 +86,210 @@ describe('EditorLayout', () => {
                 </div>
             </div>
         `;
+    });
+
+    function transferEvent(type: 'paste' | 'drop', data: { files?: File[]; getData?: (type: string) => string }) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', {
+            value: { files: [], getData: () => '', ...data },
+        });
+        return event;
+    }
+
+    it('imports a pasted image and replaces the selected text', async () => {
+        const api = { ...mockApi, ImportImageBase64: vi.fn().mockResolvedValue('data/image/photo.webp') };
+        const layout = new EditorLayout(api);
+        layout.init();
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.setSelectionRange(2, 6);
+            const image = new File(['image'], 'photo.png', { type: 'image/png' });
+            const event = transferEvent('paste', { files: [image] });
+            editor.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+            const expected = '# ![photo](data/image/photo.webp "photo.png")';
+            await vi.waitFor(() => expect(api.PreviewMarkdown).toHaveBeenCalledWith(expected));
+            expect(api.ImportImageBase64).toHaveBeenCalledWith('photo.png', 'aW1hZ2U=');
+            expect(editor.value).toBe(expected);
+            expect(editor.selectionStart).toBe(expected.length);
+            expect(useDocStore.getState().markdownContent).toBe(expected);
+            expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('leaves an image out of the next document when an import completes after navigation', async () => {
+        let finish!: (path: string) => void;
+        const pending = new Promise<string>((resolve) => { finish = resolve; });
+        const api = { ...mockApi, ImportImageBase64: vi.fn().mockReturnValue(pending) };
+        const layout = new EditorLayout(api);
+        layout.init();
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            const image = new File(['image'], 'photo.png', { type: 'image/png' });
+            editor.dispatchEvent(transferEvent('paste', { files: [image] }));
+            await vi.waitFor(() => expect(api.ImportImageBase64).toHaveBeenCalledOnce());
+            useDocStore.getState().setCurrentPath('content/other.md');
+            useDocStore.getState().setMarkdownContent('Other document');
+            finish('data/image/photo.webp');
+            await vi.waitFor(() => expect(useUIStore.getState().statusMessage).toContain('ギャラリーに保存しました'));
+            expect(editor.value).toBe('Other document');
+            expect(useDocStore.getState().markdownContent).toBe('Other document');
+            expect(useDocStore.getState().hasUnsavedChanges).toBe(false);
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it.each(['moves the selection', 'edits the buffer'])('pastes at the latest cursor when the user %s', async (action) => {
+        let finish!: (path: string) => void;
+        const pending = new Promise<string>((resolve) => { finish = resolve; });
+        const api = { ...mockApi, ImportImageBase64: vi.fn().mockReturnValue(pending) };
+        const layout = new EditorLayout(api);
+        layout.init();
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.setSelectionRange(2, 6);
+            const image = new File(['image'], 'photo.png', { type: 'image/png' });
+            editor.dispatchEvent(transferEvent('paste', { files: [image] }));
+            await vi.waitFor(() => expect(api.ImportImageBase64).toHaveBeenCalledOnce());
+            if (action === 'edits the buffer') useDocStore.getState().editMarkdown('# New Test');
+            editor.setSelectionRange(0, 1);
+            const expected = '#![photo](data/image/photo.webp "photo.png")' + editor.value.slice(1);
+            finish('data/image/photo.webp');
+            await vi.waitFor(() => expect(editor.value).toBe(expected));
+            expect(useDocStore.getState().markdownContent).toBe(expected);
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('pastes a table as a Markdown block and leaves normal paste to the editor', async () => {
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            const plain = transferEvent('paste', { getData: () => 'ordinary text' });
+            editor.dispatchEvent(plain);
+            expect(plain.defaultPrevented).toBe(false);
+
+            editor.setSelectionRange(2, 6);
+            const html = '<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>';
+            const event = transferEvent('paste', { getData: (type) => type === 'text/html' ? html : '' });
+            editor.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+            const expected = '# \n\n| A | B |\n| --- | --- |\n| C | D |';
+            expect(editor.value).toBe(expected);
+            expect(useDocStore.getState().markdownContent).toBe(expected);
+            await vi.waitFor(() => expect(mockApi.PreviewMarkdown).toHaveBeenCalledWith(expected));
+            expect(useUIStore.getState().statusMessage).toBe('表をMarkdown形式で貼り付けました');
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('does not intercept paste in a read-only document', () => {
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        try {
+            useDocStore.getState().setFiles([{ path: 'content/test.md', title: 'Test', readOnly: true }]);
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            const event = transferEvent('paste', { getData: () => 'A\tB\nC\tD' });
+            editor.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+            expect(editor.value).toBe('# Test');
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it.each([false, true])('imports a drop directly into the editor (CSV: %s)', async (csv) => {
+        const api = {
+            ...mockApi,
+            ImportImageFile: vi.fn().mockResolvedValue('data/image/photo.webp'),
+            ImportCsvBase64: vi.fn().mockResolvedValue('data/csv/sample.csv'),
+            GetCsvFile: vi.fn().mockResolvedValue([['A', 'B']]),
+        };
+        const layout = new EditorLayout(api);
+        layout.init();
+        const windowDrop = vi.fn();
+        window.addEventListener('drop', windowDrop);
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.setSelectionRange(2, 2);
+            const file = csv ? new File(['A,B'], 'sample.csv')
+                : Object.assign(new File(['image'], 'photo.PNG'), { path: '/tmp/photo.PNG' });
+            const event = transferEvent('drop', { files: [file] });
+            useOverlayStore.getState().showDropOverlay();
+            editor.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+            expect(windowDrop).not.toHaveBeenCalled();
+            expect(useOverlayStore.getState().dropOverlay.visible).toBe(false);
+            const expected = csv ? '# \n@import(type="csv", path="data/csv/sample.csv")\nTest'
+                : '# ![photo](data/image/photo.webp "photo.PNG")Test';
+            await vi.waitFor(() => expect(api.PreviewMarkdown).toHaveBeenCalledOnce());
+            expect(editor.value).toBe(expected);
+            expect(useDocStore.getState().markdownContent).toBe(expected);
+            if (csv) {
+                expect(api.ImportCsvBase64).toHaveBeenCalledWith('sample.csv', 'QSxC');
+                expect(api.PreviewMarkdown.mock.calls[0][0]).toContain('<th>A</th><th>B</th>');
+            } else {
+                expect(api.ImportImageFile).toHaveBeenCalledWith('/tmp/photo.PNG');
+                expect(api.PreviewMarkdown).toHaveBeenCalledWith(expected);
+            }
+        } finally {
+            window.removeEventListener('drop', windowDrop);
+            layout.destroy();
+        }
+    });
+
+    it('imports the image and forwards only the PDF from a mixed editor drop', async () => {
+        const api = { ...mockApi, ImportImageBase64: vi.fn().mockResolvedValue('data/image/photo.webp') };
+        const layout = new EditorLayout(api);
+        layout.init();
+        const windowDrop = vi.fn();
+        const forwardDrop = vi.fn();
+        window.addEventListener('drop', windowDrop);
+        window.addEventListener('karte-file-drop', forwardDrop);
+        try {
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.setSelectionRange(2, 2);
+            const image = new File(['image'], 'photo.png', { type: 'image/png' });
+            const pdf = new File(['pdf'], 'report.pdf', { type: 'application/pdf' });
+            editor.dispatchEvent(transferEvent('drop', { files: [image, pdf] }));
+
+            expect(windowDrop).not.toHaveBeenCalled();
+            expect(forwardDrop).toHaveBeenCalledOnce();
+            expect(forwardDrop.mock.calls[0][0].detail.files).toEqual([pdf]);
+            await vi.waitFor(() => expect(editor.value).toBe('# ![photo](data/image/photo.webp "photo.png")Test'));
+            expect(api.ImportImageBase64).toHaveBeenCalledExactlyOnceWith('photo.png', 'aW1hZ2U=');
+        } finally {
+            window.removeEventListener('drop', windowDrop);
+            window.removeEventListener('karte-file-drop', forwardDrop);
+            layout.destroy();
+        }
+    });
+
+    it.each(['application/json', 'text/plain'])('preserves gallery image drops using %s', (type) => {
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+        try {
+            const path = 'data/image/item.webp';
+            const thumbnail = document.createElement('img');
+            thumbnail.className = 'image-thumbnail';
+            thumbnail.dataset.imagePath = path;
+            thumbnail.dataset.imageName = 'item.png';
+            document.body.append(thumbnail);
+
+            const editor = document.querySelector<HTMLTextAreaElement>('#editor')!;
+            editor.setSelectionRange(2, 6);
+            const data = type === 'application/json' ? JSON.stringify({ path, name: 'item.png' }) : path;
+            editor.dispatchEvent(transferEvent('drop', { getData: (key) => key === type ? data : '' }));
+            expect(editor.value).toBe('# ![item](data/image/item.webp "item.png")Test');
+        } finally {
+            layout.destroy();
+        }
     });
 
     it('should initialize and log init event', () => {

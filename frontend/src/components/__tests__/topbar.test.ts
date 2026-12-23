@@ -63,12 +63,62 @@ describe('Topbar', () => {
                     <option value="light">Light</option>
                     <option value="dark">Dark</option>
                 </select>
+                <select id="printoutSelect">
+                    <option value="infinite">連続</option>
+                    <option value="A4">A4</option>
+                    <option value="B5">B5</option>
+                </select>
                 <input id="hardwrap" type="checkbox" />
                 <button id="saveBtn">保存</button>
                 <button id="webClipBtn">Web Clip</button>
                 <div id="status"></div>
             </div>
         `;
+    });
+
+    it('syncs the paper selector with the current Markdown document', () => {
+        const doc = useDocStore.getState();
+        doc.setCurrentPath('');
+        const topbar = new Topbar(mockApi);
+        topbar.init();
+        try {
+            const select = document.querySelector<HTMLSelectElement>('#printoutSelect')!;
+            expect(select.disabled).toBe(true);
+            doc.setCurrentPath('content/note.md');
+            doc.setMarkdownContent('---\nprintout: "b5"\n---\nBody');
+            expect(select.disabled).toBe(false);
+            expect(select.value).toBe('B5');
+            doc.setCurrentPath('data/report.PDF');
+            expect(select.disabled).toBe(true);
+            expect(select.value).toBe('infinite');
+        } finally {
+            topbar.destroy();
+        }
+    });
+
+    it('updates printout frontmatter and renders the preview when the paper changes', async () => {
+        mockApi.PreviewMarkdown.mockResolvedValue('<p>Preview</p>');
+        const topbar = new Topbar(mockApi);
+        topbar.init();
+        try {
+            const select = document.querySelector<HTMLSelectElement>('#printoutSelect')!;
+            select.value = 'A4';
+            select.dispatchEvent(new Event('change'));
+            const expected = '---\nprintout: A4\n---\n\n# Context';
+            expect(useDocStore.getState().markdownContent).toBe(expected);
+            expect(useDocStore.getState().hasUnsavedChanges).toBe(true);
+            expect(useUIStore.getState().statusMessage).toContain('A4');
+            await vi.waitFor(() => expect(mockApi.PreviewMarkdown).toHaveBeenCalledWith(expected));
+
+            select.value = 'infinite';
+            select.dispatchEvent(new Event('change'));
+            const continuous = expected.replace('A4', 'infinite');
+            expect(useDocStore.getState().markdownContent).toBe(continuous);
+            expect(useUIStore.getState().statusMessage).toBe('連続表示に変更しました');
+            await vi.waitFor(() => expect(mockApi.PreviewMarkdown).toHaveBeenCalledWith(continuous));
+        } finally {
+            topbar.destroy();
+        }
     });
 
     it('should initialize and set up event listeners', () => {

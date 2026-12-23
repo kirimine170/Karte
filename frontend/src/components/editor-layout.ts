@@ -3,6 +3,7 @@ import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
+import { convertClipboardTableToMarkdown, formatMarkdownImage, getClipboardImages, readBase64 } from '../utils/editor-paste';
 import { updateDocumentPreview } from '../utils/preview-renderer';
 import { getThemeVariablesCSS, injectCustomCSS } from '../utils/custom-css';
 import { writePreviewFrame } from '../utils/preview-frame';
@@ -153,6 +154,7 @@ export class EditorLayout extends BaseComponent {
         }
 
         if (this.editor) {
+            this.unsubscribe.push(this.addEventListener(this.editor, 'paste', (event) => this.handlePaste(event)));
             for (const event of ['selectionchange', 'select', 'keyup', 'click'] as const) {
                 const editor = this.editor;
                 const onCursor = () => {
@@ -167,10 +169,13 @@ export class EditorLayout extends BaseComponent {
             }
             this.unsubscribe.push(
                 this.addEventListener(this.editor, 'dragover', (e) => {
-                    const types = Array.from(e.dataTransfer?.types || []);
-                    if (types.includes('application/json') || types.includes('text/plain')) {
+                    const data = e.dataTransfer;
+                    if (!data) return;
+                    const types = Array.from(data.types);
+                    if (types.includes('application/json') || types.includes('text/plain') ||
+                        (types.includes('Files') && this.hasEditableDocument())) {
                         e.preventDefault();
-                        e.dataTransfer.dropEffect = 'copy';
+                        data.dropEffect = 'copy';
                     }
                 })
             );
@@ -178,6 +183,23 @@ export class EditorLayout extends BaseComponent {
             this.unsubscribe.push(
                 this.addEventListener(this.editor, 'drop', (e) => {
                     e.preventDefault();
+                    const files: File[] = [];
+                    const remainingFiles: File[] = [];
+                    for (const file of Array.from(e.dataTransfer?.files ?? [])) {
+                        (/\.(png|jpe?g|gif|webp|csv)$/i.test(file.name) ? files : remainingFiles).push(file);
+                    }
+                    if (files.length && this.hasEditableDocument()) {
+                        e.stopPropagation();
+                        this.previewDragDepth = 0;
+                        this.previewBody?.classList.remove('preview-drop-active');
+                        useOverlayStore.getState().hideDropOverlay();
+                        void this.importEditorFiles(files.map((file) => ({ file, name: file.name })), false);
+                        if (remainingFiles.length) {
+                            window.dispatchEvent(new CustomEvent('karte-file-drop', { detail: { files: remainingFiles } }));
+                        }
+                        return;
+                    }
+
                     const jsonData = e.dataTransfer?.getData('application/json');
                     if (jsonData) {
                         try {
@@ -1249,6 +1271,92 @@ export class EditorLayout extends BaseComponent {
             const partialText = transcript.partial ? `<div class="transcript-partial">${transcript.partial}</div>` : '';
             this.realtimeTranscriptContent.innerHTML = finalText + partialText;
         }
+    }
+
+    private hasEditableDocument(): boolean {
+        const { currentPath } = useDocStore.getState();
+        return !!this.editor && !this.editor.readOnly && /\.(md|markdown)$/i.test(currentPath);
+    }
+
+    private handlePaste(event: ClipboardEvent): void {
+        const data = event.clipboardData;
+        const editor = this.editor;
+        if (!editor || !data || !this.hasEditableDocument()) return;
+
+        const images = getClipboardImages(data);
+        if (images.length) {
+            event.preventDefault();
+            void this.importEditorFiles(images, true);
+            return;
+        }
+
+        const table = convertClipboardTableToMarkdown({
+            html: data.getData('text/html'),
+            text: data.getData('text/plain'),
+        });
+        if (!table) return;
+
+        event.preventDefault();
+        const { selectionStart: start, selectionEnd: end, value } = editor;
+        const before = value.slice(0, start);
+        const after = value.slice(end);
+        const leading = before ? (before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n') : '';
+        const trailing = after ? (after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n') : '';
+        this.replaceEditorRange(editor, leading + table + trailing, start, end);
+        useUIStore.getState().setStatusMessage('表をMarkdown形式で貼り付けました', 2000);
+    }
+
+    private async importEditorFiles(files: { file: File; name: string }[], paste: boolean): Promise<void> {
+        const editor = this.editor;
+        if (!editor) return;
+        const { selectionStart: startOffset, selectionEnd: endOffset, value: startValue } = editor;
+        const { currentPath: startPath, documentRevision } = useDocStore.getState();
+        const status = useUIStore.getState().setStatusMessage;
+        const snippets: string[] = [];
+        let failed = false;
+        status(paste ? '画像を取り込み中…' : 'ファイルを取り込み中…');
+
+        for (const { file, name } of files) {
+            try {
+                const source = paste ? undefined : (file as File & { path?: string }).path;
+                if (!paste && /\.csv$/i.test(name)) {
+                    const path = source ? await this.api.ImportCsvFile(source)
+                        : await this.api.ImportCsvBase64(name, await readBase64(file));
+                    snippets.push('@import(type="csv", path="' + path + '")');
+                } else {
+                    const path = source ? await this.api.ImportImageFile(source)
+                        : await this.api.ImportImageBase64(name, await readBase64(file));
+                    snippets.push(formatMarkdownImage(path, name));
+                }
+            } catch (error) {
+                console.error('Editor file import failed:', error);
+                failed = true;
+            }
+        }
+
+        const current = useDocStore.getState();
+        if (snippets.length) {
+            if (this.editor !== editor || editor.readOnly || current.currentPath !== startPath) {
+                status('ファイルはギャラリーに保存しました。文書には挿入できませんでした', 4000);
+                return;
+            }
+            const { selectionStart, selectionEnd, value } = editor;
+            const replaceSelection = paste && current.documentRevision === documentRevision &&
+                value === startValue && selectionStart === startOffset && selectionEnd === endOffset;
+            const end = paste ? selectionEnd : selectionStart;
+            const start = replaceSelection ? selectionStart : end;
+            let markdown = snippets.join('\n');
+            if (markdown.startsWith('@import(') && start > 0 && value[start - 1] !== '\n') markdown = '\n' + markdown;
+            if (snippets[snippets.length - 1]?.startsWith('@import(') && value[end] !== '\n') markdown += '\n';
+            this.replaceEditorRange(editor, markdown, start, end);
+        }
+        status(failed ? '取り込めなかったファイルがあります' : paste ? '画像を貼り付けました' : 'ファイルを挿入しました', 3000);
+    }
+
+    private replaceEditorRange(editor: HTMLTextAreaElement, markdown: string, start: number, end: number): void {
+        editor.setRangeText(markdown, start, end, 'end');
+        useDocStore.getState().editMarkdown(editor.value);
+        void this.updatePreview();
     }
 
     private insertCsvAtCursor(path: string): void {
