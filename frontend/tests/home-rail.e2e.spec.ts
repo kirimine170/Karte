@@ -129,7 +129,7 @@ for (const theme of ['light', 'dark', 'hc']) {
         dx: Math.abs(svg.x + svg.width / 2 - box.x - box.width / 2),
       };
     }));
-    expect(measurements).toHaveLength(6);
+    expect(measurements).toHaveLength(8);
     for (const { width, height, iconWidth, iconHeight, dx, labelDx, gap } of measurements) {
       expect([width, height, iconWidth, iconHeight]).toEqual([64, 56, 20, 20]);
       expect(dx).toBeLessThanOrEqual(0.5);
