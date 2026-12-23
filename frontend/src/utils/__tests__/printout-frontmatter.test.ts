@@ -42,6 +42,25 @@ describe('printout frontmatter', () => {
         expect(setPrintoutInMarkdown('---\n---', 'B4')).toBe('---\nprintout: B4\n---');
     });
 
+    it.each([
+        ['  title: Note\r\n  printout: A4 # paper\r\n  tags: [x, y]', 'A4',
+            '  title: Note\r\n  printout: B5 # paper\r\n  tags: [x, y]', '\r\n'],
+        ['  title: Note\n  settings:\n    printout: A4', 'infinite',
+            '  title: Note\n  settings:\n    printout: A4\n  printout: B5', '\n'],
+        ['{title: Note, printout: A4}', 'A4', '{title: Note, printout: B5}', '\n'],
+        ['{title: Note}', 'infinite', '{title: Note, printout: B5}', '\n'],
+        ['{title: "Note, printout: A3", settings: {printout: A5},\n  "printout": "A4" # paper\n}', 'A4',
+            '{title: "Note, printout: A3", settings: {printout: A5},\n  "printout": B5 # paper\n}', '\n'],
+        ['  title: Note\n  printout: |\n    A4\n  tags: [x, y]', 'A4',
+            '  title: Note\n  printout: B5\n  tags: [x, y]', '\n'],
+    ])('reads and updates or adds paper in %j', (yaml, paper, expected, eol) => {
+        const wrap = (body: string) => ['---', body, '---', 'Body'].join(eol);
+        expect(getPrintoutFromMarkdown(wrap(yaml))).toBe(paper);
+        const updated = setPrintoutInMarkdown(wrap(yaml), 'B5');
+        expect(updated).toBe(wrap(expected));
+        expect(getPrintoutFromMarkdown(updated)).toBe('B5');
+    });
+
     it('updates the key and preserves other keys, comments, CRLF and the body', () => {
         const markdown = '---\r\ntitle: "Note"\r\nprintout: "a4" # paper\r\ntags: [x, y]\r\n---\r\n\r\nBody';
         expect(setPrintoutInMarkdown(markdown, 'infinite'))

@@ -35,6 +35,21 @@ describe('clipboard tables', () => {
             .toBe('| Item |  | Price |\n| --- | --- | --- |\n| A | B | 100 |');
     });
 
+    it('keeps the second column aligned under an HTML rowspan', () => {
+        const html = '<table><tr><th>Item</th><th>Price</th></tr>' +
+            '<tr><td rowspan="2">Apple</td><td>100</td></tr><tr><td>200</td></tr></table>';
+        expect(convertClipboardTableToMarkdown({ html, text: '' }))
+            .toBe('| Item | Price |\n| --- | --- |\n| Apple | 100 |\n|  | 200 |');
+    });
+
+    it('counts every column of a cell with both rowspan and colspan', () => {
+        const html = '<table><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr>' +
+            '<tr><td>1</td><td rowspan="2" colspan="2">2</td><td>3</td></tr>' +
+            '<tr><td>4</td><td>5</td></tr><tr><td colspan="4">6</td></tr></table>';
+        expect(convertClipboardTableToMarkdown({ html, text: '' }))
+            .toBe('| A | B | C | D |\n| --- | --- | --- | --- |\n| 1 | 2 |  | 3 |\n| 4 |  |  | 5 |\n| 6 |  |  |  |');
+    });
+
     it('parses CRLF, quoted tabs, quotes, multiline cells and empty cells', () => {
         const text = 'A\tB\tC\r\n"x\ty"\t"one\r\ntwo ""quoted"""\t\r\nz\tok\r\n';
         const html = '<table><tr><td>ignore</td></tr></table>';

@@ -67,17 +67,41 @@ function parseTsv(text: string): string[][] | null {
     return rows.length >= 2 ? rows : null;
 }
 
+function readTable(table: HTMLTableElement): string[][] {
+    let group: HTMLElement | null = null;
+    let spans: number[] = [];
+    return Array.from(table.rows, (row, index) => {
+        if (row.parentElement !== group) {
+            group = row.parentElement;
+            spans = [];
+        }
+
+        const values: string[] = [];
+        spans.forEach((end, column) => {
+            if (end > index) values[column] = '';
+        });
+        let column = 0;
+        for (const cell of row.cells) {
+            while (values[column] !== undefined) column++;
+            values[column] = cell.textContent ?? '';
+            const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan;
+            for (let offset = 0; offset < cell.colSpan; offset++) {
+                if (offset) values[column + offset] = '';
+                spans[column + offset] = end;
+            }
+            column += cell.colSpan;
+        }
+        return values;
+    }).filter((row) => row.length);
+}
+
 export function convertClipboardTableToMarkdown({ html, text }: { html: string; text: string }): string | null {
     if (/<table[\s>]/i.test(html)) {
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const tables = doc.querySelectorAll('table');
         for (const table of tables) {
             table.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-            const rows = Array.from(table.rows, (row) => Array.from(row.cells).flatMap((cell) => [
-                cell.textContent ?? '',
-                ...Array(Math.max(0, cell.colSpan - 1)).fill(''),
-            ]))
-                .filter((row) => row.length);
+            const rows = readTable(table);
             if (rows.length >= 2 || rows.some((row) => row.length >= 2)) return formatTable(rows);
         }
     }
