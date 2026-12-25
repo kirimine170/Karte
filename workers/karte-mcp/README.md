@@ -65,14 +65,22 @@ Worker を直接設定する場合は `MCP_OAUTH` と `MCP_OAUTH_ALLOWED_EMAILS`
 
 ChatGPT の開発者モードでアプリを追加し、URL に `https://karte.hacksick.com/mcp` を入力して OAuth を選びます。公開のクライアント登録は Worker 全体で毎分60件までです。制限に達すると `429` と `Retry-After` が返ります。
 
-OAuth 接続で日報やメモを書けるようにする場合は，`KTO-0001` から始まる ChatGPT 用メンバー ID を名簿に加え，Google が確認したメールアドレスに結びます．`KTO-` の ID への書き込みは，その ID にひも付いた ChatGPT の OAuth 接続から行います．接続時に `karte.read karte.write` を指定して，再度同意すると書き込みが有効になります．変更した割り当てを使う場合も再認可します．
+ChatGPT や Claude の OAuth 接続で日報やメモを書けるようにする場合は，`KTO-0001` から始まる OAuth 用メンバー ID を名簿に加え，Google が確認したメールアドレスに結びます．そのメールアドレスで接続し，`karte.read karte.write` を指定して同意すると書き込みが有効になります．変更した割り当てを使う場合は再認可します．
 
 ```sh
 node scripts/put-oauth-member.mjs reader@example.test KTO-0001 --apply
 node scripts/put-oauth-member.mjs reader@example.test --remove --apply
 ```
 
-`--remove` で ChatGPT の既存トークンの書き込み権限を取り消せます．Muse の固定トークンで使うメンバー ID は，トークン発行時の `--member` で指定します．
+`--remove` で ChatGPT や Claude の既存トークンの書き込み権限を取り消せます．Muse の固定トークンで使うメンバー ID は，トークン発行時の `--member` で指定します．
+
+## Claude からつなぐ
+
+1. Claude の「カスタマイズ → コネクタ」でカスタムコネクタを追加します。名前に「Karte」、URL に `https://karte.hacksick.com/mcp` を入力します。招待制βでは、案内されたチーム専用の URL を使ってください。
+2. 認証方法を聞かれたら「OAuth」、クライアントの登録方法は「自動登録（DCR）」を選びます。クライアント ID とシークレットの入力は不要です。
+3. 追加したコネクタの「接続」を押します。Karte の同意画面に「Claude」と表示されたら、招待された Google Workspace アカウントでログインします。
+
+Team または Enterprise で追加メニューが見つからない場合は、組織の管理者に追加を依頼してください。[Claude のカスタムコネクタの手順](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 
 ## Mac 版 Gemini からつなぐ
 
