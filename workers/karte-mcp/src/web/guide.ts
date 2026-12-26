@@ -1,5 +1,5 @@
 import { personalPath } from "../personal";
-import { escape, guidePath, page, personalLink, type Theme } from "./layout";
+import { escape, guidePath, page, type PageContext } from "./layout";
 
 const apps = [
   ["chatgpt", "ChatGPT"], ["claude", "Claude"], ["grok", "Grok Bot"], ["muse", "Muse"],
@@ -16,7 +16,7 @@ export const grokCopyLabel = "Grok Bot 用にコピー（HTTP headers 形式）"
 export function copy(key: string, label: string, value: string, rows = 2) {
   return `<div class="copy"><label for="${key}">${label}</label>
 <div class="search"><textarea id="${key}" rows="${rows}" readonly>${escape(value)}</textarea>
-<button type="button" data-copy="${key}" aria-label="${label}をコピー" hidden>コピー</button></div>
+<button class="button secondary" type="button" data-copy="${key}" aria-label="${label}をコピー" hidden>コピー</button></div>
 <span role="status"></span></div>`;
 }
 
@@ -109,17 +109,18 @@ for (const button of guide.querySelectorAll("[data-copy]")) {
 }
 `;
 
-export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle?: string, adminNav = "") {
+export function guide(context: PageContext) {
+  const { url, viewer } = context;
   const selected = apps.find(([key]) => key === url.searchParams.get("ai"))?.[0] ?? "chatgpt";
-  const home = user && handle ? personalPath(handle) : undefined;
-  const keyLink = home ? `<a class="button" href="${escape(home)}/connect">AI 接続キーを発行・管理する</a>` : "";
-  const actions = (home ? personalLink(handle, true) + keyLink : "") +
-    (user?.shared ? '<a class="button" href="/">共有 Karte を開く</a>' : "");
+  const home = viewer?.handle ? personalPath(viewer.handle) : undefined;
+  const actions = (home ? `<a class="button secondary" href="${escape(home)}">自分の Karte を開く</a>
+<a class="button secondary" href="${escape(home)}/connect">AI 接続キーを発行・管理する</a>` : "") +
+    (viewer?.shared ? '<a class="button secondary" href="/">共有 Karte を開く</a>' : "");
   const endpoint = home ? url.origin + home + "/mcp" : undefined;
-  const panels = instructions(endpoint, Boolean(user));
-  const setupNotice = user ? "まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．" :
+  const panels = instructions(endpoint, Boolean(viewer));
+  const setupNotice = viewer ? "まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．" :
     `まず Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．<code>${escape(url.origin)}/@あなたのID/mcp</code> のような URL です．`;
-  const setupAction = user ? '<a class="button primary" href="/onboarding">ID を登録する</a>' :
+  const setupAction = viewer ? '<a class="button primary" href="/onboarding">ID を登録する</a>' :
     '<a class="button primary" href="/auth/login">Google でログインしてはじめる</a>';
 
   return page("Karte | AI 接続ガイド", `<main class="guide">
@@ -129,10 +130,10 @@ export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle
 ${actions ? `<div class="actions">${actions}</div>` : ""}</section>
 <section class="paper"><h2>AI とつなぐ</h2>
 <nav class="actions" aria-label="使う AI を選ぶ">${apps.map(([key, name]) =>
-    `<a class="button" data-ai="${key}" href="?ai=${key}"${key === selected ? ' aria-current="true"' : ""}>${name}</a>`).join("")}</nav>
+    `<a class="button secondary" data-ai="${key}" href="?ai=${key}"${key === selected ? ' aria-current="true"' : ""}>${name}</a>`).join("")}</nav>
 <h3>${endpoint ? "① 接続先をコピー" : "① 接続先を確認する"}</h3>
 ${endpoint ? copy("mcp-url", "接続先 URL", endpoint) : `<p>${setupNotice}</p>
-<p>ID を登録したら，個人 Karte の「AI とつなぐ」を開くと，自分の URL が入った案内を見られます．</p>
+<p>ID を登録したら，個人 Karte の「接続ガイド」を開くと，自分の URL が入った案内を見られます．</p>
 ${setupAction}`}
 <h3>② AI の設定画面でつなぐ</h3>
 <p class="guide-hint">画像内の URL は例です．①に表示される自分の URL を使ってください．画像は別タブで拡大できます．</p>
@@ -140,5 +141,5 @@ ${apps.map(([key]) => `<div id="ai-${key}"${key === selected ? "" : " hidden"}>$
 <h3>③ 接続テストをする</h3>
 ${copy("test-prompt", "試すときの質問", "Karte で最近の記録を探して，タイトルを3件まで教えてください．")}
 <p>この質問を AI のチャットに貼り付けて送ります．Karte の記録をもとに答えが返れば，接続できています．</p>
-</section></main>`, theme, 200, url, undefined, guidePath, user ? personalLink(handle) + (user.shared ? '<a href="/">共有 Karte</a>' : "") + adminNav : undefined);
+</section></main>`, context, { section: "guide", script: guidePath });
 }

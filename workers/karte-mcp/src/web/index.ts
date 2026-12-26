@@ -4,17 +4,19 @@ import { audit } from "../mcp";
 import { webScope } from "../policy";
 import type { Env } from "../shared";
 import { syncNotice } from "../sync/health";
-import { admin, adminLink } from "./admin";
+import { admin } from "./admin";
 import { callback, list, cookie, cookieValue, isSameOrigin, login, loginCookie, safeNext, session, sessionCookie, webConfig } from "./auth";
 import { renderNote, useCsv } from "./csv";
 import { personalHandle, personalPath } from "../personal";
-import { escape, guideLink, guidePath, message, page, personalLink, printPath, printScript, redirect, response, themeCookie,
-  validTheme, type Theme } from "./layout";
+import { escape, guidePath, message, missingPage, page, printPath, printScript, redirect, response, themeAge, themeChoice,
+  themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
 import { onboarding, personalWorkspace, readForm } from "./personal";
 import { personalConnect } from "./personal-connect";
 import { css } from "./style";
 
+const scripts = new Map([[printPath, printScript], [guidePath, guideScript], [themePath, themeScript]]);
+const personalRoute = /^\/@([^/]+)(?:\/(.*))?$/;
 const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
 markdown.core.ruler.after("block", "table_alignment", state => {
@@ -63,7 +65,8 @@ function documentHref(id: string) {
   return id === "." || id === ".." ? "/doc/?id=" + id : "/doc/" + encodeURIComponent(id);
 }
 
-async function workspace(env: Env, actor: string, url: URL, theme: Theme, handle: string | undefined, adminNav: string) {
+async function workspace(env: Env, actor: string, context: PageContext) {
+  const { url } = context;
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 500);
   const { status, results } = await listDocuments(env.DB, webScope("search"), query);
   if (query) await audit(env.AUDIT, actor, "search", status, results.length, null);
@@ -71,7 +74,6 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme, handle
   let id: string | undefined;
   let title = "プレビュー";
   let preview = "<p>左の一覧から文書を選ぶか，検索してください．</p>";
-  let code = 200;
   let printable = false;
   if (url.pathname !== "/") {
     const dot = url.searchParams.get("id");
@@ -90,11 +92,7 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme, handle
       title = doc.title;
       printable = true;
       preview = `${metadata(doc)}<article>${await renderNote(markdown, env.DB, env.DRIVE_ROOT_FOLDER_ID, doc)}</article>`;
-    } else {
-      title = "文書が見つかりません．";
-      preview = "";
-      code = 404;
-    }
+    } else return missingPage(context);
   }
 
   const items = results.map(doc => {
@@ -109,29 +107,69 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme, handle
   return page(`${title} | Karte`, `${banner}<div class="workspace">
 <aside class="sidebar" aria-labelledby="list-title">
 <form action="/" method="get" role="search"><label for="q">検索する言葉</label>
-<div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button>検索</button></div></form>
+<div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <h2 id="list-title">${query ? "検索結果" : "最近の文書"}</h2>
 <div class="list">${list}</div></aside>
 <main class="preview"><div class="paper"><h1>${escape(title)}</h1>
-${printable ? '<button id="print" class="secondary" type="button">印刷</button>' : ""}${preview}</div></main>
-</div>`, theme, code, url, undefined, printable ? printPath : undefined, guideLink + personalLink(handle) + adminNav);
+${printable ? '<button id="print" class="button secondary" type="button">印刷</button>' : ""}${preview}</div></main>
+</div>`, context, { section: "shared", script: printable ? printPath : undefined });
 }
 
-function isAdmin(env: Env, email: string) {
-  return list(env.ADMIN_EMAILS).has(email);
+type User = NonNullable<Awaited<ReturnType<typeof session>>>;
+
+function isAdmin(env: Env, user: User) {
+  return list(env.ADMIN_EMAILS).has(user.email);
 }
 
-export async function adminPage(request: Request, env: Env, url: URL) {
+async function setViewer(context: PageContext, env: Env, user: User) {
+  const viewer = context.viewer ??= { shared: user.shared, admin: isAdmin(env, user) };
+  viewer.handle = await personalHandle(env.DB, user.email);
+}
+
+function unavailable(context: PageContext) {
+  return message("表示できません | Karte", "<h1>画面を表示できませんでした．</h1>", context, 500);
+}
+
+function acceptsPage(request: Request) {
+  const accept = request.headers.get("Accept");
+  if (!accept) return request.method === "GET";
+  return accept.split(",").some(entry => {
+    const [type, ...params] = entry.split(";").map(part => part.trim().toLowerCase());
+    return type === "text/html" && !params.some(param => /^q\s*=\s*0(?:\.0*)?$/.test(param));
+  });
+}
+
+function requestTheme(request: Request) {
+  const choice = cookieValue(request, themeChoice);
+  return validTheme(choice) === choice ? choice : validTheme(cookieValue(request, themeCookie));
+}
+
+export async function webFallback(request: Request, env: Env, url: URL) {
+  const adminPath = url.pathname === "/admin";
+  const personalHead = request.method === "HEAD" && personalRoute.exec(url.pathname);
+  const html = acceptsPage(request);
+  if (!adminPath && !personalHead && !html) return;
   const config = webConfig(env, request, url);
   if (!config) return;
   const user = await session(request, config).catch(() => undefined);
-  if (!user || !isAdmin(env, user.email)) return;
-  if (request.method !== "GET") return response(null, 405, { Allow: "GET" });
-  const theme = validTheme(cookieValue(request, themeCookie));
+  const allowed = adminPath && user && isAdmin(env, user);
+  if (!allowed && !personalHead && !html) return;
+  if (allowed && request.method !== "GET") return response(null, 405, { Allow: "GET" });
+  const context: PageContext = { url, theme: requestTheme(request) };
+  if (!allowed) {
+    if (user) await setViewer(context, env, user).catch(() => undefined);
+    if (personalHead && personalHead[1] === context.viewer?.handle) {
+      return response(null, 405, { Allow: "GET, POST" });
+    }
+    if (!html) return;
+    const missing = missingPage(context);
+    return request.method === "HEAD" ? new Response(null, missing) : missing;
+  }
   try {
-    return await admin(env, url, theme, user.shared);
+    await setViewer(context, env, user);
+    return await admin(env, context);
   } catch {
-    return message("表示できません | Karte", "<h1>画面を表示できませんでした．</h1>", theme, 500);
+    return unavailable(context);
   }
 }
 
@@ -139,7 +177,7 @@ export async function web(request: Request, env: Env, url: URL) {
   const config = webConfig(env, request, url);
   if (!config) return response("404", 404);
   const path = url.pathname;
-  const theme = validTheme(cookieValue(request, themeCookie));
+  const context: PageContext = { url, theme: requestTheme(request) };
   const post = request.method === "POST";
   const personal = path.startsWith("/@");
   if (post && !isSameOrigin(request, url.origin)) return response(null, 403);
@@ -147,15 +185,27 @@ export async function web(request: Request, env: Env, url: URL) {
     if (!post) return response(null, 405, { Allow: "POST" });
     const form = await readForm(request, 24576);
     if (!form) return response(null, 400);
-    const target = safeNext(form.get("next"), 8192) ?? "/";
-    return redirect(target, [cookie(themeCookie, validTheme(form.get("theme")), 365 * 24 * 60 * 60)], 303);
+    const theme = validTheme(form.get("theme"));
+    const choice = cookieValue(request, themeChoice);
+    const json = request.headers.get("Accept") === "application/json";
+    if (json && form.get("source") === "browser") {
+      return response(null, choice === theme ? 204 : 409);
+    }
+    const cookies = [cookie(themeCookie, theme, themeAge)];
+    if (choice !== undefined) cookies.push(cookie(themeChoice));
+    if (json) {
+      const headers = new Headers();
+      for (const value of cookies) headers.append("Set-Cookie", value);
+      return response(null, 204, headers);
+    }
+    return redirect(safeNext(form.get("next"), 8192) ?? "/", cookies, 303);
   }
   if (path === "/auth/logout") {
     if (!post) return response(null, 405, { Allow: "POST" });
     const headers = new Headers();
     headers.append("Set-Cookie", cookie(sessionCookie));
     headers.append("Set-Cookie", cookie(loginCookie));
-    return message("ログアウト | Karte", '<h1>ログアウトしました．</h1><p><a href="/auth/login">ログイン</a></p>', theme, 200, headers);
+    return message("ログアウト | Karte", "<h1>ログアウトしました．</h1>", context, 200, headers);
   }
   const allowPost = path === "/onboarding" || personal;
   if (request.method !== "GET" && !(post && allowPost)) {
@@ -165,9 +215,9 @@ export async function web(request: Request, env: Env, url: URL) {
   if (env.ASSETS && /^\/assets\/guide\/[a-z-]+\.webp$/.test(path)) {
     return env.ASSETS.fetch(url.origin + path);
   }
-  if (path === printPath || path === guidePath) {
-    return response(path === printPath ? printScript : guideScript, 200, { "Content-Type": "text/javascript; charset=utf-8" });
-  }
+  const script = scripts.get(path);
+  if (script) return response(script, 200, { "Content-Type": "text/javascript; charset=utf-8" });
+  if (path.startsWith("/assets/")) return response("404", 404);
   try {
     if (path === "/auth/login") {
       const start = await login(config, undefined, url.searchParams.get("next"));
@@ -179,35 +229,38 @@ export async function web(request: Request, env: Env, url: URL) {
         const target = signed.next ?? (signed.shared ? "/" : personalPath(await personalHandle(env.DB, signed.email)));
         return redirect(target, [signed.cookie, cookie(loginCookie)]);
       }
-      return message("ログインできません | Karte", '<h1>ログインできませんでした．</h1><p><a href="/auth/login">もう一度試す</a></p>',
-        theme, 403, new Headers({ "Set-Cookie": cookie(loginCookie) }));
+      const user = await session(request, config);
+      if (user) await setViewer(context, env, user).catch(() => undefined);
+      return message("ログインできません | Karte", '<h1>ログインできませんでした．</h1><p><a class="button primary" href="/auth/login">もう一度試す</a></p>',
+        context, 403, { "Set-Cookie": cookie(loginCookie) });
     }
 
     const sharedPage = path === "/" || path.startsWith("/doc/");
     const personalPage = allowPost || path === "/register";
     const guidePage = path === "/guide" || path === "/connect";
-    if (!sharedPage && !personalPage && !guidePage) return response("404", 404);
-
     const user = await session(request, config);
-    const adminNav = user && isAdmin(env, user.email) ? adminLink : "";
+    if (!sharedPage && !personalPage && !guidePage) {
+      if (!acceptsPage(request)) return response("404", 404);
+      if (user) await setViewer(context, env, user).catch(() => undefined);
+      return missingPage(context);
+    }
     if (!user && personalPage) return redirect("/auth/login?next=" + encodeURIComponent(path + url.search));
     if (!user && sharedPage && path !== "/") return redirect("/auth/login");
     if (path === "/register") return redirect("/onboarding");
 
-    const handle = user && await personalHandle(env.DB, user.email);
+    if (user) await setViewer(context, env, user);
+    const handle = context.viewer?.handle;
     if (user && !user.shared && sharedPage) return redirect(personalPath(handle));
-    const match = personal ? /^\/@([^/]+)(?:\/(.*))?$/.exec(path) : null;
-    if (personal && (!handle || match?.[1] !== handle)) return response("404", 404);
-    if (guidePage || !user) return guide(url, theme, user, handle, adminNav);
-    const navigation = guideLink + (user.shared ? '<a href="/">共有 Karte</a>' : "") + adminNav;
-    if (path === "/onboarding") return await onboarding(request, env.DB, url, user.email, handle, theme, navigation);
+    const match = personal ? personalRoute.exec(path) : null;
+    if (personal && (!handle || match?.[1] !== handle)) return missingPage(context);
+    if (guidePage || !user) return guide(context);
+    if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);
     if (match && handle) {
-      if (match[2] === "connect") return await personalConnect(request, env.DB, url, handle, user, theme, navigation);
-      const links = navigation + `<a href="${personalPath(handle)}/connect">AI 接続キー</a>`;
-      return await personalWorkspace(request, env.DB, url, handle, match[2] ?? "", theme, links, body => markdown.render(body));
+      if (match[2] === "connect") return await personalConnect(request, env.DB, handle, user, context);
+      return await personalWorkspace(request, env.DB, handle, match[2] ?? "", context, body => markdown.render(body));
     }
-    return await workspace(env, "web:" + user.email, url, theme, handle, adminNav);
+    return await workspace(env, "web:" + user.email, context);
   } catch {
-    return message("表示できません | Karte", "<h1>画面を表示できませんでした．</h1>", theme, 500);
+    return unavailable(context);
   }
 }

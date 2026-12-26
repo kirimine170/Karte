@@ -7,7 +7,7 @@ import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
 import { sync } from "./sync/sync";
 import { syncHealth } from "./sync/health";
-import { adminPage, web } from "./web";
+import { web, webFallback } from "./web";
 import { response as webResponse } from "./web/layout";
 
 export default {
@@ -35,9 +35,10 @@ export default {
       const callback = await oauthCallback(request, env, url).catch(() => webResponse(null, 500));
       if (callback) return callback;
     }
-    if (webPath) return web(request, env, url);
-    if (url.pathname === "/admin") {
-      const page = await adminPage(request, env, url);
+    const personalHead = request.method === "HEAD" && url.pathname.startsWith("/@");
+    if (webPath && !personalHead) return web(request, env, url);
+    if (!/^\/(?:\.well-known|api|assets|healthz|mcp|oauth)(?:\/|$)/.test(url.pathname)) {
+      const page = await webFallback(request, env, url);
       if (page) return page;
     }
     return mcp(request, env);
