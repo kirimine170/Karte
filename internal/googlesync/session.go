@@ -28,7 +28,6 @@ const (
 
 var ErrSignedOut = errors.New("Googleアカウントにログインしてください")
 var errClientConfigPending = errors.New("保存したGoogleの設定を確認してください")
-var errMissingCredential = errors.New("Google credential is absent")
 
 type Config struct {
 	ClientID     string
@@ -409,8 +408,4 @@ func randomString() (string, error) {
 		return "", fmt.Errorf("Googleログインの初期化に失敗しました")
 	}
 	return base64.RawURLEncoding.EncodeToString(data[:]), nil
-}
-
-type osCredentialStore struct {
-	key string
 }

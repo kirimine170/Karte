@@ -14,6 +14,7 @@ import { OverlayHost } from './components/overlay-host';
 import { ImageGallery } from './components/image-gallery';
 import { CsvGallery } from './components/csv-gallery';
 import { bindGoogleLogin } from './components/google-login';
+import { bindPersonalSync } from './components/personal-sync';
 import { EphyReview } from './components/ephy-review';
 import { Inbox } from './components/inbox';
 import { PostLab } from './components/post-lab';
@@ -133,6 +134,8 @@ export class App {
         this.components.topbar.init();
         const googleLogin = document.querySelector<HTMLDetailsElement>('#googleLogin');
         if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal, this.runtime!);
+        const personal = document.querySelector<HTMLDetailsElement>('#personalSync');
+        if (personal) bindPersonalSync(personal, this.api);
 
         this.components.sidebar = new Sidebar(this.api);
         this.components.sidebar.init();

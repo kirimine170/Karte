@@ -41,6 +41,13 @@ export const titleLimit = 200;
 export const bodyLimit = 200000;
 
 export type PersonalNote = { title: string; body: string };
+export type PersonalVersion = { doc_id: string; updated_at: string };
+
+export function personalNote(input: Record<string, unknown>): PersonalNote | undefined {
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  const body = typeof input.body === "string" ? input.body.replace(/\r\n/g, "\n") : undefined;
+  if (title && title.length <= titleLimit && body !== undefined && body.length <= bodyLimit) return { title, body };
+}
 
 export async function personalList(db: D1Database, handle: string, query: string) {
   const { results } = await db.prepare(`SELECT doc_id, title, updated_at FROM personal_docs WHERE owner_handle = ?1
@@ -55,23 +62,36 @@ export function personalRead(db: D1Database, handle: string, id: string) {
     .bind(handle, id).first<PersonalNote>();
 }
 
+export function personalReadVersion(db: D1Database, handle: string, id: string) {
+  return db.prepare("SELECT doc_id, title, body, updated_at FROM personal_docs WHERE owner_handle = ? AND doc_id = ?")
+    .bind(handle, id).first<PersonalNote & PersonalVersion>();
+}
+
 export async function personalCreate(db: D1Database, handle: string, { title, body }: PersonalNote, prefix?: string) {
   const uuid = crypto.randomUUID();
   const id = prefix ? `${prefix}-${uuid}` : uuid;
-  const date = now();
-  await db.prepare(`INSERT INTO personal_docs
-    (owner_handle, doc_id, title, body, title_lower, body_lower, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(handle, id, title, body, title.toLowerCase(), body.toLowerCase(), date, date).run();
+  if (!await personalInsert(db, handle, id, { title, body })) throw new Error("Personal note ID already exists");
   return id;
 }
 
-export async function personalUpdate(db: D1Database, handle: string, id: string, { title, body }: PersonalNote) {
-  const result = await db.prepare(`UPDATE personal_docs SET title = ?, body = ?, title_lower = ?, body_lower = ?, updated_at = ?
-    WHERE owner_handle = ? AND doc_id = ?`).bind(title, body, title.toLowerCase(), body.toLowerCase(), now(), handle, id).run();
-  return result.meta.changes > 0;
+export function personalInsert(db: D1Database, handle: string, id: string, { title, body }: PersonalNote) {
+  const date = now();
+  return db.prepare(`INSERT INTO personal_docs
+    (owner_handle, doc_id, title, body, title_lower, body_lower, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(owner_handle, doc_id) DO NOTHING RETURNING doc_id, updated_at`)
+    .bind(handle, id, title, body, title.toLowerCase(), body.toLowerCase(), date, date).first<PersonalVersion>();
 }
 
-export async function personalDelete(db: D1Database, handle: string, id: string) {
-  const result = await db.prepare("DELETE FROM personal_docs WHERE owner_handle = ? AND doc_id = ?").bind(handle, id).run();
+export function personalUpdate(db: D1Database, handle: string, id: string, { title, body }: PersonalNote, expected?: string) {
+  // All Personal writers advance the version, even when writes share a millisecond.
+  return db.prepare(`UPDATE personal_docs SET title = ?1, body = ?2, title_lower = ?3, body_lower = ?4,
+    updated_at = CASE WHEN updated_at >= ?5 THEN strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds') ELSE ?5 END
+    WHERE owner_handle = ?6 AND doc_id = ?7 AND (?8 IS NULL OR updated_at = ?8) RETURNING doc_id, updated_at`)
+    .bind(title, body, title.toLowerCase(), body.toLowerCase(), now(), handle, id, expected ?? null).first<PersonalVersion>();
+}
+
+export async function personalDelete(db: D1Database, handle: string, id: string, expected?: string) {
+  const result = await db.prepare("DELETE FROM personal_docs WHERE owner_handle = ? AND doc_id = ? AND (?3 IS NULL OR updated_at = ?3)")
+    .bind(handle, id, expected ?? null).run();
   return result.meta.changes > 0;
 }

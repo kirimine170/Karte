@@ -2,6 +2,7 @@ import { Budget } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { mcp } from "./mcp";
 import { personalMcp } from "./personal-mcp";
+import { personalSync } from "./personal-sync";
 import { oauth, oauthCallback } from "./oauth";
 import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
@@ -25,10 +26,12 @@ export default {
       return Response.json(health, { headers, status: health.ok ? 200 : 503 });
     }
     const personalEndpoint = /^\/@([^/]+)\/mcp$/.exec(url.pathname);
-    if (personalEndpoint) {
+    const syncEndpoint = /^\/@([^/]+)\/api\/docs(?:\/([^/]+))?$/.exec(url.pathname);
+    if (personalEndpoint || syncEndpoint) {
       if (!env.WEB_HOST || url.origin !== `https://${env.WEB_HOST}` ||
           (request.headers.get("Host") ?? url.host).toLowerCase() !== env.WEB_HOST) return webResponse(null, 404);
-      return personalMcp(request, env, personalEndpoint[1]);
+      if (personalEndpoint) return personalMcp(request, env, personalEndpoint[1]);
+      if (syncEndpoint) return personalSync(request, env, syncEndpoint[1], syncEndpoint[2], url.searchParams.get("after") ?? "");
     }
     const response = await oauth(request, env, url);
     if (response) return response;

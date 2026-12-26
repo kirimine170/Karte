@@ -425,6 +425,44 @@
     display: none;
   }
 
+  .personal-panel {
+    width: min(20rem, 75vw);
+    margin-top: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .personal-sync > summary {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  .personal-panel form,
+  .personal-panel label {
+    display: grid;
+    gap: 6px;
+  }
+
+  .personal-panel input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 6px;
+  }
+
+  .personal-panel p {
+    margin: 8px 0;
+  }
+
+  .personal-panel p:empty {
+    display: none;
+  }
+
+  .personal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
   .logo {
     font-size: 20px;
     font-weight: 700;

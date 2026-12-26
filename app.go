@@ -22,6 +22,7 @@ import (
 	gitvcs "karte/internal/git"
 	"karte/internal/googlesync"
 	"karte/internal/job"
+	"karte/internal/personalsync"
 	"karte/internal/runtimepath"
 	syncpkg "karte/internal/sync"
 	"karte/internal/templateoverlay"
@@ -39,6 +40,7 @@ type App struct {
 	googleDriveMu     sync.Mutex
 	googleDriveCancel context.CancelFunc
 	googleAutoSync    atomic.Pointer[googlesync.AutoSyncResult]
+	personal          personalsync.Service
 
 	ephyV2ConfigRoot string
 	ctx              context.Context

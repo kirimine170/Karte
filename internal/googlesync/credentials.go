@@ -3,9 +3,11 @@ package googlesync
 import (
 	"bytes"
 	"errors"
+
+	"karte/internal/credentials"
 )
 
-var ErrKeychainDenied = errors.New("キーチェーンへのアクセスが許可されませんでした")
+var ErrKeychainDenied = credentials.ErrDenied
 
 // Session.mu protects the cache and serializes access to the store.
 type credentialCache struct {
@@ -55,3 +57,24 @@ func (c *credentialCache) remove(store credentialStore) error {
 	*c = credentialCache{loaded: true, err: errMissingCredential}
 	return nil
 }
+
+const credentialStorageAvailable = credentials.Available
+
+type osCredentialStore struct {
+	key string
+}
+
+func (s osCredentialStore) load() ([]byte, error) {
+	return (credentials.Store{Target: s.key}).Load()
+}
+
+func (s osCredentialStore) save(raw []byte) error {
+	return (credentials.Store{Target: s.key}).Save(raw)
+}
+
+func (s osCredentialStore) remove() error {
+	return (credentials.Store{Target: s.key}).Remove()
+}
+
+var errMissingCredential = credentials.ErrMissing
+var errOSCredentialUnavailable = credentials.ErrUnavailable

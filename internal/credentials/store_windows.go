@@ -1,4 +1,4 @@
-package googlesync
+package credentials
 
 import (
 	"errors"
@@ -17,7 +17,7 @@ var (
 	credFree   = advapi.NewProc("CredFree")
 )
 
-const credentialStorageAvailable = true
+const Available = true
 
 const genericCredential = 1
 const localMachinePersistence = 2
@@ -37,8 +37,8 @@ type windowsCredential struct {
 	Username       *uint16
 }
 
-func (s osCredentialStore) load() ([]byte, error) {
-	target, err := windows.UTF16PtrFromString(s.key)
+func (s Store) Load() ([]byte, error) {
+	target, err := windows.UTF16PtrFromString(s.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +55,11 @@ func (s osCredentialStore) load() ([]byte, error) {
 	return append([]byte(nil), unsafe.Slice(value.Blob, value.BlobSize)...), nil
 }
 
-func (s osCredentialStore) save(data []byte) error {
+func (s Store) Save(data []byte) error {
 	if len(data) == 0 || len(data) > 2560 {
 		return fmt.Errorf("Windows credential exceeds capacity")
 	}
-	target, err := windows.UTF16PtrFromString(s.key)
+	target, err := windows.UTF16PtrFromString(s.Target)
 	if err != nil {
 		return err
 	}
@@ -76,8 +76,8 @@ func (s osCredentialStore) save(data []byte) error {
 	return nil
 }
 
-func (s osCredentialStore) remove() error {
-	target, err := windows.UTF16PtrFromString(s.key)
+func (s Store) Remove() error {
+	target, err := windows.UTF16PtrFromString(s.Target)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func (s osCredentialStore) remove() error {
 
 func windowsCredentialError(err error) error {
 	if errors.Is(err, windows.ERROR_NOT_FOUND) {
-		return errMissingCredential
+		return ErrMissing
 	}
 	return err
 }

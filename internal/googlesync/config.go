@@ -12,7 +12,6 @@ import (
 var defaultClientID, defaultClientSecret string
 
 var ErrClientSetup = errors.New("Googleでログインするには，先にクライアントIDとシークレットを設定してください．")
-var errOSCredentialUnavailable = errors.New("OS credential storage is unavailable")
 
 func (c Config) ready() bool {
 	return c.ClientID != "" && c.ClientSecret != ""

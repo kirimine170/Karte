@@ -2,7 +2,7 @@ import { ephyToken, findEphyAuth, useEphyLink } from "./ephy-links";
 import { oauthConfig, oauthPersonalIdentity, personalChallenge } from "./oauth";
 import { audit } from "./mcp";
 import { authenticateKey } from "./personal-keys";
-import { bodyLimit, personalCreate, personalList, personalRead, personalUpdate, queryLimit, titleLimit } from "./personal";
+import { bodyLimit, personalCreate, personalList, personalNote, personalRead, personalUpdate, queryLimit, titleLimit } from "./personal";
 import { dispatch, jsonMedia, plain, withCors } from "./rpc";
 import { object, requestText, type Env } from "./shared";
 
@@ -76,11 +76,8 @@ async function runTool(db: D1Database, handle: string, name: ToolName, args: unk
     return note ? { payload: { status: "ok", document: { doc_id: id, ...note } }, count: 1, code: null } : missing;
   }
 
-  const title = typeof input.title === "string" ? input.title.trim() : "";
-  const body = typeof input.body === "string" ? input.body.replace(/\r\n/g, "\n") : undefined;
-  if (!title || title.length > titleLimit || body === undefined || body.length > bodyLimit) return invalid;
-
-  const note = { title, body };
+  const note = personalNote(input);
+  if (!note) return invalid;
   if (name === "karte_write_note") {
     const rawPrefix = input.prefix === undefined ? "" : input.prefix;
     if (typeof rawPrefix !== "string") return invalidPrefix;
