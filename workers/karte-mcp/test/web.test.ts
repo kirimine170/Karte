@@ -42,7 +42,10 @@ test("checks the host before serving web routes and sends visitors to Google thr
   expect((await request("http://" + host + "/")).status).toBe(404);
   const publicHome = await request("/?q=synthetic");
   expect(publicHome.status).toBe(200);
-  expect(await publicHome.text()).toContain("Google でログインしてはじめる");
+  const html = await publicHome.text();
+  expect(html).toContain('href="/auth/login">Google でログインしてはじめる');
+  expect(html).toContain("Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．");
+  expect(html).not.toContain(origin + "/mcp");
   assertSecurity(publicHome);
   const doc = await request("/doc/x");
   expect(doc.status).toBe(302);
@@ -64,6 +67,16 @@ test("checks the host before serving web routes and sends visitors to Google thr
   const style = await request("/assets/app.css");
   expect(style.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
   assertSecurity(style);
+});
+
+test("keeps the shared workspace link while asking a signed-in visitor to register an ID", async () => {
+  const { cookie } = await complete();
+  const response = await request("/guide", { headers: { Cookie: cookie } });
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain('href="/onboarding">ID を登録する');
+  expect(html).toContain('href="/">共有 Karte を開く');
+  expect(html).not.toContain(origin + "/mcp");
 });
 
 test("rejects a different state before calling Google", async () => {
