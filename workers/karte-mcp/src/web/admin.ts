@@ -50,7 +50,7 @@ export async function admin(env: Env, context: PageContext) {
   if (!totals) throw new Error("Missing admin totals");
 
   const fields = [
-    ["登録済み ID（Google OAuth 未確認アプリの上限）", `${totals.users} / 100`],
+    ["登録済み ID（上限 100）", String(totals.users)],
     ["個人ノート", String(totals.notes)],
     ["有効な個人 AI キー", String(totals.keys)],
     ["共有文書", String(totals.shared)],
@@ -66,14 +66,14 @@ export async function admin(env: Env, context: PageContext) {
 <h1>管理</h1>
 <section aria-labelledby="summary-title"><h2 id="summary-title">利用状況</h2>
 <dl class="summary">${fields.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join("")}
-<div><dt>共有 Drive の同期</dt><dd>${status}<br>最終同期 ${time(sync.lastSyncAt)}（JST）</dd></div></dl></section>
+<div><dt>共有 Drive の同期</dt><dd>${status}<br>最終同期（日本時間） ${time(sync.lastSyncAt)}</dd></div></dl></section>
 <section class="paper" aria-labelledby="members-title"><h2 id="members-title">登録済みユーザー</h2>
 <form action="/admin" method="get" role="search"><label for="q">個人 ID またはメールアドレス</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
-<p class="search-summary">${query ? "検索結果 " : ""}${members.results.length} 件${query ? ' <a href="/admin">検索をクリア</a>' : ""}</p>
+<p class="search-summary">${rows ? `${query ? "検索結果 " : ""}${members.results.length} 件` : "該当するユーザーはいません．"}${query ? ' <a href="/admin">検索をクリア</a>' : ""}</p>
 ${rows ? `<div class="table-scroll" tabindex="0" role="region" aria-label="登録済みユーザーの一覧"><table>
-<thead><tr><th scope="col">個人 ID</th><th scope="col">メールアドレス</th><th scope="col">登録日時（JST）</th>
-<th scope="col">個人ノート</th><th scope="col">有効なキー</th><th scope="col">キーの最終利用（JST）</th></tr></thead>
-<tbody>${rows}</tbody></table></div>` : "<p>該当するユーザーはいません．</p>"}
+<thead><tr><th scope="col">個人 ID</th><th scope="col">メールアドレス</th><th scope="col">登録日時（日本時間）</th>
+<th scope="col">個人ノート</th><th scope="col">有効なキー</th><th scope="col">キーの最終利用（日本時間）</th></tr></thead>
+<tbody>${rows}</tbody></table></div>` : ""}
 </section></main>`, context, { section: "admin", next: location.pathname + location.search });
 }

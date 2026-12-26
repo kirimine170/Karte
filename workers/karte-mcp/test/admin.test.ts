@@ -118,8 +118,9 @@ test("shows only counts and metadata to the owner and filters literal search ter
   expect((await browse(cookie, "/admin", { ...config, BETA_HOST: host })).status).toBe(200);
   await expectHidden(cookie, { ...config, BETA_HOST: "other.example.test" });
   const html = await response.text();
-  for (const value of ["3 / 100", "<dt>個人ノート</dt><dd>2</dd>", "<dt>有効な個人 AI キー</dt><dd>1</dd>",
+  for (const value of ["<dt>登録済み ID（上限 100）</dt><dd>3</dd>", "<dt>個人ノート</dt><dd>2</dd>", "<dt>有効な個人 AI キー</dt><dd>1</dd>",
     "<dt>共有文書</dt><dd>1</dd>", "オープン登録", "エラー", "2026/01/03 2:00", "2026/01/04 3:12",
+    "最終同期（日本時間）", "登録日時（日本時間）", "キーの最終利用（日本時間）",
     "<td>2</td><td>1</td>", "a%_!@example.test", "@owner", "@second", "3 件"]) {
     expect(html).toContain(value);
   }
@@ -156,8 +157,9 @@ test("shows only counts and metadata to the owner and filters literal search ter
   const empty = await (await browse(cookie, "/admin?" + new URLSearchParams({ q: payload }))).text();
   expect(empty).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(empty).not.toContain(payload);
-  expect(empty).toContain("検索結果 0 件");
+  expect(empty).not.toContain("0 件");
   expect(empty).toContain("該当するユーザーはいません．");
+  expect(empty).toContain('href="/admin">検索をクリア</a>');
 });
 
 test("keeps only the bounded search in the theme form", async () => {

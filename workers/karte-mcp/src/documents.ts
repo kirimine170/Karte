@@ -105,6 +105,7 @@ type ListRow = Pick<Row, "doc_id" | "title" | "path" | "project" | "kind" | "sen
 const listFields = "d.doc_id, d.title, d.path, d.project, d.kind, d.sensitivity, d.updated_at";
 export const webSearchLimit = 20;
 export const webRecentLimit = 50;
+export const webQueryLimit = 500;
 
 export async function listDocuments(db: D1Database, scope: Scope | undefined, query: string) {
   if (!scope) return { status: "denied", results: [] };

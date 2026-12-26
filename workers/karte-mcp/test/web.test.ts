@@ -45,12 +45,12 @@ test("checks the host before serving web routes and sends visitors to Google thr
   expect(publicHome.status).toBe(200);
   const html = await publicHome.text();
   expect(html).toContain('href="/auth/login">Google でログインしてはじめる');
-  expect(html).toContain("Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．");
+  expect(html).toContain("Google でログインして ID を登録すると，ここに自分の接続先 URL が表示されます．");
   expect(html).not.toContain(origin + "/mcp");
   assertSecurity(publicHome);
   const doc = await request("/doc/x");
   expect(doc.status).toBe(302);
-  expect(doc.headers.get("Location")).toBe("/auth/login");
+  expect(doc.headers.get("Location")).toBe("/auth/login?next=%2Fdoc%2Fx");
   expect(await doc.text()).toBe("");
   assertSecurity(doc);
   const flow = await start();
@@ -119,7 +119,7 @@ test("signs an eight hour session and checks expiry, integrity, permission and l
   expect(claims).toEqual({ email, exp: expect.any(Number) });
   const headers = { Cookie: cookie };
   expect((await request("/", { headers })).status).toBe(200);
-  expect((await request("/doc/x", { headers: { Cookie: cookie + "x" } })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers: { Cookie: cookie + "x" } })).headers.get("Location")).toBe("/auth/login?next=%2Fdoc%2Fx");
   expect((await request("/doc/x", { headers }, { ...env, WEB_ALLOWED_DOMAINS: "other.example.test" })).status).toBe(302);
   expect((await request("/", { headers }, { ...env, BETA_HOST: host, WEB_ALLOWED_DOMAINS: "" })).status).toBe(404);
   expect((await request("/auth/logout", { headers })).status).toBe(405);
@@ -128,7 +128,7 @@ test("signs an eight hour session and checks expiry, integrity, permission and l
   expect(logout.status).toBe(200);
   expect(logout.headers.getSetCookie()).toContainEqual(expect.stringContaining(sessionCookie + "=; Max-Age=0"));
   vi.spyOn(Date, "now").mockReturnValue(claims.exp * 1000);
-  expect((await request("/doc/x", { headers })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers })).headers.get("Location")).toBe("/auth/login?next=%2Fdoc%2Fx");
 });
 
 test("accepts explicitly allowed addresses without granting domain access", async () => {
@@ -136,7 +136,7 @@ test("accepts explicitly allowed addresses without granting domain access", asyn
   const { response, cookie } = await complete({ hd: undefined }, config);
   expect(response.status).toBe(302);
   expect((await request("/", { headers: { Cookie: cookie } }, config)).status).toBe(200);
-  expect((await request("/doc/x", { headers: { Cookie: cookie } })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers: { Cookie: cookie } })).headers.get("Location")).toBe("/auth/login?next=%2Fdoc%2Fx");
 });
 
 test("reuses the index and audit, hides sensitive documents and renders safe Markdown", async () => {
@@ -161,6 +161,8 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(recent.status).toBe(200);
   assertSecurity(recent);
   const home = await recent.text();
+  expect(home).toContain("<title>共有 Karte | Karte</title>");
+  expect(home).toContain('<h1 class="list-heading">共有 Karte</h1>');
   expect(home).toContain("最近の文書");
   expect(home).toContain('href="/doc/public"');
   expect(home).toContain('href="/doc/internal"');
@@ -179,6 +181,7 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
     expect((await request("/doc/" + level, { headers })).status).toBe(404);
   }
   expect(html).toContain('href="/doc/?id=..&amp;q=synthetic"');
+  expect(html).toContain('class="workspace list-only"');
   const dot = await request("/doc/?id=..", { headers });
   expect(dot.status).toBe(200);
   expect(await dot.text()).toContain("<h1>synthetic-..</h1>");
@@ -202,6 +205,10 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
     expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
   }
   expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
+  expect(article).toContain('class="workspace has-detail"');
+  expect(article).not.toContain('class="list-heading"');
+  expect(article).toContain('href="/?q=synthetic">文書一覧へ戻る</a>');
+  expect(article).toContain("<dt>更新日（日本時間）</dt>");
   expect(article).toContain('value="synthetic"');
   expect(article).toContain("<dt>種類</dt><dd>メモ</dd>");
   expect(article).toContain("<dt>公開範囲</dt><dd>内部向け</dd>");
@@ -229,6 +236,92 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
     { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
     { actor_id: "web:" + email, operation: "search", status: "ok", result_count: 3 },
   ]);
+
+  const target = "/doc/?id=..&q=synthetic%20query";
+  const visitor = await request(target);
+  expect(visitor.status).toBe(302);
+  const next = new URL(visitor.headers.get("Location")!, origin).searchParams.get("next");
+  expect(next).toBe(target);
+  const login = await complete({}, env, undefined, false, next!);
+  expect(login.response.headers.get("Location")).toBe(target);
+  const returned = await request(target, { headers: { Cookie: login.cookie } });
+  expect(returned.status).toBe(200);
+  expect(await returned.text()).toContain("<h1>synthetic-..</h1>");
+  for (const path of ["/doc/%2F%2Fother.example.test", "/doc/internal?q=%0a", "/doc/internal?q=" + "x".repeat(512)]) {
+    const unsafe = await request(path);
+    expect(unsafe.headers.get("Location")).toBe("/auth/login");
+  }
+  expect(await (await request("/doc/restricted", { headers })).text()).toBe(missingHtml);
+});
+
+test("returns to shared documents with a slash in the ID or a long search after login", async () => {
+  for (const [id, sensitivity] of [["notes/daily", "internal"], ["notes/private", "restricted"]]) {
+    await db.DB.prepare(`INSERT INTO docs
+      (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at, sha256, md5, size, body,
+       title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+      VALUES (?1, 'content/note.md', ?1, ?1, 'example', 'note', ?2, '[]', '2026-01-02', '', '', 0, '',
+       ?1, '[]', '[]', 'example', 'note', '2026-01-02', 0)`).bind(id, sensitivity).run();
+  }
+  const doc = "/doc/notes%2Fdaily";
+  const query = "資料".repeat(248) + " a&/";
+  const long = doc + "?" + new URLSearchParams({ q: query, flag: "one two" });
+  expect(query).toHaveLength(500);
+  expect(long.length).toBeGreaterThan(4096);
+
+  async function visit(target: string, config = env) {
+    const visitor = await request(target, undefined, config);
+    expect(visitor.status).toBe(302);
+    const loginPath = visitor.headers.get("Location")!;
+    expect(new URL(loginPath, origin).searchParams.get("next")).toBe(target);
+    const login = await request(loginPath, undefined, config);
+    const google = new URL(login.headers.get("Location")!);
+    const setCookie = login.headers.getSetCookie()[0];
+    expect(setCookie).toContain("Path=/; HttpOnly; Secure; SameSite=Lax");
+    expect(encode(setCookie).length).toBeLessThanOrEqual(4096);
+    await mockGoogle(google);
+    const callback = "/auth/callback?" + new URLSearchParams({
+      code: "synthetic-code", state: google.searchParams.get("state")!,
+    });
+    const signed = await request(callback, { headers: { Cookie: getCookie(login, loginCookie) } }, config);
+    expect(signed.status).toBe(302);
+    expect(signed.headers.get("Location")).toBe(target);
+    const headers = { Cookie: getCookie(signed, sessionCookie) };
+    return request(target, { headers }, config);
+  }
+
+  const short = await visit(doc);
+  expect(short.status).toBe(200);
+  expect(await short.text()).toContain("<h1>notes/daily</h1>");
+  const returned = await visit(long);
+  expect(returned.status).toBe(200);
+  const html = await returned.text();
+  expect(html).toContain("<h1>notes/daily</h1>");
+  expect(html).toContain('value="' + query.replace("&", "&amp;") + '"');
+  expect(html).toContain('href="/?' + new URLSearchParams({ q: query }) + '">文書一覧へ戻る</a>');
+
+  const restricted = await visit("/doc/notes%2Fprivate");
+  const missing = await visit("/doc/notes%2Fmissing");
+  expect(restricted.status).toBe(404);
+  expect(missing.status).toBe(404);
+  expect(await restricted.text()).toBe(await missing.text());
+  const personalOnly = { ...env, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: email };
+  const denied = await visit(doc, personalOnly);
+  expect(denied.status).toBe(302);
+  expect(denied.headers.get("Location")).toBe("/onboarding");
+});
+
+test("rejects unsafe document return paths at both login entry points", async () => {
+  for (const path of [
+    "/doc/%2Fother.example.test", "/doc/notes%2F%2Fdaily", "/doc/notes%252Fdaily",
+    "/doc/notes/daily%2Fextra", "/doc/notes%2F..%2Fdaily", "/doc/notes%2F%252e%252e%2Fdaily",
+    "/doc/notes%2Fdaily%5Cextra", "/doc/notes%2Fdaily%255cextra", "/doc/notes%2Fdaily%250a",
+    "/doc/notes%2Fdaily?q=%C2%85", "/doc/notes%2Fdaily?q=" + "資".repeat(501),
+    "/doc/notes%2Fdaily?q=valid&other=" + "x".repeat(3000),
+  ]) {
+    expect((await request(path)).headers.get("Location"), path).toBe("/auth/login");
+    const { response } = await complete({}, env, undefined, false, path);
+    expect(response.headers.get("Location"), path).toBe("/");
+  }
 });
 
 test("shows shared search counts and explains when results reach the display limits", async () => {
@@ -295,15 +388,19 @@ test("serves the print styles and button script from the same origin", async () 
 });
 
 
-test("uses the theme cookie and serves the switch with a form fallback", async () => {
+test("defaults to the system theme and honors explicit choices with a form fallback", async () => {
   const { cookie } = await complete();
-  for (const [preference, expected] of [["", "light"], ["dark", "dark"], ["hc", "hc"], ['bad"value', "light"]]) {
-    const response = await request("/", { headers: { Cookie: cookie + "; karte_theme=" + preference } });
+  for (const [preference, expected] of [
+    ["", "system"], ["; karte_theme=light", "light"], ["; karte_theme=dark", "dark"],
+    ["; karte_theme=hc", "hc"], ['; karte_theme=bad"value', "system"],
+    ["; karte_theme=dark; karte_theme_choice=system", "system"],
+  ]) {
+    const response = await request("/", { headers: { Cookie: cookie + preference } });
     assertSecurity(response);
     const html = await response.text();
     expect(response.headers.get("Referrer-Policy")).toBe("same-origin");
-    expect(html).toContain(`data-theme="${expected}"`);
-    const labels = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
+    expect(html).toContain(expected === "system" ? '<html lang="ja">' : `data-theme="${expected}"`);
+    const labels = { system: "端末の設定", light: "明るい", dark: "暗い", hc: "コントラスト強" };
     for (const [value, label] of Object.entries(labels)) {
       expect(html).toContain(`<option value="${value}"${value === expected ? " selected" : ""}>${label}</option>`);
     }
@@ -320,6 +417,9 @@ test("uses the theme cookie and serves the switch with a form fallback", async (
   expect(script.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
   assertSecurity(script);
   expect(await script.text()).toContain('addEventListener("change"');
+  const css = await (await request("/assets/app.css")).text();
+  expect(css).toMatch(/@media screen and \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\) \{\s*color-scheme: dark/);
+  expect(css).toMatch(/@media print \{\s*:root, :root\[data-theme\] \{\s*color-scheme: light/);
 
   const unchanged = await request("/doc/?id=..&q=synthetic&theme=hc", { headers: { Cookie: cookie } });
   expect(unchanged.headers.getSetCookie()).toEqual([]);
@@ -334,6 +434,11 @@ test("uses the theme cookie and serves the switch with a form fallback", async (
   expect(changed.headers.getSetCookie()).toEqual([
     "karte_theme=hc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax",
   ]);
+  const system = await request("/theme", {
+    method: "POST", headers: { Origin: origin, Cookie: "karte_theme=dark" },
+    body: new URLSearchParams({ next: "/guide", theme: "system" }),
+  });
+  expect(system.headers.getSetCookie()[0]).toContain("karte_theme=system;");
   for (const source of [origin, "https://other.example.test"]) {
     const saved = await request("/theme", {
       method: "POST", headers: { Origin: source, Accept: "application/json" }, body: form(),
@@ -489,7 +594,8 @@ const metadata = "/.well-known/oauth-protected-resource";
 const serverMetadata = "/.well-known/oauth-authorization-server";
 const oauthRoutes = [
   [metadata, "GET"], [metadata + "/mcp", "GET"], [serverMetadata, "GET"],
-  ["/oauth/authorize", "GET"], ["/oauth/authorize/start", "POST"], ["/oauth/token", "POST"], ["/oauth/register", "POST"],
+  ["/oauth/authorize", "GET"], ["/oauth/authorize/start", "POST"], ["/oauth/authorize/cancel", "POST"],
+  ["/oauth/token", "POST"], ["/oauth/register", "POST"],
 ];
 const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 const callbackUri = "https://chatgpt.com/connector/oauth/synthetic-id";
@@ -527,41 +633,99 @@ function authorize(params: Record<string, string>, config = oauthEnv) {
 }
 
 const startPath = "/oauth/authorize/start";
+const cancelPath = "/oauth/authorize/cancel";
 
 async function confirmation(params: Record<string, string>, config = oauthEnv) {
   const response = await authorize(params, config);
   expect(response.status).toBe(200);
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
-  expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  const policy = response.headers.get("Content-Security-Policy")?.split("; ");
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).toContain("style-src 'self'");
+  expect(policy).toContain(`form-action 'self' https://accounts.google.com ${new URL(params.redirect_uri).origin}`);
+  expect(policy?.some(directive => directive.startsWith("script-src"))).toBe(false);
   const html = await response.text();
   const uri = params.redirect_uri;
   const redirectHost = new URL(uri).host;
   const clientName = uri === geminiUri ? "Gemini" : uri === claudeUri ? "Claude" : uri === grokUri ? "Grok Bot" :
     redirectHost === "chatgpt.com" ? "ChatGPT" : redirectHost;
+  expect(html).toContain('<link rel="stylesheet" href="/assets/app.css">');
+  expect(html).toContain('<header class="topbar"><div class="brand">Karte</div></header>');
+  expect(html).not.toMatch(/<script|<nav|<a\s/i);
+  expect(html).toContain(`<h1>${clientName} からの接続を許可しますか？</h1>`);
   if (params.resource?.startsWith(origin + "/@")) {
     const handle = new URL(params.resource).pathname.split("/")[1];
     expect(html).toContain(`${clientName} に，自分の Karte（${handle}）のノートを読んだり書いたりすることを許可します`);
-    expect(html).toContain("Google でログインしてください");
   } else {
     expect(html).toContain(`${clientName} に Karte の読み取り`);
     expect(html).toContain(params.scope?.includes("karte.write")
-      ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
+      ? "この Google アカウントに割り当てられたメンバーとして日報・メモを書く"
       : "読み取りを許可します");
   }
-  if (uri === claudeUri) expect(html).toContain("ログイン後は claude.ai に戻ります．");
-  if (uri === grokUri) expect(html).toContain("ログイン後は localhost:8787 に戻ります．");
+  expect(html).toContain(`ログイン後は ${clientName} に戻ります．`);
   expect(html).toContain(`method="post" action="${startPath}"`);
+  expect(html).toContain('<button class="button primary" type="submit">許可して Google でログイン</button>');
+  expect(html).toContain(`<button class="button secondary" type="submit" formaction="${cancelPath}">キャンセル</button>`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
   return { confirm: confirm!, signed: getCookie(response, mcpCookie) };
 }
 
-function submitConfirmation(confirm: string, signed: string, from = origin, config = oauthEnv) {
-  return oauthRequest(startPath, {
+function submitConfirmation(confirm: string, signed: string, from = origin, config = oauthEnv, path = startPath) {
+  return oauthRequest(path, {
     method: "POST", headers: { Cookie: signed, Origin: from }, body: new URLSearchParams({ confirm }),
   }, config);
 }
+
+test("serves the consent stylesheet and follows either theme cookie on an OAuth-only host", async () => {
+  const params = await authParams();
+  const path = "/oauth/authorize?" + new URLSearchParams(params);
+  expect((await oauthRequest("/guide")).status).toBe(404);
+  const style = await oauthRequest("/assets/app.css");
+  expect(style.status).toBe(200);
+  expect(style.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+  for (const [cookie, theme] of [
+    ["", ""], ["karte_theme=dark", ' data-theme="dark"'],
+    ["karte_theme=dark; karte_theme_choice=hc", ' data-theme="hc"'],
+    ["karte_theme=dark; karte_theme_choice=system", ""],
+  ]) {
+    const consent = await oauthRequest(path, { headers: { Cookie: cookie } });
+    expect(consent.status).toBe(200);
+    expect(await consent.text()).toContain(`<html lang="ja"${theme}>`);
+  }
+});
+
+test.each([redirectUri, claudeUri, grokUri])("returns to %s after cancel without starting login", async uri => {
+  const { state, ...params } = await authParams(uri, [uri]);
+  const personal = uri === grokUri;
+  const { confirm, signed } = await confirmation(personal
+    ? { ...params, resource: origin + "/@my-notes/mcp" }
+    : { ...params, state });
+  const outbound = vi.fn();
+  vi.stubGlobal("fetch", outbound);
+  const result = await submitConfirmation(confirm, signed, origin, oauthEnv, cancelPath);
+  expect(result.status).toBe(302);
+  const target = new URL(result.headers.get("Location")!);
+  expect(target.origin + target.pathname).toBe(uri);
+  expect(Object.fromEntries(target.searchParams)).toEqual({
+    error: "access_denied", iss: origin, ...(personal ? {} : { state }),
+  });
+  expect(result.headers.getSetCookie()).toEqual([`${mcpCookie}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`]);
+  assertSecurity(result);
+  expect(outbound).not.toHaveBeenCalled();
+  expect(await db.DB.prepare("SELECT count(*) FROM oauth_grants").first("count(*)")).toBe(0);
+});
+
+test("requires a current registered redirect for cancel", async () => {
+  const params = await authParams();
+  const { confirm, signed } = await confirmation(params);
+  await db.DB.prepare("UPDATE oauth_clients SET redirect_uris = ? WHERE client_id = ?")
+    .bind(JSON.stringify([callbackUri]), params.client_id).run();
+  const result = await submitConfirmation(confirm, signed, origin, oauthEnv, cancelPath);
+  expect(result.status).toBe(400);
+  expect(result.headers.get("Location")).toBeNull();
+});
 
 async function startOAuth(params: Record<string, string>, config = oauthEnv) {
   const { confirm, signed } = await confirmation(params, config);
@@ -848,18 +1012,21 @@ test("accepts the default resource and supported scopes, and binds confirmation 
   await confirmation({ ...params, scope: "" });
   const rejected = await authorize({ ...params, scope: "karte.read unknown" });
   expect(new URL(rejected.headers.get("Location")!).searchParams.get("error")).toBe("invalid_scope");
-  for (const response of [
-    await submitConfirmation(first.confirm, ""),
-    await submitConfirmation(first.confirm, first.signed + "x"),
-    await submitConfirmation(first.confirm, second.signed),
-    await submitConfirmation(first.confirm, first.signed, "https://other.example.test"),
-    await submitConfirmation(first.confirm, first.signed, "null"),
-  ]) {
-    expect(response.status).toBe(403);
-    expect(response.headers.get("Location")).toBeNull();
+  for (const path of [startPath, cancelPath]) {
+    for (const response of [
+      await submitConfirmation(first.confirm, "", origin, oauthEnv, path),
+      await submitConfirmation(first.confirm, first.signed + "x", origin, oauthEnv, path),
+      await submitConfirmation(first.confirm, second.signed, origin, oauthEnv, path),
+      await submitConfirmation(first.confirm, first.signed, "https://other.example.test", oauthEnv, path),
+      await submitConfirmation(first.confirm, first.signed, "null", oauthEnv, path),
+    ]) {
+      expect(response.status).toBe(403);
+      expect(response.headers.get("Location")).toBeNull();
+    }
   }
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 301_000);
   expect((await submitConfirmation(first.confirm, first.signed)).status).toBe(403);
+  expect((await submitConfirmation(first.confirm, first.signed, origin, oauthEnv, cancelPath)).status).toBe(403);
 });
 
 test("binds the Google callback to the browser and requires an approved hosted email", async () => {
@@ -1019,8 +1186,8 @@ test("shows a sync notice above the signed-in workspace only when needed", async
   const { cookie } = await complete();
   const signedIn = { headers: { Cookie: cookie } };
   const beta = { ...env, BETA_HOST: host };
-  const stale = "Drive との同期が止まっています。表示が古いかもしれません。";
-  const relogin = "Google の許可が切れました。運用者に連絡してください。";
+  const stale = "Drive との同期が止まっています．表示が古いかもしれません．";
+  const relogin = "Google の許可が切れました．運用者に連絡してください．";
 
   expect(await (await request("/", signedIn)).text()).not.toContain(stale);
   await env.DB.prepare("INSERT INTO config VALUES ('sync_health', ?)").bind(JSON.stringify({
@@ -1031,7 +1198,7 @@ test("shows a sync notice above the signed-in workspace only when needed", async
   await env.DB.prepare("UPDATE config SET value = json_set(value, '$.lastSyncAt', ?) WHERE key = 'sync_health'")
     .bind(new Date(Date.now() - 31 * 60 * 1000).toISOString()).run();
   const old = await (await request("/", signedIn)).text();
-  expect(old).toContain(`role="status">${stale}</p><div class="workspace">`);
+  expect(old).toContain(`role="status">${stale}</p><main class="workspace list-only">`);
 
   await env.DB.prepare("UPDATE sync_state SET failures = 1, last_error = 'synthetic-private-detail'").run();
   await env.DB.prepare("UPDATE config SET value = json_set(value, '$.reason', 'relogin') WHERE key = 'sync_health'").run();
@@ -1133,10 +1300,10 @@ test("renders CSV imports only in readable notes and outside Markdown code", asy
   expect(html).toContain("<pre><code");
   expect(html).toContain("<code>@import nearby.csv</code>");
   expect(html).toContain("<code>multiline @import nearby.csv code</code>");
-  expect(html).toContain("CSV が見つからないか、表示できません。");
-  expect(html).toContain("CSV の形式を確認してください。");
-  expect(html).toContain("CSV のサイズが大きすぎます。");
-  expect(html.match(/CSV の行や列が多すぎます。/g)).toHaveLength(2);
+  expect(html).toContain("CSV が見つからないか，表示できません．");
+  expect(html).toContain("CSV の形式を確認してください．");
+  expect(html).toContain("CSV のサイズが大きすぎます．");
+  expect(html.match(/CSV の行や列が多すぎます．/g)).toHaveLength(2);
 
   const publicHtml = await (await request("/doc/public-note", { headers }, config)).text();
   expect(publicHtml.match(/<table class="csv">/g)).toHaveLength(1);

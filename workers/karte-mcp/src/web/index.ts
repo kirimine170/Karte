@@ -1,15 +1,16 @@
 import MarkdownIt from "markdown-it";
-import { listDocuments, read, webRecentLimit, webSearchLimit } from "../documents";
+import { listDocuments, read, webQueryLimit, webRecentLimit, webSearchLimit } from "../documents";
 import { audit } from "../mcp";
+import { oauthConfig } from "../oauth";
 import { webScope } from "../policy";
 import type { Env } from "../shared";
 import { syncNotice } from "../sync/health";
 import { admin } from "./admin";
-import { callback, list, cookie, cookieValue, isSameOrigin, login, loginCookie, safeNext, session, sessionCookie, webConfig } from "./auth";
+import { callback, list, cookie, cookieValue, isSameOrigin, login, loginCookie, loginNext, safeNext, session, sessionCookie, webConfig } from "./auth";
 import { renderNote, useCsv } from "./csv";
 import { personalHandle, personalPath } from "../personal";
-import { escape, guidePath, message, missingPage, page, printPath, printScript, redirect, response, themeAge, themeChoice,
-  themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
+import { escape, guidePath, listBack, message, missingPage, page, printPath, printScript, redirect, requestTheme, response,
+  stylePath, themeAge, themeChoice, themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
 import { onboarding, onboardingPath, onboardingScript, personalWorkspace, readForm } from "./personal";
 import { personalConnect, revokeConfirmation } from "./personal-connect";
@@ -69,12 +70,12 @@ function documentHref(id: string) {
 
 async function workspace(env: Env, actor: string, context: PageContext) {
   const { url } = context;
-  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 500);
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, webQueryLimit);
   const { status, results } = await listDocuments(env.DB, webScope("search"), query);
   if (query) await audit(env.AUDIT, actor, "search", status, results.length, null);
 
   let id: string | undefined;
-  let title = "プレビュー";
+  let title = "共有 Karte";
   let preview = "<p>一覧から文書を選ぶか，検索してください．</p>";
   let printable = false;
   if (url.pathname !== "/") {
@@ -109,17 +110,18 @@ async function workspace(env: Env, actor: string, context: PageContext) {
   const capped = results.length === limit ? `<p class="search-limit">上位 ${limit} 件を表示しています．</p>` : "";
   const notice = await syncNotice(env.DB).catch(() => undefined);
   const banner = notice ? `<p class="sync-notice" role="status">${escape(notice.message)}</p>` : "";
-  return page(`${title} | Karte`, `${banner}<div class="workspace">
-<aside class="sidebar" aria-labelledby="list-title">
+  return page(`${title} | Karte`, `${banner}<main class="workspace ${printable ? "has-detail" : "list-only"}">
+<section class="sidebar" aria-labelledby="list-title">
+${printable ? "" : '<h1 class="list-heading">共有 Karte</h1>'}
 <form action="/" method="get" role="search"><label for="q">検索する言葉</label>
-<div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
+<div class="search"><input id="q" name="q" type="search" maxlength="${webQueryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <div class="search-summary"><h2 id="list-title">${query ? `検索結果 ${results.length} 件` : "最近の文書"}</h2>
 ${query ? '<a href="/">検索をクリア</a>' : ""}</div>
 ${capped}
-<div class="list">${list}</div></aside>
-<main class="preview"><div class="paper"><h1>${escape(title)}</h1>
-${printable ? '<button id="print" class="button secondary" type="button">印刷</button>' : ""}${preview}</div></main>
-</div>`, context, { section: "shared", script: printable ? printPath : undefined });
+<div class="list">${list}</div></section>
+<div class="preview"><div class="paper">${printable ? listBack("/", query, "文書一覧へ戻る") : ""}<h1>${escape(title)}</h1>
+${printable ? '<button id="print" class="button secondary" type="button">印刷</button>' : ""}${preview}</div></div>
+</main>`, context, { section: "shared", script: printable ? printPath : undefined });
 }
 
 type User = NonNullable<Awaited<ReturnType<typeof session>>>;
@@ -144,11 +146,6 @@ function acceptsPage(request: Request) {
     const [type, ...params] = entry.split(";").map(part => part.trim().toLowerCase());
     return type === "text/html" && !params.some(param => /^q\s*=\s*0(?:\.0*)?$/.test(param));
   });
-}
-
-function requestTheme(request: Request) {
-  const choice = cookieValue(request, themeChoice);
-  return validTheme(choice) === choice ? choice : validTheme(cookieValue(request, themeCookie));
 }
 
 export async function webFallback(request: Request, env: Env, url: URL) {
@@ -181,9 +178,12 @@ export async function webFallback(request: Request, env: Env, url: URL) {
 }
 
 export async function web(request: Request, env: Env, url: URL) {
-  const config = webConfig(env, request, url);
-  if (!config) return response("404", 404);
   const path = url.pathname;
+  const config = webConfig(env, request, url);
+  if (path === stylePath && request.method === "GET" && (config || oauthConfig(env, request, url))) {
+    return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
+  }
+  if (!config) return response("404", 404);
   const context: PageContext = { url, theme: requestTheme(request) };
   const post = request.method === "POST";
   const personal = path.startsWith("/@");
@@ -192,7 +192,7 @@ export async function web(request: Request, env: Env, url: URL) {
     if (!post) return response(null, 405, { Allow: "POST" });
     const form = await readForm(request, 24576);
     if (!form) return response(null, 400);
-    const theme = validTheme(form.get("theme"));
+    const theme = validTheme(form.get("theme")) ?? "light";
     const choice = cookieValue(request, themeChoice);
     const json = request.headers.get("Accept") === "application/json";
     if (json && form.get("source") === "browser") {
@@ -218,7 +218,6 @@ export async function web(request: Request, env: Env, url: URL) {
   if (request.method !== "GET" && !(post && allowPost)) {
     return response(null, 405, { Allow: allowPost ? "GET, POST" : "GET" });
   }
-  if (path === "/assets/app.css") return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
   if (env.ASSETS && /^\/assets\/guide\/[a-z-]+\.webp$/.test(path)) {
     return env.ASSETS.fetch(url.origin + path);
   }
@@ -252,7 +251,10 @@ export async function web(request: Request, env: Env, url: URL) {
       return missingPage(context);
     }
     if (!user && personalPage) return redirect("/auth/login?next=" + encodeURIComponent(path + url.search));
-    if (!user && sharedPage && path !== "/") return redirect("/auth/login");
+    if (!user && sharedPage && path !== "/") {
+      const next = loginNext(path + url.search)?.target;
+      return redirect(next ? "/auth/login?next=" + encodeURIComponent(next) : "/auth/login");
+    }
     if (path === "/register") return redirect("/onboarding");
 
     if (user) await setViewer(context, env, user);

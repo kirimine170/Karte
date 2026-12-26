@@ -284,7 +284,7 @@ test("search and read report stale sync and clear the notice after recovery", as
   try {
     await check([]);
     clock.mockReturnValue(threshold);
-    await check([{ code: "sync_stale", message: "Drive との同期が止まっています。表示が古いかもしれません。" }]);
+    await check([{ code: "sync_stale", message: "Drive との同期が止まっています．表示が古いかもしれません．" }]);
   } finally {
     clock.mockRestore();
   }
@@ -294,7 +294,7 @@ test("search and read report stale sync and clear the notice after recovery", as
   const health = await worker.fetch(new Request("https://alpha.beta.example/healthz"), beta);
   expect(health.status).toBe(503);
   expect(await health.json()).toEqual({ lastSyncAt: expect.any(String), ok: false, reason: "relogin" });
-  await check([{ code: "sync_relogin", message: "Google の許可が切れました。運用者に連絡してください。" }]);
+  await check([{ code: "sync_relogin", message: "Google の許可が切れました．運用者に連絡してください．" }]);
   await drive.tick();
   await check([]);
 });

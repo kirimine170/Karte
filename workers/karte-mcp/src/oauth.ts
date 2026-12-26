@@ -3,11 +3,13 @@ import { validateHandle } from "./personal";
 import { geminiRedirectPattern } from "./policy-schema.mjs";
 import { encode, object, requestText, sha256, strings, type Env } from "./shared";
 import { cookie, googleConfig, googleIdentity, isSameOrigin, list, login, mcpCookie, personalAllowed, random, seal, seconds, unseal } from "./web/auth";
+import { escape, page, requestTheme } from "./web/layout";
 
 const resourcePath = "/.well-known/oauth-protected-resource";
 const serverPath = "/.well-known/oauth-authorization-server";
 const authorizePath = "/oauth/authorize";
 const startPath = authorizePath + "/start";
+const cancelPath = authorizePath + "/cancel";
 const tokenPath = "/oauth/token";
 const registerPath = "/oauth/register";
 const readScope = "karte.read";
@@ -208,7 +210,7 @@ async function form(request: Request) {
   }
 }
 
-async function authorize(url: URL, db: D1Database, config: Config) {
+async function authorize(request: Request, url: URL, db: D1Database, config: Config) {
   const params = url.searchParams;
   const client = params.get("client_id") ?? "";
   const uri = params.get("redirect_uri") ?? "";
@@ -227,43 +229,42 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   const requested = requestedScopes(params.get("scope"));
   if (!requested) return error("invalid_scope");
   const pending: Pending = { client, redirectUri: uri, state, challenge, resource: resource.value, write: requested.write };
-  const claude = claudeRedirect.test(uri);
-  const grok = grokRedirect.test(uri);
-  const clientName = stored.gemini_email !== null ? "Gemini" : claude ? "Claude" : grok ? "Grok Bot" : "ChatGPT";
-  const redirectHost = claude ? "claude.ai" : grok ? "localhost:8787" : "";
+  const clientName = stored.gemini_email !== null ? "Gemini" : claudeRedirect.test(uri) ? "Claude"
+    : grokRedirect.test(uri) ? "Grok Bot" : "ChatGPT";
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
-  return new Response(`<!doctype html>
-<html lang="ja">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Karte への接続</title>
-<main>
-  <p>${resource.handle ? `${clientName} に，自分の Karte（@${resource.handle}）のノートを読んだり書いたりすることを許可します．続けるには Google でログインしてください．` : `${clientName} に Karte の読み取り${pending.write
-    ? "と，このGoogleアカウントに割り当てられたメンバーとして日報・メモを書くこと"
-    : ""}を許可します．続けるには Google でログインしてください．`}</p>
-  ${redirectHost ? `<p>ログイン後は ${redirectHost} に戻ります．</p>` : ""}
-  <form method="post" action="${startPath}">
+  return page("Karte への接続", `<main class="message">
+  <h1>${clientName} からの接続を許可しますか？</h1>
+  <p>${resource.handle ? `${clientName} に，自分の Karte（@${escape(resource.handle)}）のノートを読んだり書いたりすることを許可します．`
+    : `${clientName} に Karte の読み取り${pending.write
+      ? "と，この Google アカウントに割り当てられたメンバーとして日報・メモを書くこと" : ""}を許可します．`}</p>
+  <p>ログイン後は ${clientName} に戻ります．</p>
+  <form class="actions" method="post" action="${startPath}">
     <input type="hidden" name="confirm" value="${confirm}">
-    <button type="submit">Google でログイン</button>
+    <button class="button primary" type="submit">許可して Google でログイン</button>
+    <button class="button secondary" type="submit" formaction="${cancelPath}">キャンセル</button>
   </form>
-</main>
-</html>`, {
-    headers: {
-      ...browserHeaders, "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin",
-      "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com",
-      "Set-Cookie": cookie(mcpCookie, value, confirmAge),
-    },
+</main>`, { url, theme: requestTheme(request) }, {
+    plainHeader: true,
+    // Chromium also checks the redirect after a form submission against form-action.
+    formTargets: ["https://accounts.google.com", new URL(uri).origin],
+    headers: { "Set-Cookie": cookie(mcpCookie, value, confirmAge) },
   });
 }
 
-async function authorizeStart(request: Request, config: Config) {
+async function authorizeDecision(request: Request, db: D1Database, config: Config, cancel: boolean) {
   if (!isSameOrigin(request, config.issuer)) return browserError(403);
   const params = await form(request);
   const signed = (await unseal(request, mcpCookie, config.google, ["confirm"]))?.claims;
   if (!signed || params?.get("confirm") !== signed.confirm) return browserError(403);
   const pending = signed.pending as Pending;
   if (!parseResource(config, pending.resource)) return browserError();
+  if (cancel) {
+    const client = await clientRecord(db, pending.client);
+    if (!client || !validRedirect(client, pending.redirectUri)) return browserError();
+    return authorizationResponse(config, pending.redirectUri, pending.state,
+      { error: "access_denied" }, cookie(mcpCookie));
+  }
   const start = await login(config.google, pending);
   return redirect(start.location, start.cookie);
 }
@@ -438,17 +439,18 @@ export async function oauth(request: Request, env: Env, url: URL) {
   const path = url.pathname;
   const personal = path.startsWith(resourcePath + "/") && personalPath.test(path.slice(resourcePath.length));
   const get = personal || [resourcePath, resourcePath + "/mcp", serverPath, authorizePath].includes(path);
-  if (!get && path !== tokenPath && path !== registerPath && path !== startPath) return;
+  const decision = path === startPath || path === cancelPath;
+  if (!get && path !== tokenPath && path !== registerPath && !decision) return;
   const config = oauthConfig(env, request, url);
   if (!config) return;
   const method = get ? "GET" : "POST";
   if (request.method !== method) {
-    const headers = path === authorizePath || path === startPath ? browserHeaders : noStore;
+    const headers = path === authorizePath || decision ? browserHeaders : noStore;
     return new Response(null, { status: 405, headers: { ...headers, Allow: method } });
   }
   try {
-    if (path === authorizePath) return await authorize(url, env.DB, config);
-    if (path === startPath) return await authorizeStart(request, config);
+    if (path === authorizePath) return await authorize(request, url, env.DB, config);
+    if (decision) return await authorizeDecision(request, env.DB, config, path === cancelPath);
     if (path === tokenPath) return await token(request, env, config);
     if (path === registerPath) return await register(request, env.DB);
     if (path === serverPath) return json({
@@ -470,6 +472,6 @@ export async function oauth(request: Request, env: Env, url: URL) {
       scopes_supported: [readScope], bearer_methods_supported: ["header"],
     });
   } catch {
-    return get || path === startPath ? browserError(500) : json({ error: "server_error" }, 500);
+    return get || decision ? browserError(500) : json({ error: "server_error" }, 500);
   }
 }

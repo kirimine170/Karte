@@ -3,7 +3,7 @@ import {
   bodyLimit, handleLimit, queryLimit, registerHandle, titleLimit, validateHandle, type PersonalNote,
 } from "../personal";
 import { bodyBytes } from "../shared";
-import { escape, formError, invalidField, missingPage, page, printPath, redirect, response, tokyoTime, type PageContext } from "./layout";
+import { escape, formError, invalidField, listBack, missingPage, page, printPath, redirect, response, tokyoTime, type PageContext } from "./layout";
 
 export const onboardingPath = "/assets/onboarding.js";
 export const onboardingScript = `
@@ -115,16 +115,19 @@ export async function personalWorkspace(request: Request, db: D1Database, handle
       next = url.pathname + (remaining.length ? "?" + remaining.join("&") : "");
     }
     const banner = notice ? `<p class="save-notice" role="status">${notices[notice]}</p>` : "";
-    return page(title + " | Karte", `<div class="workspace">
-<aside class="sidebar" aria-labelledby="list-title">
+    return page(title + " | Karte", `<main class="workspace ${subpath ? "has-detail" : "list-only"}">
+<section class="sidebar" aria-labelledby="list-title">
 ${notice === "deleted" ? banner : ""}
+${subpath ? "" : '<h1 class="list-heading">自分の Karte</h1>'}
 <form action="${home}" method="get" role="search"><label for="q">検索する言葉</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <p><a class="button ${subpath === "new" ? "secondary" : "primary"}" href="${home}/new">新しいノート</a></p>
 <div class="search-summary"><h2 id="list-title">${query ? `検索結果 ${notes.length} 件` : "最近のノート"}</h2>
 ${query ? `<a href="${home}">検索をクリア</a>` : ""}</div>
-<div class="list">${items ? `<ul class="documents">${items}</ul>` : `<p>${empty}</p>`}</div></aside>
-<main class="preview"><div class="paper">${notice === "saved" ? banner : ""}<h1>${escape(title)}</h1>${content}</div></main></div>`,
+<div class="list">${items ? `<ul class="documents">${items}</ul>` : `<p>${empty}</p>`}</div></section>
+<div class="preview"><div class="paper">
+${subpath ? listBack(home, query, "ノート一覧へ戻る") : ""}${notice === "saved" ? banner : ""}<h1>${escape(title)}</h1>
+${content}</div></div></main>`,
       context, { status, section: "personal", script, next });
   };
 

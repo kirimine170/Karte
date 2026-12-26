@@ -5,10 +5,10 @@ import { levels, webScope } from "../policy";
 const maxRows = 500;
 const maxColumns = 50;
 const maxImports = 12;
-const missing = "CSV が見つからないか、表示できません。";
-const invalid = "CSV の形式を確認してください。";
-const tooLarge = "CSV のサイズが大きすぎます。";
-const tooMany = "CSV の行や列が多すぎます。";
+const missing = "CSV が見つからないか，表示できません．";
+const invalid = "CSV の形式を確認してください．";
+const tooLarge = "CSV のサイズが大きすぎます．";
+const tooMany = "CSV の行や列が多すぎます．";
 
 type CsvImport = { path: string; select?: string };
 interface Note { body: string; relative_path: string; sensitivity: string }
@@ -65,7 +65,7 @@ function table(body: string, select: string | undefined, escape: (value: string)
   const [head, ...data] = rows;
   const indexes = select?.trim() ? select.split(",").map(name => head.indexOf(name.trim())).filter(index => index >= 0)
     : head.map((_, index) => index);
-  if (!indexes.length) return "指定された列が CSV にありません。";
+  if (!indexes.length) return "指定された列が CSV にありません．";
   if (indexes.length > maxColumns) return tooMany;
   const row = (values: string[], tag: "th" | "td") =>
     "<tr>" + indexes.map(index => `<${tag}>${escape(values[index])}</${tag}>`).join("") + "</tr>";
@@ -148,7 +148,7 @@ export async function renderNote(markdown: MarkdownIt, db: D1Database, root: str
       if (children.length && isBreak(children.at(-1)!)) children.pop();
       paragraph();
       const block = Object.assign(token, { type: "csv_block", block: true,
-        content: "<p>1つの文書に表示できる CSV は 12 件までです。</p>\n" });
+        content: "<p>1つの文書に表示できる CSV は 12 件までです．</p>\n" });
       output.push(block);
       if (requests.length < maxImports) {
         requests.push(load(token.meta as CsvImport).catch(() => missing).then(html => {
