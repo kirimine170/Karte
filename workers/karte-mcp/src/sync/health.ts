@@ -54,9 +54,9 @@ export async function syncNotice(db: D1Database) {
     .first<{ failures: number; last_error: string | null; lastSuccessAt: string | null; reason: unknown }>();
   if (!state) return;
   if (state.failures > 0 && (state.reason === "relogin" || (state.last_error && oldRelogin.has(state.last_error)))) {
-    return { code: "sync_relogin", message: "Google の許可が切れました。運用者に連絡してください。" };
+    return { code: "sync_relogin", message: "Google の許可が切れました．運用者に連絡してください．" };
   }
   if (state.failures > 0 || (state.lastSuccessAt && Date.now() - Date.parse(state.lastSuccessAt) >= staleAfter)) {
-    return { code: "sync_stale", message: "Drive との同期が止まっています。表示が古いかもしれません。" };
+    return { code: "sync_stale", message: "Drive との同期が止まっています．表示が古いかもしれません．" };
   }
 }

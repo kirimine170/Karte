@@ -1,4 +1,5 @@
 import { base64url, createRemoteJWKSet, jwtVerify } from "jose";
+import { webQueryLimit } from "../documents";
 import { decode, encode, object, type Env } from "../shared";
 
 export const sessionCookie = "__Host-karte_session";
@@ -6,6 +7,15 @@ export const loginCookie = "__Host-karte_login";
 export const mcpCookie = "__Host-karte_mcp";
 const loginAge = 600;
 const sessionAge = 8 * 60 * 60;
+const nextLimit = 512;
+const docNextLimit = 8192;
+// Leave room in the 4 KiB cookie for base64, login claims, signature and attributes.
+const nextCookieBytes = 2700;
+const nextOrigin = "https://karte.invalid";
+const unsafeChar = /[\\\u0000-\u001f\u007f-\u009f]/u;
+const encodedControl = /%(?:25)*(?:[01][0-9a-f]|7f|c2%(?:25)*(?:8|9)[0-9a-f])/i;
+const encodedSlash = /%(?:25)*2f/i;
+const encodedBackslash = /%(?:25)*5c/i;
 const googleKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
 export const seconds = () => Math.floor(Date.now() / 1000);
 export const random = () => base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
@@ -103,17 +113,53 @@ export function isSameOrigin(request: Request, origin: string) {
     ((source === null || source === "null") && request.headers.get("Sec-Fetch-Site") === "same-origin");
 }
 
-export function safeNext(value: unknown, limit = 512) {
+function slashDocId(path: string) {
+  const segment = /^\/doc\/([^/]+)$/.exec(path)?.[1];
+  if (!segment) return false;
+  try {
+    const id = decodeURIComponent(segment);
+    // The entire segment must be one ID encoded by the document link.
+    const normalized = segment.replace(/%[0-9a-f]{2}/gi, match => match.toUpperCase());
+    return id.includes("/") && encodeURIComponent(id) === normalized &&
+      !unsafeChar.test(id) && !encodedControl.test(id) && !encodedSlash.test(id) && !encodedBackslash.test(id) &&
+      id.split("/").every(part => part && !/^(?:\.|%(?:25)*2e){1,2}$/i.test(part));
+  } catch {
+    return false;
+  }
+}
+
+export function safeNext(value: unknown, limit = nextLimit) {
   if (typeof value !== "string" || value.length > limit || !value.startsWith("/") ||
-      value.startsWith("//") || /[\\\u0000-\u001f\u007f-\u009f]/u.test(value)) return;
-  const target = new URL(value, "https://karte.invalid");
+      value.startsWith("//") || unsafeChar.test(value) || encodedControl.test(value)) return;
+  const target = new URL(value, nextOrigin);
   const path = target.pathname;
-  if (target.origin !== "https://karte.invalid" || /%(?:25)*(?:2f|5c)/i.test(path) ||
-      /%(?:25)*(?:[01][0-9a-f]|7f|c2%(?:25)*(?:8|9)[0-9a-f])/i.test(value)) return;
+  if (target.origin !== nextOrigin || encodedBackslash.test(path) ||
+      (encodedSlash.test(path) && (!value.startsWith("/doc/") || !slashDocId(path)))) return;
   if (path !== "/" && !["/admin", "/guide", "/connect", "/onboarding", "/register"].includes(path) &&
       !path.startsWith("/doc/") && !path.startsWith("/@")) return;
   const next = path + target.search + target.hash;
   if (next.length <= limit) return next;
+}
+
+export function loginNext(value: unknown) {
+  const short = safeNext(value);
+  if (short) return { target: short, stored: short };
+  const target = safeNext(value, docNextLimit);
+  if (!target?.startsWith("/doc/")) return;
+  const query = new URL(target, nextOrigin).searchParams.get("q");
+  if (!query || query.length > webQueryLimit) return;
+
+  const fits = (next: string) => encode(JSON.stringify(next)).length <= nextCookieBytes;
+  if (fits(target)) return { target, stored: target };
+  // Store Unicode as UTF-8 in the cookie. URL serializes it again when we return.
+  const stored = target.replace(/(?:%[89a-f][0-9a-f])+/gi, bytes => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      return bytes;
+    }
+  });
+  if (fits(stored)) return { target, stored };
 }
 
 export async function login(config: Config, pending?: object, next?: string | null) {
@@ -127,7 +173,9 @@ export async function login(config: Config, pending?: object, next?: string | nu
     state, nonce, code_challenge: base64url.encode(new Uint8Array(challenge)), code_challenge_method: "S256",
   }).toString();
   if (pending) authorize.searchParams.set("prompt", "select_account consent");
-  const value = await seal(config, pending ? "mcp" : "login", { pending, next: pending ? undefined : safeNext(next), state, nonce, verifier, exp: seconds() + loginAge });
+  const value = await seal(config, pending ? "mcp" : "login", {
+    pending, next: pending ? undefined : loginNext(next)?.stored, state, nonce, verifier, exp: seconds() + loginAge,
+  });
   return { location: authorize.href, cookie: cookie(pending ? mcpCookie : loginCookie, value, loginAge) };
 }
 
@@ -168,5 +216,5 @@ export async function callback(request: Request, url: URL, config: WebConfig) {
   if (!shared && !config.openSignup && !config.personal.has(email)) return;
   // The signature records whether Google verified the domain. The payload stays the same.
   const value = await seal(config, hosted ? "domain" : "email", { email, exp: seconds() + sessionAge });
-  return { email, shared, next: safeNext(pending?.next), cookie: cookie(sessionCookie, value, sessionAge) };
+  return { email, shared, next: loginNext(pending?.next)?.target, cookie: cookie(sessionCookie, value, sessionAge) };
 }

@@ -1,7 +1,9 @@
 import MarkdownIt from "markdown-it";
 import { personalPath } from "../personal";
+import { cookieValue } from "./auth";
 
 export const escape = MarkdownIt().utils.escapeHtml;
+export const stylePath = "/assets/app.css";
 export const guidePath = "/assets/guide.js";
 export const printPath = "/assets/print.js";
 export const printScript = `document.getElementById("print").addEventListener("click", () => window.print());`;
@@ -19,7 +21,8 @@ export const themeScript = `
   select.addEventListener("change", async () => {
     const theme = select.value;
     const current = ++change;
-    document.documentElement.dataset.theme = theme;
+    if (theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
     status.textContent = "";
     try {
       // Save before navigation. The response only confirms that the cookie reached the Worker.
@@ -38,22 +41,23 @@ export const themeScript = `
 }
 `;
 const security = {
-  "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
   "Cache-Control": "private, no-store",
 };
 
-export function response(body: string | null, status: number, headers: HeadersInit = {}, script?: string) {
+export function response(body: string | null, status: number, headers: HeadersInit = {}, script?: string,
+  formTargets: string[] = []) {
   const result = new Headers(headers);
   for (const [name, value] of Object.entries(security)) {
     if (name !== "Referrer-Policy" || !result.has(name)) result.set(name, value);
   }
-  if (script) {
-    const images = script === guidePath ? "; img-src 'self'" : "";
-    result.set("Content-Security-Policy", security["Content-Security-Policy"] + "; script-src 'self'; connect-src 'self'" + images);
-  }
+  const formAction = ["'self'", ...formTargets].join(" ");
+  let policy = `default-src 'none'; style-src 'self'; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`;
+  if (script) policy += "; script-src 'self'; connect-src 'self'";
+  if (script === guidePath) policy += "; img-src 'self'";
+  result.set("Content-Security-Policy", policy);
   return new Response(body, { status, headers: result });
 }
 
@@ -63,11 +67,15 @@ export function redirect(location: string, cookies: string[] = [], status = 302)
   return response(null, status, headers);
 }
 
-const themes = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
+const themes = { system: "端末の設定", light: "明るい", dark: "暗い", hc: "コントラスト強" };
 export type Theme = keyof typeof themes;
 
-export function validTheme(value: string | null | undefined): Theme {
-  return value === "dark" || value === "hc" ? value : "light";
+export function validTheme(value: string | null | undefined): Theme | undefined {
+  if (value === "system" || value === "light" || value === "dark" || value === "hc") return value;
+}
+
+export function requestTheme(request: Request): Theme {
+  return validTheme(cookieValue(request, themeChoice)) ?? validTheme(cookieValue(request, themeCookie)) ?? "system";
 }
 
 function hidden(name: string, value: string) {
@@ -80,7 +88,10 @@ export type PageContext = {
   theme: Theme;
   viewer?: { handle?: string; shared: boolean; admin: boolean };
 };
-type PageOptions = { status?: number; headers?: HeadersInit; section?: Section; script?: string; next?: string };
+type PageOptions = {
+  status?: number; headers?: HeadersInit; section?: Section; script?: string; next?: string;
+  plainHeader?: boolean; formTargets?: string[];
+};
 
 function header({ theme, viewer }: PageContext, next: string, section?: Section) {
   const link = (key: Section, href: string, label: string) =>
@@ -109,16 +120,24 @@ ${viewer ? '<form action="/auth/logout" method="post"><button class="button seco
 }
 
 export function page(title: string, body: string, context: PageContext,
-  { status = 200, headers, section, script, next = context.url.pathname + context.url.search }: PageOptions = {}) {
+  { status = 200, headers, section, script, next = context.url.pathname + context.url.search,
+    plainHeader = false, formTargets }: PageOptions = {}) {
   const result = new Headers(headers);
   result.set("Content-Type", "text/html; charset=utf-8");
   if (!result.has("Referrer-Policy")) result.set("Referrer-Policy", "same-origin");
+  const theme = context.theme === "system" ? "" : ` data-theme="${context.theme}"`;
+  const scripts = plainHeader ? [] : [themePath, ...(script ? [script] : [])];
   return response(`<!doctype html>
-<html lang="ja" data-theme="${context.theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title><link rel="stylesheet" href="/assets/app.css">
-<script src="${themePath}" defer></script>${script ? `<script src="${script}" defer></script>` : ""}</head>
-<body>${header(context, next, section)}
-${body}</body></html>`, status, result, script ?? themePath);
+<html lang="ja"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escape(title)}</title><link rel="stylesheet" href="${stylePath}">
+${scripts.map(path => `<script src="${path}" defer></script>`).join("")}</head>
+<body>${plainHeader ? '<header class="topbar"><div class="brand">Karte</div></header>' : header(context, next, section)}
+${body}</body></html>`, status, result, scripts.at(-1), formTargets);
+}
+
+export function listBack(path: string, query: string, label: string) {
+  const href = query ? path + "?" + new URLSearchParams({ q: query }) : path;
+  return `<div class="actions list-back"><a class="button secondary" href="${escape(href)}">${label}</a></div>`;
 }
 
 export function message(title: string, body: string, context: PageContext, status: number, headers?: HeadersInit) {

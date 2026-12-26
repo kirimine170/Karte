@@ -1,7 +1,7 @@
 import { activeKeys, findKey, issueKey, keyLimit, revokeKey } from "../personal-keys";
 import { personalPath } from "../personal";
 import { cookie, cookieValue } from "./auth";
-import { copy, grokCopyLabel } from "./guide";
+import { copy, grokCopyLabel, issueKeyLabel, rawCopyLabel } from "./guide";
 import { escape, formError, guidePath, invalidField, missingPage, page, redirect, response, tokyoTime, type PageContext } from "./layout";
 import { readFormInput } from "./personal";
 
@@ -44,7 +44,7 @@ function issuedKey(key: string, app?: KeyApp) {
   const grok = `<button type="button" class="button ${preferGrok ? "primary" : "secondary"}" data-copy="ai-key" data-grok
 data-copy-status="Bearer 付きの値をコピーしました．" hidden>${grokCopyLabel}</button>`;
   const raw = `<button type="button" class="button ${preferGrok ? "secondary" : "primary"}" data-copy="ai-key"
-data-copy-status="キー本体をコピーしました（Bearer なし）．" hidden>キー本体のみコピー（Muse / Codex など）</button>`;
+data-copy-status="キー本体をコピーしました（Bearer なし）．" hidden>${rawCopyLabel}</button>`;
   return `<section class="paper"><h2>AI 接続キーを発行しました</h2>
 <p>キー全体を表示するのはこの画面だけです．今すぐコピーしてください．</p>
 <div class="copy key-copy">
@@ -76,8 +76,8 @@ ${formError(issueError, error)}
 <label for="key-app">使う AI</label><select id="key-app" name="ai" required${invalidField(issueError, field === "ai" || field === "both")}>
 <option value=""${selected === undefined ? " selected" : ""} disabled>選んでください</option>
 ${keyApps.map(([value, name]) => `<option value="${value}"${value === selected ? " selected" : ""}>${name}</option>`).join("\n")}</select>
-<label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="Grok Bot / Muse"${invalidField(issueError, field === "label" || field === "both")}>
-<div><button class="button primary">AI 接続キーを発行する</button></div></form>`;
+<label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="例：Grok Bot / Muse / Codex"${invalidField(issueError, field === "label" || field === "both")}>
+<div><button class="button primary">${issueKeyLabel}</button></div></form>`;
     const notice = revoked === undefined ? "" : `<p class="save-notice" role="status">「${escape(revoked)}」を無効にしました．</p>`;
     return page("AI 接続キー | Karte", `<main class="guide">${key ? issuedKey(key, app) : ""}
 <section class="paper"><h1>AI 接続キー</h1>
@@ -130,7 +130,7 @@ ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません�
     if (label.length > labelLimit) return render(400, { error: "名前は80文字までです．", field: "label", app });
     const key = await issueKey(db, handle, user.email, user.hosted, label || "名前なし");
     return key ? render(200, { key, app })
-      : render(409, { error: "使えるキーは5個までです．使わないキーを無効にしてから発行してください．", app });
+      : render(409, { error: `使えるキーは ${keyLimit} 個までです．使わないキーを無効にしてから発行してください．`, app });
   }
   if (action === "revoke") {
     const id = form.get("id");

@@ -1,9 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { sha256, type Env } from "../src/shared";
 import { validateHandle } from "../src/personal";
+import { keyLimit } from "../src/personal-keys";
 import { assertSecurity, complete, db, email, env, getCookie, origin, request } from "./web-fixtures";
 
-const setupNotice = "ID を登録したら，個人 Karte の「接続ガイド」を開くと，自分の URL が入った案内を見られます．";
+const setupNotice = "ID を登録すると，ここに自分の接続先 URL が表示されます．";
 const other = "other@example.test";
 const personal = { ...env, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: ` ${email.toUpperCase()} , ${other} ` };
 const sharedEmail = { ...env, WEB_ALLOWED_DOMAINS: "", WEB_ALLOWED_EMAILS: email };
@@ -55,17 +56,20 @@ test("serves the public guide without any document data", async () => {
     expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
     expect(response.headers.get("Content-Security-Policy")).toContain("img-src 'self'");
     const html = await response.text();
-    for (const item of ["ChatGPT", "Claude", "Grok Bot", "Muse", origin + "/@あなたのID/mcp",
+    for (const item of ["ChatGPT", "Claude", "Grok Bot", "Muse",
       'href="/auth/login">Google でログインしてはじめる',
-      "まず Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．",
-      setupNotice,
+      "Google でログインして " + setupNotice,
       "① 接続先を確認する", "② AI の設定画面でつなぐ", "③ 接続テストをする", "コピー",
       '<script src="/assets/guide.js" defer></script>']) expect(html).toContain(item);
     expect(html).not.toContain(origin + "/mcp");
     expect(html).not.toContain("claude-tools.webp");
+    expect(html).not.toContain("①に表示される自分の URL を使ってください．");
+    for (const ai of ["chatgpt", "claude", "grok", "muse"]) {
+      expect(html).toContain(`data-ai="${ai}" href="/guide?ai=${ai}"`);
+    }
     expect(html).not.toMatch(/(?:id|data-copy)="(?:mcp-url|muse-prompt)"/);
     expect(html).not.toContain("共有 Karte の資料を使えます");
-    expect(html).not.toMatch(/OAuth|Bearer|トークン|SharedDocSecret|PersonalDocSecret|my-notes/i);
+    expect(html).not.toMatch(/OAuth|トークン|SharedDocSecret|PersonalDocSecret|my-notes/i);
   }
   for (const ai of ["chatgpt", "claude", "grok", "muse"]) {
     const html = await (await request("/guide?ai=" + ai)).text();
@@ -77,6 +81,7 @@ test("serves the public guide without any document data", async () => {
     if (ai === "muse") {
       expect(panel).toContain("Google でログインして ID を登録すると，自分の URL が入った依頼文が表示されます．");
     }
+    if (ai === "chatgpt" || ai === "claude") expect(panel).toContain("許可して Google でログイン");
   }
   const script = await request("/assets/guide.js", undefined, personal);
   expect(script.status).toBe(200);
@@ -91,10 +96,62 @@ test("serves the public guide without any document data", async () => {
   assertSecurity(wrongHost);
 });
 
+test("guides every AI tab using the reader's ID registration status", async () => {
+  const reader = browser((await complete({}, personal)).cookie);
+  const tabs = ["chatgpt", "claude", "grok", "muse"] as const;
+  const endpoint = origin + "/@my-notes/mcp";
+  for (const state of ["visitor", "unregistered", "registered"] as const) {
+    if (state === "registered") {
+      expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
+    }
+    for (const ai of tabs) {
+      const path = "/guide?ai=" + ai;
+      const response = state === "visitor" ? await request(path, undefined, personal) : await reader.get(path);
+      const html = await response.text();
+      expect(html).toContain(`data-ai="${ai}" href="/guide?ai=${ai}" aria-current="true"`);
+      const panel = html.split(`id="ai-${ai}">`)[1].split(/<div id="ai-|<h3>/)[0];
+      if (state === "registered") {
+        expect(html).toContain(`id="mcp-url" rows="2" readonly>${endpoint}</textarea>`);
+        const existing = {
+          chatgpt: "①でコピーした URL",
+          claude: "「Server URL」に①の URL を貼り付け",
+          grok: "「Server URL」に①の URL を貼り付け",
+          muse: "下の依頼文には①の URL が入っています．",
+        };
+        expect(panel).toContain(existing[ai]);
+        if (ai === "muse") expect(panel).toContain(endpoint);
+      } else {
+        const register = state === "visitor" ? "Google でログインして ID を登録" : "ID を登録";
+        const afterRegister = {
+          chatgpt: "したら，①に表示される自分の URL を使います．",
+          claude: "したら，①に表示される自分の URL を「Server URL」に貼り付け",
+          grok: "したら，①に表示される自分の URL を「Server URL」に貼り付け",
+          muse: "すると，自分の URL が入った依頼文が表示されます．",
+        };
+        expect(panel).toMatch(new RegExp(`[>．]${register}${afterRegister[ai]}`));
+        expect(html).not.toContain('id="mcp-url"');
+        expect(panel).not.toMatch(/①でコピーした URL|「Server URL」に①の URL|下の依頼文には①の URL/);
+      }
+    }
+  }
+});
+
+test("shows how to issue and copy a key in the Grok Bot and Muse guides", async () => {
+  for (const [ai, name, button] of [
+    ["grok", "Grok Bot", "Grok Bot 用にコピー（HTTP headers 形式）"],
+    ["muse", "Muse", "キー本体のみコピー（Muse / Codex など）"],
+  ]) {
+    const html = await (await request("/guide?ai=" + ai)).text();
+    const panel = html.split(`id="ai-${ai}">`)[1].split(/<div id="ai-|<h3>/)[0];
+    expect(panel).toContain(`個人 Karte の「AI 接続キー」を開き，「使う AI」で「${name}」を選んで「AI 接続キーを発行する」を押します．発行直後の画面で「${button}」を押し`);
+    if (ai === "grok") expect(panel).toContain("「AI 接続キー（Bearer なし）」欄からキーをコピー");
+  }
+});
+
 test("serves only local guide screenshots through the same web host checks", async () => {
   const html = await (await request("/guide")).text();
   const paths = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1]);
-  expect(new Set(paths).size).toBe(9);
+  expect(new Set(paths).size).toBe(7);
   for (const path of paths) {
     expect(path).toMatch(/^\/assets\/guide\/[a-z-]+\.webp$/);
     const asset = await request(path);
@@ -165,8 +222,8 @@ test.each([
   const setupGuide = await reader.get("/guide?ai=muse");
   expect(setupGuide.status).toBe(200);
   const setupHtml = await setupGuide.text();
-  expect(setupHtml).toContain("まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．");
   expect(setupHtml).toContain(setupNotice);
+  expect(setupHtml).not.toContain("①に表示される自分の URL を使ってください．");
   expect(setupHtml).toContain('href="/onboarding">ID を登録する');
   expect(setupHtml).toContain("<p>ID を登録すると，自分の URL が入った依頼文が表示されます．</p>");
   expect(setupHtml).not.toContain(origin + "/mcp");
@@ -218,7 +275,8 @@ test("returns to the requested page after login and rejects unsafe redirects and
   }
   for (const next of ["//evil.test", "/\\evil.test", "https://evil.test", "/\r\nLocation: https://evil.test",
     "/%2fevil.test", "/%255cevil.test", "/@hello%2fhidden", "/@hello%00", "/auth/logout",
-    "/auth/%6cogout", "/guide/../auth/logout", "/" + "x".repeat(512), "/a/..//evil.test"]) {
+    "/auth/%6cogout", "/guide/../auth/logout", "/" + "x".repeat(512), "/a/..//evil.test",
+    "/@hello?q=" + "資".repeat(100)]) {
     expectRedirect((await complete({}, personal, undefined, false, next)).response, "/onboarding");
   }
   expectRedirect((await complete({}, personal, undefined, false, "/onboarding?q=日本語")).response,
@@ -227,7 +285,8 @@ test("returns to the requested page after login and rejects unsafe redirects and
   const reader = browser((await complete({}, personal)).cookie);
   expectRedirect(await reader.get("/"), "/onboarding");
   expectRedirect(await reader.get("/doc/shared"), "/onboarding");
-  expectRedirect(await request("/doc/shared", undefined, personal), "/auth/login");
+  expectRedirect(await request("/doc/shared", undefined, personal), "/auth/login?next=%2Fdoc%2Fshared");
+  expectRedirect(await reader.get("/doc/missing"), "/onboarding");
   expect((await reader.get("/@hello")).status).toBe(404);
 });
 
@@ -291,7 +350,13 @@ test("scopes notes and mutations to their owner", async () => {
   expect(html).toContain('<th class="align-right">Heading</th>');
   expect(html).not.toMatch(/<script>|href="javascript:| style=|Second secret|Shared secret/);
   const search = await (await reader.get("/@first?q=match")).text();
+  expect(search).toContain('class="workspace list-only"');
+  expect(search).toContain('<h1 class="list-heading">自分の Karte</h1>');
   expect(search).toContain("First &lt;note&gt;");
+  const matchedNote = await (await reader.get(doc + "?q=match")).text();
+  expect(matchedNote).toContain('class="workspace has-detail"');
+  expect(matchedNote).not.toContain('class="list-heading"');
+  expect(matchedNote).toContain('href="/@first?q=match">ノート一覧へ戻る</a>');
   expect(search).not.toMatch(/Second secret|Shared secret/);
   expect(await (await reader.get("/@first?q=%25")).text()).toContain("First &lt;note&gt;");
   expect(await (await reader.get("/@first?q=_")).text()).not.toContain("First &lt;note&gt;");
@@ -363,7 +428,7 @@ test("scopes notes and mutations to their owner", async () => {
   expect(await (await reader.get(doc)).text()).toContain("NEW body");
   expectRedirect(await reader.post(doc + "/delete"), "/@first?deleted=1", 303);
   const deleted = await (await reader.get("/@first?deleted=0&deleted=1&q=one%20two&%64eleted=%31&q=again&flag")).text();
-  expect(deleted).toContain('<aside class="sidebar" aria-labelledby="list-title">\n<p class="save-notice" role="status">ノートを削除しました．</p>');
+  expect(deleted).toContain('<section class="sidebar" aria-labelledby="list-title">\n<p class="save-notice" role="status">ノートを削除しました．</p>');
   const deletedNext = "/@first?deleted=0&q=one%20two&q=again&flag";
   expect(deleted).toContain(`name="next" value="${deletedNext.replaceAll("&", "&amp;")}"`);
   expectRedirect(await reader.post("/theme", { next: deletedNext, theme: "dark" }), deletedNext, 303);
@@ -516,6 +581,7 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   const formHtml = await form.text();
   expect(formHtml).toContain(origin + mcpPath);
   expect(formHtml).toContain('data-copy="personal-url"');
+  expect(formHtml).toContain('placeholder="例：Grok Bot / Muse / Codex"');
   expect(formHtml).toContain('<script src="/assets/guide.js" defer></script>');
   expect(formHtml).not.toContain("<details");
   const key = await issuedKey(await reader.post(connect, { action: "issue", label: "<Grok>" }));
@@ -537,7 +603,7 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   for (const response of responses) {
     const html = await response.text();
     if (response.status === 409) {
-      expect(html).toContain("使えるキーは5個までです");
+      expect(html).toContain(`使えるキーは ${keyLimit} 個までです．`);
       expect(selectedApps(html)).toEqual(["codex"]);
       expect(html).not.toContain('id="ai-key"');
       expect(html).not.toContain("<details");
@@ -649,6 +715,7 @@ test("offers an AI choice and puts the corresponding copy button first", async (
   const { reader } = await registered();
   const form = await (await reader.get(connect)).text();
   expect(form).toContain('<label for="key-app">使う AI</label><select id="key-app" name="ai" required>');
+  expect(form).toContain('<button class="button primary">AI 接続キーを発行する</button>');
   expect(selectedApps(form)).toEqual([""]);
   for (const [value, name] of [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]]) {
     expect(form).toContain(`<option value="${value}">${name}</option>`);
@@ -740,8 +807,10 @@ test("protects the connection page and shows personal URLs only to signed-in use
     expect(ownGuide).toContain('data-copy="mcp-url"');
     expect(ownGuide.match(/<textarea id="muse-prompt"[^>]*>([^<]*)<\/textarea>/)?.[1]).toContain(origin + mcpPath);
     expect(ownGuide).toContain('data-copy="muse-prompt"');
-    expect(ownGuide).toContain(`href="${connect}">AI 接続キーを発行・管理する`);
-    expect(ownGuide).not.toMatch(/OAuth|Bearer|トークン|ハッシュ/i);
+    expect(ownGuide).toContain(`href="${connect}">AI 接続キー</a>`);
+    expect(ownGuide).toContain("①に表示される自分の URL を使ってください．");
+    expect(ownGuide).not.toMatch(/OAuth|トークン|ハッシュ/i);
+    expect(ownGuide).not.toContain(key);
     expect(ownGuide).not.toContain(origin + "/mcp");
     expect(ownGuide).toContain("Google ログインだけで自分のノートにつながります");
   }
