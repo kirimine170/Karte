@@ -100,10 +100,10 @@ function header({ theme, viewer }: PageContext, next: string, section?: Section)
   return `<header class="topbar"><nav aria-label="上のメニュー">
 <a class="brand" href="/">Karte</a>
 <div class="nav-links">
-${viewer ? link("personal", home, viewer.handle ? "個人 Karte" : "個人 ID を登録") : ""}
+${viewer ? link("personal", home, viewer.handle ? "Karte Personal" : "個人 ID を登録") : ""}
 ${viewer?.handle ? link("keys", home + "/connect", "AI 接続キー") : ""}
 ${link("guide", "/guide", "接続ガイド")}
-${viewer?.shared ? link("shared", "/", "共有 Karte") : ""}
+${viewer?.shared ? link("shared", "/", "Karte Team") : ""}
 ${viewer?.admin ? link("admin", "/admin", "管理") : ""}
 </div>
 <div class="controls">
@@ -147,8 +147,9 @@ export function message(title: string, body: string, context: PageContext, statu
 }
 
 export function missingPage(context: PageContext) {
+  const handle = context.viewer?.handle;
   return message("ページが見つかりません | Karte", `<h1>ページが見つかりません</h1>
-<div class="actions"><a class="button primary" href="${escape(personalPath(context.viewer?.handle))}">自分の Karte</a>
+<div class="actions"><a class="button primary" href="${escape(personalPath(handle))}">${handle ? "Karte Personal を開く" : "個人 ID を登録"}</a>
 <a class="button secondary" href="/guide">接続ガイド</a>
 <a class="button secondary" href="/">トップ</a></div>`, context, 404);
 }

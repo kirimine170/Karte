@@ -28,7 +28,7 @@ export async function revokeConfirmation(db: D1Database, handle: string, encoded
   if (!key || key.revoked_at !== null) return missingPage(context);
 
   const path = personalPath(handle) + "/connect";
-  return page("AI 接続キーを無効にする | Karte", `<main class="message">
+  return page("AI 接続キーを無効にする | Karte Personal", `<main class="message">
 <h1>AI 接続キーを無効にしますか？</h1>
 <p>「${escape(key.label)}」 <code>${escape(key.token_prefix)}…</code></p>
 <p>無効にしたキーでは接続できません．</p>
@@ -79,7 +79,7 @@ ${keyApps.map(([value, name]) => `<option value="${value}"${value === selected ?
 <label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="例：Grok Bot / Muse / Codex"${invalidField(issueError, field === "label" || field === "both")}>
 <div><button class="button primary">${issueKeyLabel}</button></div></form>`;
     const notice = revoked === undefined ? "" : `<p class="save-notice" role="status">「${escape(revoked)}」を無効にしました．</p>`;
-    return page("AI 接続キー | Karte", `<main class="guide">${key ? issuedKey(key, app) : ""}
+    return page("AI 接続キー | Karte Personal", `<main class="guide">${key ? issuedKey(key, app) : ""}
 <section class="paper"><h1>AI 接続キー</h1>
 ${notice}<p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
 ${copy("personal-url", "接続先 URL", context.url.origin + home + "/mcp")}

@@ -76,7 +76,7 @@ test("keeps the shared workspace link while asking a signed-in visitor to regist
   expect(response.status).toBe(200);
   const html = await response.text();
   expect(html).toContain('href="/onboarding">ID を登録する');
-  expect(html).toContain('href="/">共有 Karte を開く');
+  expect(html).toContain('href="/">Karte Team を開く');
   expect(html).not.toContain(origin + "/mcp");
 });
 
@@ -161,8 +161,8 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(recent.status).toBe(200);
   assertSecurity(recent);
   const home = await recent.text();
-  expect(home).toContain("<title>共有 Karte | Karte</title>");
-  expect(home).toContain('<h1 class="list-heading">共有 Karte</h1>');
+  expect(home).toContain("<title>Karte Team</title>");
+  expect(home).toContain('<h1 class="list-heading">Karte Team</h1>');
   expect(home).toContain("最近の文書");
   expect(home).toContain('href="/doc/public"');
   expect(home).toContain('href="/doc/internal"');
@@ -205,6 +205,7 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
     expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
   }
   expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
+  expect(article).toContain("<title>synthetic-internal | Karte Team</title>");
   expect(article).toContain('class="workspace has-detail"');
   expect(article).not.toContain('class="list-heading"');
   expect(article).toContain('href="/?q=synthetic">文書一覧へ戻る</a>');
@@ -457,7 +458,7 @@ test("defaults to the system theme and honors explicit choices with a form fallb
   expect(unavailable.status).toBe(500);
   const errorHtml = await unavailable.text();
   expect(errorHtml).toContain('data-theme="hc"');
-  expect(errorHtml).toContain('href="/">共有 Karte</a>');
+  expect(errorHtml).toContain('href="/">Karte Team</a>');
   expect(errorHtml).toContain('action="/auth/logout"');
   expect(failed.status).toBe(403);
   for (const [response, theme] of [[failed, "dark"], [logout, "hc"]] as const) {
@@ -656,12 +657,14 @@ async function confirmation(params: Record<string, string>, config = oauthEnv) {
   expect(html).toContain(`<h1>${clientName} からの接続を許可しますか？</h1>`);
   if (params.resource?.startsWith(origin + "/@")) {
     const handle = new URL(params.resource).pathname.split("/")[1];
-    expect(html).toContain(`${clientName} に，自分の Karte（${handle}）のノートを読んだり書いたりすることを許可します`);
+    expect(html).toContain("<title>Karte Personal への接続</title>");
+    expect(html).toContain(`${clientName} に，Karte Personal（${handle}）のノートを読んだり書いたりすることを許可します．`);
   } else {
-    expect(html).toContain(`${clientName} に Karte の読み取り`);
-    expect(html).toContain(params.scope?.includes("karte.write")
-      ? "この Google アカウントに割り当てられたメンバーとして日報・メモを書く"
-      : "読み取りを許可します");
+    expect(html).toContain("<title>Karte Team への接続</title>");
+    const permission = params.scope?.includes("karte.write")
+      ? "Karte Team の文書を読むことと，この Google アカウントに割り当てられたメンバーとして日報・メモを書くこと"
+      : "Karte Team の文書を読むこと";
+    expect(html).toContain(`<p>${clientName} に，${permission}を許可します．</p>`);
   }
   expect(html).toContain(`ログイン後は ${clientName} に戻ります．`);
   expect(html).toContain(`method="post" action="${startPath}"`);

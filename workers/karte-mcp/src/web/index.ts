@@ -75,7 +75,7 @@ async function workspace(env: Env, actor: string, context: PageContext) {
   if (query) await audit(env.AUDIT, actor, "search", status, results.length, null);
 
   let id: string | undefined;
-  let title = "共有 Karte";
+  let title = "Karte Team";
   let preview = "<p>一覧から文書を選ぶか，検索してください．</p>";
   let printable = false;
   if (url.pathname !== "/") {
@@ -110,9 +110,9 @@ async function workspace(env: Env, actor: string, context: PageContext) {
   const capped = results.length === limit ? `<p class="search-limit">上位 ${limit} 件を表示しています．</p>` : "";
   const notice = await syncNotice(env.DB).catch(() => undefined);
   const banner = notice ? `<p class="sync-notice" role="status">${escape(notice.message)}</p>` : "";
-  return page(`${title} | Karte`, `${banner}<main class="workspace ${printable ? "has-detail" : "list-only"}">
+  return page(printable ? `${title} | Karte Team` : title, `${banner}<main class="workspace ${printable ? "has-detail" : "list-only"}">
 <section class="sidebar" aria-labelledby="list-title">
-${printable ? "" : '<h1 class="list-heading">共有 Karte</h1>'}
+${printable ? "" : '<h1 class="list-heading">Karte Team</h1>'}
 <form action="/" method="get" role="search"><label for="q">検索する言葉</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="${webQueryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <div class="search-summary"><h2 id="list-title">${query ? `検索結果 ${results.length} 件` : "最近の文書"}</h2>

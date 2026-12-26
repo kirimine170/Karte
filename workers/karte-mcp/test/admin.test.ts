@@ -33,6 +33,7 @@ async function expectHidden(cookie = "", settings: Env = config) {
     expect(html).toBe(await unknown.text());
     if (method === "GET" && settings.BETA_HOST !== "other.example.test") {
       expect(html).toContain("<h1>ページが見つかりません</h1>");
+      if (!cookie) expect(html).toContain('class="button primary" href="/onboarding">個人 ID を登録</a>');
       expect(html).toContain('href="/guide">接続ガイド');
       expect(html).not.toMatch(adminLink);
     }
@@ -130,11 +131,11 @@ test("shows only counts and metadata to the owner and filters literal search ter
     expect(html).not.toContain(secret);
   }
   const menu = [
-    ["/@owner", "個人 Karte"], ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"],
-    ["/", "共有 Karte"], ["/admin", "管理"],
+    ["/@owner", "Karte Personal"], ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"],
+    ["/", "Karte Team"], ["/admin", "管理"],
   ];
   for (const [path, current] of [
-    ["/", "共有 Karte"], ["/doc/shared", "共有 Karte"], ["/@owner", "個人 Karte"], ["/@owner/new", "個人 Karte"],
+    ["/", "Karte Team"], ["/doc/shared", "Karte Team"], ["/@owner", "Karte Personal"], ["/@owner/new", "Karte Personal"],
     ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"], ["/connect", "接続ガイド"], ["/admin", "管理"],
   ]) {
     const html = await (await browse(cookie, path)).text();
