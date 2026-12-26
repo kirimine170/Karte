@@ -1,6 +1,7 @@
 import { Budget } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { mcp } from "./mcp";
+import { personalMcp } from "./personal-mcp";
 import { oauth, oauthCallback } from "./oauth";
 import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
@@ -21,6 +22,12 @@ export default {
       const headers = { "Cache-Control": "no-store" };
       const health = await syncHealth(env.DB);
       return Response.json(health, { headers, status: health.ok ? 200 : 503 });
+    }
+    const personalEndpoint = /^\/@([^/]+)\/mcp$/.exec(url.pathname);
+    if (personalEndpoint) {
+      if (!env.WEB_HOST || url.origin !== `https://${env.WEB_HOST}` ||
+          (request.headers.get("Host") ?? url.host).toLowerCase() !== env.WEB_HOST) return webResponse(null, 404);
+      return personalMcp(request, env, personalEndpoint[1]);
     }
     const response = await oauth(request, env, url);
     if (response) return response;

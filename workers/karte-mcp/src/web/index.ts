@@ -11,6 +11,7 @@ import { escape, guideLink, guidePath, message, page, personalLink, printPath, p
   validTheme, type Theme } from "./layout";
 import { guide, guideScript } from "./guide";
 import { onboarding, personalWorkspace, readForm } from "./personal";
+import { personalConnect } from "./personal-connect";
 import { css } from "./style";
 
 const markdown = new MarkdownIt({ html: false });
@@ -181,7 +182,9 @@ export async function web(request: Request, env: Env, url: URL) {
     const navigation = guideLink + (user.shared ? '<a href="/">共有 Karte</a>' : "");
     if (path === "/onboarding") return await onboarding(request, env.DB, url, user.email, handle, theme, navigation);
     if (match && handle) {
-      return await personalWorkspace(request, env.DB, url, handle, match[2] ?? "", theme, navigation, body => markdown.render(body));
+      if (match[2] === "connect") return await personalConnect(request, env.DB, url, handle, user, theme, navigation);
+      const links = navigation + `<a href="${personalPath(handle)}/connect">AI 接続キー</a>`;
+      return await personalWorkspace(request, env.DB, url, handle, match[2] ?? "", theme, links, body => markdown.render(body));
     }
     return await workspace(env, "web:" + user.email, url, theme, handle);
   } catch {
