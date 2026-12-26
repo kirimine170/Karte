@@ -104,7 +104,7 @@ export function safeNext(value: unknown, limit = 512) {
   const path = target.pathname;
   if (target.origin !== "https://karte.invalid" || /%(?:25)*(?:2f|5c)/i.test(path) ||
       /%(?:25)*(?:[01][0-9a-f]|7f|c2%(?:25)*(?:8|9)[0-9a-f])/i.test(value)) return;
-  if (path !== "/" && !["/guide", "/connect", "/onboarding", "/register"].includes(path) &&
+  if (path !== "/" && !["/admin", "/guide", "/connect", "/onboarding", "/register"].includes(path) &&
       !path.startsWith("/doc/") && !path.startsWith("/@")) return;
   const next = path + target.search + target.hash;
   if (next.length <= limit) return next;

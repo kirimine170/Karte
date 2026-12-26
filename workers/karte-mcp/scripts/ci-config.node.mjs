@@ -18,6 +18,7 @@ const template = `{
   ],
   "vars": {
     "PERSONAL_OPEN_SIGNUP": "on",
+    "ADMIN_EMAILS": "shizuku.kirimine@hacksick.com",
     "DRIVE_ID": "REPLACE_WITH_DRIVE_ID",
     "DRIVE_ROOT_FOLDER_ID": "REPLACE_WITH_M1_TEST_FOLDER_ID"
   }
@@ -52,6 +53,7 @@ test("replaces the D1 and Drive placeholders", (t) => {
   assert.equal(config.vars.MCP_OAUTH, "off");
   assert.equal(config.vars.MCP_OAUTH_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(config.vars.ADMIN_EMAILS, "shizuku.kirimine@hacksick.com");
   assert.equal(config.vars.PERSONAL_OPEN_SIGNUP, "on");
   assert.equal(config.vars.PERSONAL_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_DOMAINS, "");
@@ -110,6 +112,7 @@ test("normalizes the web allowlists", (t) => {
   const { result, output } = generate(t, template, {
     ...ids,
     KARTE_MCP_OAUTH: "on",
+    KARTE_ADMIN_EMAILS: " Admin@Example.COM , owner@example.com, admin@example.com ",
     KARTE_MCP_OAUTH_ALLOWED_EMAILS: " Owner@Example.COM , owner@example.com ",
     KARTE_WEB_ALLOWED_EMAILS: " Reader+Test@Example.COM , writer@example.org, reader+test@example.com ",
     KARTE_WEB_ALLOWED_DOMAINS: " EXAMPLE.COM , example.org ",
@@ -119,12 +122,20 @@ test("normalizes the web allowlists", (t) => {
   const { vars } = JSON.parse(readFileSync(output, "utf8"));
   assert.equal(vars.MCP_OAUTH, "on");
   assert.equal(vars.MCP_OAUTH_ALLOWED_EMAILS, "owner@example.com");
+  assert.equal(vars.ADMIN_EMAILS, "admin@example.com,owner@example.com");
   assert.equal(vars.WEB_ALLOWED_EMAILS, "reader+test@example.com,writer@example.org");
   assert.equal(vars.WEB_ALLOWED_DOMAINS, "example.com,example.org");
   assert.equal(vars.PERSONAL_ALLOWED_EMAILS, "solo@example.com");
 });
 
+test("keeps the template admin list when the override is blank", (t) => {
+  const { result, output } = generate(t, template, { ...ids, KARTE_ADMIN_EMAILS: " " });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(readFileSync(output, "utf8")).vars.ADMIN_EMAILS, "shizuku.kirimine@hacksick.com");
+});
+
 for (const [name, value] of [
+  ["KARTE_ADMIN_EMAILS", "admin@example.com,"],
   ["KARTE_MCP_OAUTH", "true"],
   ["KARTE_MCP_OAUTH_ALLOWED_EMAILS", "@example.com"],
   ["KARTE_WEB_ALLOWED_EMAILS", "@example.com"],

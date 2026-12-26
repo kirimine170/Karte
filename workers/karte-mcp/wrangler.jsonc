@@ -19,6 +19,7 @@
     "MCP_OAUTH_ALLOWED_EMAILS": "",
     "WEB_HOST": "",
     "WEB_ALLOWED_EMAILS": "",
+    "ADMIN_EMAILS": "shizuku.kirimine@hacksick.com",
     "WEB_ALLOWED_DOMAINS": "",
     "PERSONAL_OPEN_SIGNUP": "on",
     "PERSONAL_ALLOWED_EMAILS": ""
