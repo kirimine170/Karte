@@ -51,7 +51,7 @@ a { color: var(--accent); }
 .topbar nav { justify-content: space-between; flex-wrap: wrap; padding: .75rem 1.25rem; gap: .75rem 1rem; }
 .controls { flex-wrap: wrap; gap: .5rem 1rem; }
 .brand { font-size: 1.5rem; font-weight: 750; text-decoration: none; }
-input, select, button {
+input, select, textarea, button {
   font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: .4rem .65rem;
 }
@@ -91,6 +91,18 @@ button:hover { background: var(--bg); }
   background: var(--panel); border: 1px solid var(--line);
   border-radius: 4px; padding: clamp(1rem, 3vw, 2.25rem);
 }
+.guide { width: min(100% - 2rem, 48rem); margin: 2rem auto; display: grid; gap: 1rem; }
+.guide h2 { margin-top: 0; }
+.guide h3 { margin-top: 1.5rem; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; }
+.button { display: inline-block; padding: .35rem .7rem; border: 1px solid var(--accent); border-radius: 6px; text-decoration: none; }
+.button:hover, .button[aria-current="true"] { background: var(--accent-glow); }
+.button[aria-current="true"] { font-weight: bold; }
+.button.primary { background: var(--accent); color: var(--panel); font-weight: bold; }
+.button.primary:hover { text-decoration: underline; }
+.copy + .copy { margin-top: .7rem; }
+.editor { display: grid; gap: .5rem; }
+.editor textarea { width: 100%; resize: vertical; }
 .message { max-width: 42rem; margin: 2rem auto; }
 h1, article :is(h2, h3, h4, h5, h6) { color: var(--ink); line-height: 1.35; }
 h1 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 3vw, 2rem); }
@@ -106,6 +118,9 @@ pre { overflow: auto; background: var(--bg); border: 1px solid var(--line); bord
 :not(pre) > code { background: var(--bg); padding: .1em .25em; }
 blockquote { margin-inline: 0; padding-inline: 1rem; border-left: 3px solid var(--line-strong); }
 table { border-collapse: collapse; }
+.align-left { text-align: left; }
+.align-center { text-align: center; }
+.align-right { text-align: right; }
 td, th { padding: .35rem .65rem; border: 1px solid var(--line); }
 th { background: var(--bg); }
 .csv :is(th, td) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 4rem; }
@@ -131,7 +146,7 @@ th { background: var(--bg); }
     --line-strong: #000;
     --accent: #000;
   }
-  .topbar, .sidebar, .sync-notice, button, input, select { display: none; }
+  .topbar, .sidebar, .sync-notice, .actions, button, input, select { display: none; }
   body, .workspace { display: block; min-height: 0; }
   .preview, .paper { padding: 0; border: 0; }
   article, pre { overflow: visible; }

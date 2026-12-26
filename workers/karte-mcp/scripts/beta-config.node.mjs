@@ -36,8 +36,10 @@ function run(t, team = "alpha", data = inventory(), account = data.accountId) {
 }
 
 test("generates separate Worker, D1, host and Drive configuration for two invited teams", t => {
-  const a = run(t, "alpha");
-  const b = run(t, "bravo");
+  const data = inventory();
+  data.teams.bravo.personalEmails = [" Solo@Example.COM ", "solo@example.com"];
+  const a = run(t, "alpha", data);
+  const b = run(t, "bravo", data);
   for (const [team, result] of [["alpha", a], ["bravo", b]]) {
     assert.equal(result.result.status, 0, result.result.stderr);
     const config = result.output;
@@ -58,6 +60,7 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
   assert.equal(a.output.vars.MCP_OAUTH, "on");
   assert.equal(a.output.vars.MCP_OAUTH_ALLOWED_EMAILS, "reader@example.com");
   assert.equal(b.output.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(b.output.vars.PERSONAL_ALLOWED_EMAILS, "solo@example.com");
   assert.equal(b.output.vars.WEB_ALLOWED_DOMAINS, "");
   assert.equal(b.output.vars.MCP_OAUTH, "off");
   assert.equal(b.output.vars.MCP_OAUTH_ALLOWED_EMAILS, "");

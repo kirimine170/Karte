@@ -18,6 +18,7 @@
     "MCP_OAUTH_ALLOWED_EMAILS": "",
     "WEB_HOST": "",
     "WEB_ALLOWED_EMAILS": "",
-    "WEB_ALLOWED_DOMAINS": ""
+    "WEB_ALLOWED_DOMAINS": "",
+    "PERSONAL_ALLOWED_EMAILS": ""
   }
 }

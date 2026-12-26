@@ -224,3 +224,18 @@ node scripts/beta-config.mjs alpha && \
 ```
 
 生成された `wrangler.beta.jsonc` はGitの管理外です．
+
+## Web の案内と個人ノート
+
+未ログインで `/` を開くと，Karte の紹介と AI の接続手順を表示します．
+`/guide` と `/connect` はログイン後も開けます．接続先は共有の `/mcp` です．
+
+D1 に `0014_personal_workspaces.sql` を適用すると，`/onboarding` で個人 ID を選び，
+`/@<id>` で自分のノートを作成，検索，編集，削除できます．
+`PERSONAL_ALLOWED_EMAILS` には個人ノートだけを許可するメールアドレスをカンマ区切りで指定します．
+本番の自動公開では `KARTE_PERSONAL_ALLOWED_EMAILS` シークレットに指定します．
+ベータ版では対象チームの `personalEmails` にメールアドレスの配列を指定します．
+`WEB_ALLOWED_EMAILS` または確認済みの `WEB_ALLOWED_DOMAINS` で許可された人は，個人と共有の両方を使えます．
+
+次の段階では，個人の接続先 `/@<id>/mcp` と個人の Drive 同期を追加できます．
+どちらも所有者を確認して個人ノートを扱い，共有の `/mcp` と共有の同期は引き続き使えます．

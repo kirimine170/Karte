@@ -18,6 +18,7 @@ export interface Env {
   MCP_OAUTH?: string;
   MCP_OAUTH_ALLOWED_EMAILS?: string;
   WEB_ALLOWED_EMAILS?: string;
+  PERSONAL_ALLOWED_EMAILS?: string;
   WEB_ALLOWED_DOMAINS?: string;
 }
 
