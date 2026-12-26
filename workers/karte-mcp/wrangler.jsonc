@@ -23,6 +23,6 @@
     "WEB_ALLOWED_DOMAINS": "",
     "PERSONAL_OPEN_SIGNUP": "on",
     "PERSONAL_ALLOWED_EMAILS": "",
-    "EPHY_ORIGIN": ""
+    "EPHY_ORIGIN": "https://ephy.hacksick.com"
   }
 }

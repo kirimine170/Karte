@@ -187,6 +187,7 @@ h1 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 3vw, 2rem); }
 .meta dd { margin: 0; }
 .meta time { font-family: var(--font-mono); }
 .ephy-details { display: grid; gap: .4rem; margin: 1rem 0; }
+.ephy-ask { margin: .6rem 0 0; font-size: .9rem; }
 article { margin-top: 1.4rem; padding-top: .75rem; border-top: 1px solid var(--line); overflow-x: auto; }
 pre { overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .8rem; }
 :not(pre) > code { background: var(--bg); padding: .1em .25em; }

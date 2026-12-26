@@ -1,4 +1,4 @@
-import { activeEphyLink, issueEphyLink, revokeEphyLink } from "../ephy-links";
+import { activeEphyLink, ephyAskUrl, ephyOrigin, issueEphyLink, revokeEphyLink } from "../ephy-links";
 import { personalPath } from "../personal";
 import type { Env } from "../shared";
 import { cookie, cookieValue } from "./auth";
@@ -7,15 +7,6 @@ import { escape, formError, guidePath, missingPage, page, redirect, tokyoTime, t
 import { readForm } from "./personal";
 
 const unreadable = "入力を読み取れませんでした．";
-
-function ephyOrigin(value?: string) {
-  if (!value || !/^https:\/\/[^/?#@\\\s\p{Cc}]+\/?$/iu.test(value)) return;
-  try {
-    return new URL(value).origin;
-  } catch {
-    return;
-  }
-}
 
 function emailError(values: string[], email: string) {
   if (values.length > 1) return "ephy のメールアドレスは1つだけ指定してください．";
@@ -49,7 +40,7 @@ ${matches ? "" : "<p>Karte Personal のメールアドレスが変わりまし�
 <div><dt>連携日時（日本時間）</dt><dd>${tokyoTime(link.created_at)}</dd></div>
 <div><dt>最終利用日時（日本時間）</dt><dd>${link.last_used_at ? tokyoTime(link.last_used_at) : "未使用"}</dd></div>
 <div><dt>トークンの先頭</dt><dd><code>${escape(link.token_prefix)}…</code></dd></div></dl>
-<div class="actions">${target ? `<a class="button primary" href="${escape(target)}/" rel="noreferrer">ephy にお願いする</a>` : ""}
+<div class="actions">${target ? `<a class="button primary" href="${escape(ephyAskUrl(target))}" rel="noreferrer">ephy にお願いする</a>` : ""}
 <a class="button danger" href="${path}/unlink">連携を解除する</a></div>`;
     const issued = token ? `<p class="save-notice" role="status">連携トークンを発行しました．</p>
 <p>トークンをコピーして ephy に渡してください．画面を閉じると再表示できません．</p>

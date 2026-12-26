@@ -2,7 +2,8 @@ import {
   personalCreate, personalDelete, personalList, personalPath, personalRead, personalUpdate,
   bodyLimit, handleLimit, queryLimit, registerHandle, titleLimit, validateHandle, type PersonalNote,
 } from "../personal";
-import { bodyBytes } from "../shared";
+import { bodyBytes, type Env } from "../shared";
+import { activeEphyLink, ephyAskUrl, ephyOrigin } from "../ephy-links";
 import { escape, formError, invalidField, listBack, missingPage, page, printPath, redirect, response, tokyoTime, type PageContext } from "./layout";
 
 export const onboardingPath = "/assets/onboarding.js";
@@ -90,8 +91,9 @@ ${escape(note.body)}</textarea>
 const prefixedId = /^([A-Za-z0-9][A-Za-z0-9_-]{0,15})-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const notices = { saved: "保存しました．", deleted: "ノートを削除しました．" };
 
-export async function personalWorkspace(request: Request, db: D1Database, handle: string,
+export async function personalWorkspace(request: Request, env: Env, handle: string, email: string,
   subpath: string, context: PageContext, renderMarkdown: (body: string) => string) {
+  const db = env.DB;
   const { url } = context;
   const home = personalPath(handle);
   const post = request.method === "POST";
@@ -192,9 +194,15 @@ ${content}</div></div></main>`,
   }
   if (creating || mode === "edit") return render(editTitle, noteForm(action, cancel, existing), { id });
   const notice = url.searchParams.getAll("saved").includes("1") ? "saved" : undefined;
+  const target = ephyOrigin(env.EPHY_ORIGIN);
+  const link = target ? await activeEphyLink(db, handle) : undefined;
+  const ask = target && link?.ephy_email === email.toLowerCase()
+    ? ephyAskUrl(target, `Karte Personal のノート「${existing.title}」（${url.origin}${doc}）について相談したいです．`)
+    : undefined;
   return render(existing.title, `<div class="actions">
 <button id="print" class="button secondary" type="button">印刷</button>
 <a class="button primary" href="${escape(doc)}/edit">編集</a>
 <a class="button danger" href="${escape(doc)}/delete" aria-label="削除（「${escape(existing.title)}」）">削除</a>
-</div><article>${renderMarkdown(existing.body)}</article>`, { id, script: printPath, notice });
+</div>${ask ? `<p class="ephy-ask"><a href="${escape(ask)}" rel="noreferrer">ephy にお願いする</a></p>` : ""}
+<article>${renderMarkdown(existing.body)}</article>`, { id, script: printPath, notice });
 }
