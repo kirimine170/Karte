@@ -1,7 +1,8 @@
 import { base64url } from "jose";
+import { validateHandle } from "./personal";
 import { geminiRedirectPattern } from "./policy-schema.mjs";
 import { encode, object, requestText, sha256, strings, type Env } from "./shared";
-import { cookie, googleConfig, googleIdentity, isSameOrigin, list, login, mcpCookie, random, seal, seconds, unseal } from "./web/auth";
+import { cookie, googleConfig, googleIdentity, isSameOrigin, list, login, mcpCookie, personalAllowed, random, seal, seconds, unseal } from "./web/auth";
 
 const resourcePath = "/.well-known/oauth-protected-resource";
 const serverPath = "/.well-known/oauth-authorization-server";
@@ -15,8 +16,8 @@ const scopes = [readScope, writeScope];
 const registrationLimit = 60;
 const registrationWindow = 60;
 const grantTypes = ["authorization_code", "refresh_token"];
-const chatgptRedirect = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)$/;
-const claudeRedirect = /^https:\/\/claude\.ai\/api\/mcp\/auth_callback$/;
+const chatgptRedirect = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)(?![\s\S])/;
+const claudeRedirect = /^https:\/\/claude\.ai\/api\/mcp\/auth_callback(?![\s\S])/;
 const secretPattern = /^[\w-]{43}$/;
 const confirmAge = 300;
 const accessAge = 3600;
@@ -34,13 +35,33 @@ export function oauthConfig(env: Env, request: Request, url = new URL(request.ur
   if (env.MCP_OAUTH !== "on" || /(?:^|\.)workers\.dev\.?$/.test(url.hostname)) return;
   const google = googleConfig(env, request, url);
   const emails = list(env.MCP_OAUTH_ALLOWED_EMAILS);
-  if (google && emails.size) return { google, emails, issuer: url.origin, resource: url.origin + "/mcp" };
+  if (google) return { google, emails, issuer: url.origin, resource: url.origin + "/mcp" };
 }
 
 type Config = NonNullable<ReturnType<typeof oauthConfig>>;
 
 export const bearerChallenge = (config?: Config) =>
   config ? `Bearer resource_metadata="${config.issuer}${resourcePath}", scope="${readScope}"` : "Bearer";
+
+const personalPath = /^\/@([^/]+)\/mcp$/;
+const hostedPrefix = "hosted:";
+
+function validHandle(handle: string) {
+  return validateHandle(handle).handle === handle;
+}
+
+function parseResource(config: Config, value: string) {
+  if (value === config.resource) return { value, handle: null };
+  if (!value.startsWith(config.issuer)) return;
+  const handle = personalPath.exec(value.slice(config.issuer.length))?.[1];
+  if (handle && validHandle(handle) && value === `${config.issuer}/@${handle}/mcp`) return { value, handle };
+}
+
+export function personalChallenge(config: Config | undefined, handle: string) {
+  return config && validHandle(handle)
+    ? `Bearer resource_metadata="${config.issuer}${resourcePath}/@${handle}/mcp", scope="${readScope}"`
+    : "Bearer";
+}
 
 type Client = { redirect_uris: string; gemini_email: string | null; gemini_member_id: string | null; client_secret_sha256: string | null };
 
@@ -50,8 +71,9 @@ function clientRecord(db: D1Database, id: string) {
 }
 
 function validRedirect(client: Client, uri: string) {
-  return (client.gemini_email ? geminiRedirectPattern.test(uri) : chatgptRedirect.test(uri) || claudeRedirect.test(uri)) &&
-    (JSON.parse(client.redirect_uris) as string[]).includes(uri);
+  if (!(JSON.parse(client.redirect_uris) as string[]).includes(uri)) return false;
+  return client.gemini_email !== null ? geminiRedirectPattern.test(uri)
+    : chatgptRedirect.test(uri) || claudeRedirect.test(uri);
 }
 
 // A Gemini client has its own member assignment, independent of the shared email mapping.
@@ -74,6 +96,18 @@ export async function oauthIdentity(db: D1Database, config: Config, authorizatio
     : { agent: "user:" + row.email, member: row.member, gemini: false };
 }
 
+export async function oauthPersonalIdentity(env: Env, config: Config, handle: string, authorization: string) {
+  const token = /^Bearer (kmo_[\w-]{43})$/i.exec(authorization)?.[1];
+  if (!token?.startsWith("kmo_") || !validHandle(handle)) return false;
+  const row = await env.DB.prepare(`SELECT g.email, g.challenge FROM oauth_grants g
+    JOIN oauth_clients c USING (client_id)
+    JOIN personal_users u ON u.handle = ? AND u.email = g.email
+    WHERE c.gemini_email IS NULL AND g.resource = ? AND g.access_hash = ? AND g.access_expires > ?`)
+    .bind(handle, `${config.issuer}/@${handle}/mcp`, await sha256(token), seconds())
+    .first<{ email: string; challenge: string }>();
+  return !!row && personalAllowed(env, row.email, row.challenge.startsWith(hostedPrefix));
+}
+
 function json(data: object, status = 200) {
   return Response.json(data, { status, headers: noStore });
 }
@@ -83,7 +117,7 @@ function failure(error: string) {
 }
 
 function browserError(status = 400) {
-  return new Response("Karte に接続できませんでした。", {
+  return new Response("Karte に接続できませんでした．", {
     status, headers: { ...browserHeaders, "Content-Type": "text/plain; charset=utf-8" },
   });
 }
@@ -177,19 +211,21 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   const uri = params.get("redirect_uri") ?? "";
   if (!validParams(params) || !secretPattern.test(client)) return browserError();
   const stored = await clientRecord(db, client);
+  const resource = parseResource(config, params.get("resource") ?? config.resource);
   if (!stored || !validRedirect(stored, uri)) return browserError();
   const state = params.get("state");
   if (state && encode(JSON.stringify(state)).length > 1024) return browserError();
   const error = (value: string) => authorizationResponse(config, uri, state, { error: value });
   if (params.get("response_type") !== "code") return error("unsupported_response_type");
   const challenge = params.get("code_challenge") ?? "";
-  if ((params.get("resource") ?? config.resource) !== config.resource || params.get("code_challenge_method") !== "S256" ||
+  if (!resource || params.get("code_challenge_method") !== "S256" ||
       !/^[\w-]{42}[AEIMQUYcgkosw048]$/.test(challenge)) return error("invalid_request");
+  if (resource.handle && stored.gemini_email !== null) return error("invalid_target");
   const requested = requestedScopes(params.get("scope"));
   if (!requested) return error("invalid_scope");
-  const pending: Pending = { client, redirectUri: uri, state, challenge, resource: config.resource, write: requested.write };
+  const pending: Pending = { client, redirectUri: uri, state, challenge, resource: resource.value, write: requested.write };
   const claude = claudeRedirect.test(uri);
-  const clientName = stored.gemini_email ? "Gemini" : claude ? "Claude" : "ChatGPT";
+  const clientName = stored.gemini_email !== null ? "Gemini" : claude ? "Claude" : "ChatGPT";
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
   return new Response(`<!doctype html>
@@ -198,9 +234,9 @@ async function authorize(url: URL, db: D1Database, config: Config) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Karte への接続</title>
 <main>
-  <p>${clientName} に Karte の読み取り${pending.write
+  <p>${resource.handle ? `${clientName} に，自分の Karte（@${resource.handle}）のノートを読んだり書いたりすることを許可します．続けるには Google でログインしてください．` : `${clientName} に Karte の読み取り${pending.write
     ? "と，このGoogleアカウントに割り当てられたメンバーとして日報・メモを書くこと"
-    : ""}を許可します．続けるには Google でログインしてください．</p>
+    : ""}を許可します．続けるには Google でログインしてください．`}</p>
   ${claude ? "<p>ログイン後は claude.ai に戻ります．</p>" : ""}
   <form method="post" action="${startPath}">
     <input type="hidden" name="confirm" value="${confirm}">
@@ -222,7 +258,7 @@ async function authorizeStart(request: Request, config: Config) {
   const signed = (await unseal(request, mcpCookie, config.google, ["confirm"]))?.claims;
   if (!signed || params?.get("confirm") !== signed.confirm) return browserError(403);
   const pending = signed.pending as Pending;
-  if (pending.resource !== config.resource) return browserError();
+  if (!parseResource(config, pending.resource)) return browserError();
   const start = await login(config.google, pending);
   return redirect(start.location, start.cookie);
 }
@@ -233,29 +269,38 @@ export async function oauthCallback(request: Request, env: Env, url: URL) {
   const signed = (await unseal(request, mcpCookie, config.google, ["mcp"]))?.claims;
   if (!signed || signed.state !== url.searchParams.get("state")) return;
   const pending = signed.pending as Pending;
-  if (pending.resource !== config.resource) return browserError();
+  const resource = parseResource(config, pending.resource);
+  if (!resource) return browserError();
   const client = await clientRecord(env.DB, pending.client);
   if (!client || !validRedirect(client, pending.redirectUri)) return browserError();
   const finish = (result: Record<string, string>) =>
     authorizationResponse(config, pending.redirectUri, pending.state, result, cookie(mcpCookie));
   const identity = await googleIdentity(url, config.google, signed).catch(() => undefined);
-  if (!identity?.hosted || !config.emails.has(identity.email) ||
+  if (!identity) return finish({ error: "access_denied" });
+  if (resource.handle) {
+    if (client.gemini_email !== null || !personalAllowed(env, identity.email, identity.hosted)) {
+      return finish({ error: "access_denied" });
+    }
+  } else if (!identity.hosted || !config.emails.has(identity.email) ||
       (client.gemini_email && client.gemini_email !== identity.email)) return finish({ error: "access_denied" });
   // The Google code can only be exchanged once. This code is independently bound to the MCP client.
   const code = random();
   try {
-    const member = !pending.write ? null : client.gemini_member_id ??
+    const member = resource.handle || !pending.write ? null : client.gemini_member_id ??
       await env.DB.prepare("SELECT member_id FROM oauth_write_members WHERE email = ?").bind(identity.email).first<string>("member_id");
-    if (pending.write && !member) return finish({ error: "access_denied" });
+    if (!resource.handle && pending.write && !member) return finish({ error: "access_denied" });
+    // Keep the verified Google Workspace claim with the PKCE challenge for later permission checks.
+    const challenge = resource.handle && identity.hosted ? hostedPrefix + pending.challenge : pending.challenge;
     const granted = await env.DB.prepare(`INSERT INTO oauth_grants
       (client_id, email, resource, redirect_uri, challenge, code_hash, code_expires, write_member)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE EXISTS (SELECT 1 FROM oauth_clients c WHERE c.client_id = ?1 AND c.redirect_uris = ?9
-        AND (c.gemini_email IS NULL OR c.gemini_email = ?2)
+        AND (c.gemini_email IS NULL OR (?10 IS NULL AND c.gemini_email = ?2))
         AND (?8 IS NULL OR c.gemini_member_id = ?8 OR
-          (c.gemini_member_id IS NULL AND EXISTS (SELECT 1 FROM oauth_write_members WHERE email = ?2 AND member_id = ?8))))`)
-      .bind(pending.client, identity.email, config.resource, pending.redirectUri, pending.challenge,
-        await sha256(code), seconds() + 300, member, client.redirect_uris).run();
+          (c.gemini_member_id IS NULL AND EXISTS (SELECT 1 FROM oauth_write_members WHERE email = ?2 AND member_id = ?8))))
+        AND (?10 IS NULL OR EXISTS (SELECT 1 FROM personal_users WHERE handle = ?10 AND email = ?2))`)
+      .bind(pending.client, identity.email, resource.value, pending.redirectUri, challenge,
+        await sha256(code), seconds() + 300, member, client.redirect_uris, resource.handle).run();
     if (!granted.meta.changes) return finish({ error: "access_denied" });
   } catch {
     return finish({ error: "server_error" });
@@ -277,10 +322,12 @@ function tokenClient(request: Request, params: URLSearchParams) {
   }
 }
 
-async function token(request: Request, db: D1Database, config: Config) {
+async function token(request: Request, env: Env, config: Config) {
+  const db = env.DB;
   const params = await form(request);
   if (!params) return failure("invalid_request");
-  if ((params.get("resource") ?? config.resource) !== config.resource) return failure("invalid_target");
+  const target = params.get("resource");
+  if (target !== null && !parseResource(config, target)) return failure("invalid_target");
   const client = tokenClient(request, params);
   if (!client || !secretPattern.test(client)) return failure("invalid_client");
   const registered = await clientRecord(db, client);
@@ -306,17 +353,26 @@ async function token(request: Request, db: D1Database, config: Config) {
   const column = isCode ? "code_hash" : "refresh_hash";
   const expiry = isCode ? "code_expires" : "refresh_expires";
   const usedRefresh = "id = (SELECT grant_id FROM oauth_used_refresh WHERE hash = ?3)";
-  const binding = [client, config.resource, hash];
   const owner = "client_id = ?1 AND resource = ?2";
-  const grant = await db.prepare(`SELECT email, redirect_uri, challenge,
+  const grant = await db.prepare(`SELECT email, redirect_uri, challenge, resource,
       ${activeWriteMember} AS member
     FROM oauth_grants
-    WHERE ${owner} AND (${column} = ?3 ${isCode || keepRefresh ? "" : `OR ${usedRefresh}`})`)
-    .bind(...binding).first<{ email: string; redirect_uri: string; challenge: string; member: string | null }>();
-  if (!grant || !config.emails.has(grant.email) || (registered.gemini_email && registered.gemini_email !== grant.email)) {
+    WHERE client_id = ?1 AND (?2 IS NULL OR resource = ?2)
+      AND (${column} = ?3 ${isCode || keepRefresh ? "" : `OR ${usedRefresh}`})`)
+    .bind(client, target, hash)
+    .first<{ email: string; redirect_uri: string; challenge: string; resource: string; member: string | null }>();
+  const resource = grant && parseResource(config, grant.resource);
+  if (!grant || !resource || !validRedirect(registered, grant.redirect_uri)) return failure("invalid_grant");
+  const hosted = resource.handle !== null && grant.challenge.startsWith(hostedPrefix);
+  if (resource.handle) {
+    if (registered.gemini_email !== null || !personalAllowed(env, grant.email, hosted) ||
+        !await db.prepare("SELECT 1 FROM personal_users WHERE handle = ? AND email = ?")
+          .bind(resource.handle, grant.email).first()) return failure("invalid_grant");
+  } else if (!config.emails.has(grant.email) || (registered.gemini_email && registered.gemini_email !== grant.email)) {
     return failure("invalid_grant");
   }
-  if (requested.write && !grant.member) return failure("invalid_scope");
+  const binding = [client, resource.value, hash];
+  if (resource.handle === null && requested.write && !grant.member) return failure("invalid_scope");
   const member = params.has("scope") && !requested.write ? null : grant.member;
   if (isCode) {
     const verifier = params.get("code_verifier") ?? "";
@@ -324,19 +380,26 @@ async function token(request: Request, db: D1Database, config: Config) {
       return failure("invalid_grant");
     }
     const challenge = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(verifier))));
-    if (!subtle.timingSafeEqual(encode(challenge), encode(grant.challenge))) return failure("invalid_grant");
+    const expected = hosted ? grant.challenge.slice(hostedPrefix.length) : grant.challenge;
+    if (!subtle.timingSafeEqual(encode(challenge), encode(expected))) return failure("invalid_grant");
   }
   const access = "kmo_" + random();
   const refresh = keepRefresh ? secret : random();
   const [accessHash, refreshHash] = await Promise.all([sha256(access), sha256(refresh)]);
   const now = seconds();
   const current = `${owner} AND ${column} = ?3 AND ${expiry} > ?4`;
+  // Bind the same email and Google claim checked above, then verify ownership again in the update.
+  const personalGuard = (email: number, challenge: number, handle: number) => resource.handle
+    ? `AND email = ?${email} AND challenge = ?${challenge}
+    AND EXISTS (SELECT 1 FROM personal_users WHERE handle = ?${handle} AND email = ?${email})
+    AND EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = ?1 AND gemini_email IS NULL)` : "";
+  const personalBinding = resource.handle ? [grant.email, grant.challenge, resource.handle] : [];
   const issue = db.prepare(`UPDATE oauth_grants
     SET code_used = 1, access_hash = ?5, access_expires = ?6, refresh_hash = ?7, refresh_expires = ?8,
       write_member = CASE WHEN write_member = ?9 THEN ${activeWriteMember} END
-    WHERE ${current} ${isCode ? "AND code_used = 0" : ""}
+    WHERE ${current} ${isCode ? "AND code_used = 0" : ""} ${personalGuard(10, 11, 12)}
     RETURNING write_member`)
-    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge, member);
+    .bind(...binding, now, accessHash, now + accessAge, refreshHash, now + refreshAge, member, ...personalBinding);
   const revoke = db.prepare(`UPDATE oauth_grants
     SET access_hash = NULL, access_expires = NULL, refresh_hash = NULL, refresh_expires = NULL
     WHERE ${owner} AND ${isCode ? "code_hash = ?3 AND code_used = 1" : usedRefresh}`).bind(...binding);
@@ -352,7 +415,8 @@ async function token(request: Request, db: D1Database, config: Config) {
     const [, , rotated] = await db.batch<{ write_member: string | null }>([
       revoke,
       db.prepare(`INSERT INTO oauth_used_refresh (hash, grant_id)
-        SELECT refresh_hash, id FROM oauth_grants WHERE ${current}`).bind(...binding, now),
+        SELECT refresh_hash, id FROM oauth_grants WHERE ${current} ${personalGuard(5, 6, 7)}`)
+        .bind(...binding, now, ...personalBinding),
       issue,
     ]);
     update = rotated;
@@ -360,13 +424,15 @@ async function token(request: Request, db: D1Database, config: Config) {
   if (!update.meta.changes) {
     return failure("invalid_grant");
   }
+  const write = resource.handle !== null ? requested.write : Boolean(update.results[0]?.write_member);
   return json({ access_token: access, token_type: "Bearer", expires_in: accessAge, refresh_token: refresh,
-    scope: update.results[0]?.write_member ? scopes.join(" ") : readScope });
+    scope: write ? scopes.join(" ") : readScope });
 }
 
 export async function oauth(request: Request, env: Env, url: URL) {
   const path = url.pathname;
-  const get = [resourcePath, resourcePath + "/mcp", serverPath, authorizePath].includes(path);
+  const personal = path.startsWith(resourcePath + "/") && personalPath.test(path.slice(resourcePath.length));
+  const get = personal || [resourcePath, resourcePath + "/mcp", serverPath, authorizePath].includes(path);
   if (!get && path !== tokenPath && path !== registerPath && path !== startPath) return;
   const config = oauthConfig(env, request, url);
   if (!config) return;
@@ -378,7 +444,7 @@ export async function oauth(request: Request, env: Env, url: URL) {
   try {
     if (path === authorizePath) return await authorize(url, env.DB, config);
     if (path === startPath) return await authorizeStart(request, config);
-    if (path === tokenPath) return await token(request, env.DB, config);
+    if (path === tokenPath) return await token(request, env, config);
     if (path === registerPath) return await register(request, env.DB);
     if (path === serverPath) return json({
       issuer: config.issuer,
@@ -392,8 +458,10 @@ export async function oauth(request: Request, env: Env, url: URL) {
       scopes_supported: scopes,
       authorization_response_iss_parameter_supported: true,
     });
+    const resource = personal ? parseResource(config, config.issuer + path.slice(resourcePath.length))?.value : config.resource;
+    if (!resource) return new Response(null, { status: 404, headers: noStore });
     return json({
-      resource: config.resource, authorization_servers: [config.issuer],
+      resource, authorization_servers: [config.issuer],
       scopes_supported: [readScope], bearer_methods_supported: ["header"],
     });
   } catch {

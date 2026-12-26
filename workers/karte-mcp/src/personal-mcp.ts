@@ -1,3 +1,4 @@
+import { oauthConfig, oauthPersonalIdentity, personalChallenge } from "./oauth";
 import { audit } from "./mcp";
 import { authenticateKey } from "./personal-keys";
 import { bodyLimit, personalCreate, personalList, personalRead, personalUpdate, queryLimit, titleLimit } from "./personal";
@@ -96,8 +97,12 @@ async function post(request: Request, env: Env, handle: string) {
     return plain(405, request.method === "HEAD" ? null : "Method not allowed", { Allow: "POST" });
   }
   try {
-    if (!await authenticateKey(env, handle, request.headers.get("Authorization") ?? "")) {
-      return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
+    const authorization = request.headers.get("Authorization") ?? "";
+    if (!await authenticateKey(env, handle, authorization)) {
+      const config = oauthConfig(env, request);
+      if (!config || !await oauthPersonalIdentity(env, config, handle, authorization)) {
+        return plain(401, "Unauthorized", { "WWW-Authenticate": personalChallenge(config, handle) });
+      }
     }
     if (!jsonMedia(request)) return plain(415, "Expected application/json");
     let input;
