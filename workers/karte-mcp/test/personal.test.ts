@@ -299,6 +299,41 @@ function personalRpc(key: string, method: string, params?: object, path = mcpPat
   }, config);
 }
 
+test("allows Muse to preflight and initialize a personal MCP connection", async () => {
+  const { reader } = await registered();
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const preflight = (source: string) => request(mcpPath, {
+    method: "OPTIONS", headers: {
+      Origin: source, "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "authorization, content-type, mcp-protocol-version",
+    },
+  }, personal);
+  const initialize = (source: string) => request(mcpPath, {
+    method: "POST", headers: { Origin: source, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+  }, personal);
+
+  const muse = "https://muse.ai";
+  const options = await preflight(muse);
+  expect(options.status).toBe(204);
+  expect(options.headers.get("Access-Control-Allow-Methods")).toBe("POST");
+  expect(options.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type, MCP-Protocol-Version");
+  const post = await initialize(muse);
+  expect(post.status).toBe(200);
+  expect(await post.json()).toMatchObject({ result: { serverInfo: { name: "karte-personal" } } });
+  for (const response of [options, post]) {
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(muse);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("WWW-Authenticate");
+    expect(response.headers.get("Vary")).toBe("Origin");
+  }
+
+  const unknown = "https://evil.example";
+  for (const response of [await preflight(unknown), await initialize(unknown)]) {
+    expect(response.status).toBe(403);
+    expect(response.headers.has("Access-Control-Allow-Origin")).toBe(false);
+  }
+});
+
 test("issues private keys, limits concurrent issuance, and frees a slot on revoke", async () => {
   const { reader } = await registered();
   const home = await (await reader.get("/@my-notes")).text();

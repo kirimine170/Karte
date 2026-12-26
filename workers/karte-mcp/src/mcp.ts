@@ -1,4 +1,4 @@
-import { dispatch, jsonMedia, plain } from "./rpc";
+import { dispatch, jsonMedia, plain, withCors } from "./rpc";
 import { syncNotice } from "./sync/health";
 import { read, search } from "./documents";
 import { edit, type EditArgs } from "./edit";
@@ -11,8 +11,6 @@ import { encode, now, object, requestText, sha256, type Env } from "./shared";
 import { editToolName, historyToolName, supersedeToolName, tools, validateArguments, writeRules } from "./tools";
 import { supersede, type SupersedeArgs } from "./supersede";
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
-
-const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai", "https://gemini.google.com"]);
 
 const oauthGrant: Grant = { sensitivity_ceiling: "confidential", projects: ["*"], capabilities: ["search", "read"] };
 const oauthWriteGrant: Grant = { ...oauthGrant, capabilities: ["search", "read", "write"] };
@@ -37,18 +35,7 @@ export async function mcp(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const upload = url.pathname === postPreviewPath;
   if (url.pathname !== "/mcp" && !upload) return plain(404, "404 page not found");
-  const origin = request.headers.get("Origin");
-  if (origin === null) return post(request, env, upload);
-  if (origin !== url.origin && !browserOrigins.has(origin)) return plain(403, "Origin is not allowed");
-  const response = request.method === "OPTIONS"
-    ? new Response(null, { status: 204, headers: {
-      "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
-    } })
-    : await post(request, env, upload);
-  response.headers.set("Access-Control-Allow-Origin", origin);
-  response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
-  response.headers.append("Vary", "Origin");
-  return response;
+  return withCors(request, () => post(request, env, upload));
 }
 
 function previewBrowser(env: Env, agent: string, grant: Grant) {

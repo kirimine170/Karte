@@ -9,6 +9,23 @@ export function plain(status: number, message: string | null, headers?: Record<s
   } });
 }
 
+const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai", "https://gemini.google.com"]);
+
+export async function withCors(request: Request, respond: () => Promise<Response>): Promise<Response> {
+  const origin = request.headers.get("Origin");
+  if (origin === null) return respond();
+  if (origin !== new URL(request.url).origin && !browserOrigins.has(origin)) return plain(403, "Origin is not allowed");
+  const response = request.method === "OPTIONS"
+    ? new Response(null, { status: 204, headers: {
+      "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
+    } })
+    : await respond();
+  response.headers.set("Access-Control-Allow-Origin", origin);
+  response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
+  response.headers.append("Vary", "Origin");
+  return response;
+}
+
 export function jsonMedia(request: Request) {
   const media = request.headers.get("Content-Type") ?? "";
   return /^application\/json\s*(?:;\s*[\w!#$%&'*+.^`|~-]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w!#$%&'*+.^`|~-]+)\s*)*;?$/i.test(media);

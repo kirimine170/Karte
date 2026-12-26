@@ -1,7 +1,7 @@
 import { audit } from "./mcp";
 import { authenticateKey } from "./personal-keys";
 import { bodyLimit, personalCreate, personalList, personalRead, personalUpdate, queryLimit, titleLimit } from "./personal";
-import { dispatch, jsonMedia, plain } from "./rpc";
+import { dispatch, jsonMedia, plain, withCors } from "./rpc";
 import { object, requestText, type Env } from "./shared";
 
 const idFields = { id: { type: "string" }, doc_id: { type: "string" } };
@@ -87,12 +87,14 @@ async function callTool(env: Env, handle: string, name: string, args: unknown) {
   return { content: [{ type: "text", text: JSON.stringify(payload) }], ...(code && { isError: true }) };
 }
 
-export async function personalMcp(request: Request, env: Env, handle: string) {
+export function personalMcp(request: Request, env: Env, handle: string) {
+  return withCors(request, () => post(request, env, handle));
+}
+
+async function post(request: Request, env: Env, handle: string) {
   if (request.method !== "POST") {
     return plain(405, request.method === "HEAD" ? null : "Method not allowed", { Allow: "POST" });
   }
-  const origin = request.headers.get("Origin");
-  if (origin !== null && origin !== new URL(request.url).origin) return plain(403, "Origin is not allowed");
   try {
     if (!await authenticateKey(env, handle, request.headers.get("Authorization") ?? "")) {
       return plain(401, "Unauthorized", { "WWW-Authenticate": "Bearer" });
