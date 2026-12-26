@@ -3,6 +3,7 @@ package files
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"karte/internal/decisionlog"
@@ -111,5 +112,21 @@ func writeFixture(t *testing.T, root, path, content string) {
 	}
 	if err := os.WriteFile(absolute, []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadFileDoesNotRewriteSharedMirror(t *testing.T) {
+	s := testService(t)
+	writeFixture(t, s.DataDir, "content/shared/team/note.md", "plain\n")
+	writeFixture(t, s.DataDir, "content/personal.md", "plain\n")
+	if loaded, err := s.LoadFile("content/shared/team/note.md"); err != nil || loaded != "plain\n" {
+		t.Fatalf("shared load = %q, %v", loaded, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(s.DataDir, "content/shared/team/note.md"))
+	if string(raw) != "plain\n" {
+		t.Fatalf("opening a shared file rewrote it: %q", raw)
+	}
+	if loaded, err := s.LoadFile("content/personal.md"); err != nil || !strings.Contains(loaded, "doc_id:") {
+		t.Fatalf("personal load = %q, %v", loaded, err)
 	}
 }

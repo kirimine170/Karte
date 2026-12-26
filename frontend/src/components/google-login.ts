@@ -68,6 +68,13 @@ export function bindGoogleLogin(
             const label = document.createElement('p');
             label.textContent = `${target.name} ／ ${state} ／ 最終同期 ${last} ／ 競合 ${target.conflicts}件`;
             row.append(label);
+            if (target.conflicts > 0) {
+                const files = document.createElement('p');
+                const names = (target.conflict_files ?? []).join('、');
+                const more = target.conflicts > (target.conflict_files?.length ?? 0) ? ' ほか' : '';
+                files.textContent = `競合したファイル：${names}${more}（手元とGoogle Driveの両方が変わっています。Google Docsなどで開き直した場合も出ることがあります）`;
+                row.append(files);
+            }
             if (target.error && target.enabled) {
                 const error = document.createElement('p');
                 error.textContent = target.error;

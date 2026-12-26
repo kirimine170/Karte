@@ -31,6 +31,7 @@ export interface GoogleFolderTarget {
     folder_id: string;
     enabled: boolean;
     conflicts: number;
+    conflict_files?: string[];
     last_sync?: string;
     error?: string;
 }
