@@ -18,6 +18,7 @@ const registrationWindow = 60;
 const grantTypes = ["authorization_code", "refresh_token"];
 const chatgptRedirect = /^https:\/\/chatgpt\.com\/(?:connector\/oauth\/[A-Za-z0-9_-]{1,256}|connector_platform_oauth_redirect)(?![\s\S])/;
 const claudeRedirect = /^https:\/\/claude\.ai\/api\/mcp\/auth_callback(?![\s\S])/;
+const grokRedirect = /^http:\/\/localhost:8787\/callback(?![\s\S])/;
 const secretPattern = /^[\w-]{43}$/;
 const confirmAge = 300;
 const accessAge = 3600;
@@ -73,7 +74,7 @@ function clientRecord(db: D1Database, id: string) {
 function validRedirect(client: Client, uri: string) {
   if (!(JSON.parse(client.redirect_uris) as string[]).includes(uri)) return false;
   return client.gemini_email !== null ? geminiRedirectPattern.test(uri)
-    : chatgptRedirect.test(uri) || claudeRedirect.test(uri);
+    : chatgptRedirect.test(uri) || claudeRedirect.test(uri) || grokRedirect.test(uri);
 }
 
 // A Gemini client has its own member assignment, independent of the shared email mapping.
@@ -152,7 +153,8 @@ async function register(request: Request, db: D1Database) {
     return failure("invalid_redirect_uri");
   }
   const claude = uris.every(uri => claudeRedirect.test(uri));
-  if (!claude && !uris.every(uri => chatgptRedirect.test(uri))) {
+  const grok = uris.every(uri => grokRedirect.test(uri));
+  if (!claude && !grok && !uris.every(uri => chatgptRedirect.test(uri))) {
     return failure("invalid_redirect_uri");
   }
   const name = data.client_name;
@@ -179,7 +181,8 @@ async function register(request: Request, db: D1Database) {
   const client = random();
   await db.prepare("INSERT INTO oauth_clients (client_id, redirect_uris) VALUES (?, ?)").bind(client, JSON.stringify(uris)).run();
   return json({
-    client_id: client, redirect_uris: uris, client_name: claude ? "Claude" : name, token_endpoint_auth_method: "none",
+    client_id: client, redirect_uris: uris, client_name: claude ? "Claude" : grok ? "Grok Bot" : name,
+    token_endpoint_auth_method: "none",
     grant_types: grantTypes, response_types: ["code"],
   }, 201);
 }
@@ -225,7 +228,9 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   if (!requested) return error("invalid_scope");
   const pending: Pending = { client, redirectUri: uri, state, challenge, resource: resource.value, write: requested.write };
   const claude = claudeRedirect.test(uri);
-  const clientName = stored.gemini_email !== null ? "Gemini" : claude ? "Claude" : "ChatGPT";
+  const grok = grokRedirect.test(uri);
+  const clientName = stored.gemini_email !== null ? "Gemini" : claude ? "Claude" : grok ? "Grok Bot" : "ChatGPT";
+  const redirectHost = claude ? "claude.ai" : grok ? "localhost:8787" : "";
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
   return new Response(`<!doctype html>
@@ -237,7 +242,7 @@ async function authorize(url: URL, db: D1Database, config: Config) {
   <p>${resource.handle ? `${clientName} に，自分の Karte（@${resource.handle}）のノートを読んだり書いたりすることを許可します．続けるには Google でログインしてください．` : `${clientName} に Karte の読み取り${pending.write
     ? "と，このGoogleアカウントに割り当てられたメンバーとして日報・メモを書くこと"
     : ""}を許可します．続けるには Google でログインしてください．`}</p>
-  ${claude ? "<p>ログイン後は claude.ai に戻ります．</p>" : ""}
+  ${redirectHost ? `<p>ログイン後は ${redirectHost} に戻ります．</p>` : ""}
   <form method="post" action="${startPath}">
     <input type="hidden" name="confirm" value="${confirm}">
     <button type="submit">Google でログイン</button>
