@@ -231,6 +231,53 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   ]);
 });
 
+test("shows shared search counts and explains when results reach the display limits", async () => {
+  const { cookie } = await complete();
+  const browse = async (path: string) => {
+    const response = await request(path, { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+  const empty = await browse("/");
+  expect(empty).toContain("まだ文書はありません．");
+  expect(empty).toContain("一覧から文書を選ぶか，検索してください．");
+  expect(empty).not.toMatch(/検索をクリア|上位 .* 件を表示しています/);
+  const unmatched = await browse("/?" + new URLSearchParams({ q: '"><script>' }));
+  expect(unmatched).toContain("検索結果 0 件");
+  expect(unmatched).toContain('href="/">検索をクリア</a>');
+  expect(unmatched).toContain("「&quot;&gt;&lt;script&gt;」に一致する文書はありません．");
+  expect(unmatched).not.toContain("まだ文書はありません．");
+  expect(unmatched).not.toContain("<script>");
+
+  const seed = async (start: number, end: number) => {
+    await db.DB.batch([
+      db.DB.prepare(`WITH RECURSIVE numbers(n) AS (SELECT ?1 UNION ALL SELECT n + 1 FROM numbers WHERE n < ?2)
+        INSERT INTO docs (drive_file_id, path, doc_id, title, project, kind, sensitivity, tags, updated_at,
+          sha256, md5, size, body, title_lower, tags_lower, policy_tags, project_lower, kind_lower, indexed_at, scan_generation)
+        SELECT printf('id%02d', n), 'content/list.md', printf('id%02d', n),
+          CASE WHEN n = 1 THEN 'Unique' WHEN n <= 21 THEN 'Needle' ELSE 'Other' END,
+          'example', 'note', 'public', '[]', '2026-01-01', '', '', 0, '',
+          CASE WHEN n = 1 THEN 'unique' WHEN n <= 21 THEN 'needle' ELSE 'other' END,
+          '[]', '[]', 'example', 'note', '2026-01-01', 0
+        FROM numbers`).bind(start, end),
+      db.DB.prepare("INSERT OR IGNORE INTO search_bodies SELECT drive_file_id, '' FROM docs"),
+    ]);
+  };
+  await seed(1, 49);
+  expect(await browse("/")).not.toContain("上位 50 件を表示しています．");
+  const one = await browse("/?q=Unique");
+  expect(one).toContain("検索結果 1 件");
+  expect(one).not.toContain("上位 20 件を表示しています．");
+  const search = await browse("/?q=Needle");
+  expect(search).toContain("検索結果 20 件");
+  expect(search).toContain("上位 20 件を表示しています．");
+  expect(search.match(/href="\/doc\/id\d+\?q=Needle"/g)).toHaveLength(20);
+  await seed(50, 51);
+  const recent = await browse("/");
+  expect(recent).toContain("上位 50 件を表示しています．");
+  expect(recent.match(/href="\/doc\/id\d+"/g)).toHaveLength(50);
+});
+
 test("serves the print styles and button script from the same origin", async () => {
   const styles = await request("/assets/app.css");
   expect(styles.status).toBe(200);
@@ -1102,7 +1149,7 @@ test("renders CSV imports only in readable notes and outside Markdown code", asy
   const wrongRoot = await request("/doc/csv-note", { headers }, { ...config, DRIVE_ROOT_FOLDER_ID: "other-root" });
   expect(await wrongRoot.text()).not.toContain("<table class=\"csv\">");
   const list = await (await request("/?q=りんご", { headers }, config)).text();
-  expect(list).toContain("文書が見つかりませんでした．");
+  expect(list).toContain("「りんご」に一致する文書はありません．");
 });
 
 const personalMcpPath = "/@my-notes/mcp";
@@ -1201,7 +1248,12 @@ test.each([redirectUri, claudeUri, grokUri])("connects %s to personal notes with
   expect(doc_id).toMatch(/^KT-[0-9a-f-]{36}$/);
   expect(await call("karte_search", { query: "Personal" })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
   expect(await call("karte_search", { query: "Original" })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
-  expect(await call("karte_search", { query: "KT" })).toEqual({ status: "ok", results: [] });
+  for (const query of ["kt-", doc_id.slice(1, 8).toUpperCase()]) {
+    expect(await call("karte_search", { query })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
+  }
+  for (const query of ["%", "_", "other-note"]) {
+    expect(await call("karte_search", { query })).toEqual({ status: "ok", results: [] });
+  }
   expect(await call("karte_read", { id: "other-note" })).toMatchObject({ status: "not_found" });
   expect(await call("karte_edit", { id: "other-note", title: "Updated", body: "Revised" })).toMatchObject({ status: "not_found" });
   expect(await call("karte_read", { doc_id })).toMatchObject({ document: { doc_id, body: "Original" } });

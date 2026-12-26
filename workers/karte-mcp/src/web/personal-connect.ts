@@ -1,21 +1,42 @@
-import { activeKeys, issueKey, keyLimit, revokeKey } from "../personal-keys";
+import { activeKeys, findKey, issueKey, keyLimit, revokeKey } from "../personal-keys";
 import { personalPath } from "../personal";
+import { cookie, cookieValue } from "./auth";
 import { copy, grokCopyLabel } from "./guide";
-import { escape, formError, guidePath, invalidField, missingPage, page, redirect, response, type PageContext } from "./layout";
+import { escape, formError, guidePath, invalidField, missingPage, page, redirect, response, tokyoTime, type PageContext } from "./layout";
 import { readFormInput } from "./personal";
 
-const dateFormat = new Intl.DateTimeFormat("ja-JP", {
-  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tokyo",
-});
 const labelLimit = 80;
 const unreadable = "入力を読み取れませんでした．";
 const keyApps = [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]] as const;
 type KeyApp = (typeof keyApps)[number][0];
 type IssueField = "ai" | "label" | "both";
 const issueError = "issue-error";
+const revokedCookie = "__Host-karte_revoked_";
+const noticeId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function time(date: string) {
-  return `<time datetime="${escape(date)}">${dateFormat.format(new Date(date))}</time>`;
+function decodeId(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return "";
+  }
+}
+
+export async function revokeConfirmation(db: D1Database, handle: string, encodedId: string, context: PageContext) {
+  const id = decodeId(encodedId);
+  const key = id && await findKey(db, handle, id);
+  if (!key || key.revoked_at !== null) return missingPage(context);
+
+  const path = personalPath(handle) + "/connect";
+  return page("AI 接続キーを無効にする | Karte", `<main class="message">
+<h1>AI 接続キーを無効にしますか？</h1>
+<p>「${escape(key.label)}」 <code>${escape(key.token_prefix)}…</code></p>
+<p>無効にしたキーでは接続できません．</p>
+<form class="actions" action="${path}" method="post">
+<input type="hidden" name="action" value="revoke">
+<input type="hidden" name="id" value="${escape(id)}">
+<button class="button danger">無効にする</button>
+<a class="button secondary" href="${path}">やめる</a></form></main>`, context, { section: "keys" });
 }
 
 function issuedKey(key: string, app?: KeyApp) {
@@ -39,25 +60,16 @@ export async function personalConnect(request: Request, db: D1Database, handle: 
   context: PageContext) {
   const home = personalPath(handle);
   const path = home + "/connect";
-  const render = async (status = 200, { error, field, app, key }:
-    { error?: string; field?: IssueField; app?: KeyApp; key?: string } = {}) => {
+  const render = async (status = 200, { error, field, app, key, revoked, headers }:
+    { error?: string; field?: IssueField; app?: KeyApp; key?: string; revoked?: string; headers?: HeadersInit } = {}) => {
     const selected = error ? app : undefined;
     const keys = await activeKeys(db, handle);
     const items = keys.map(row => `<li>
 <strong>${escape(row.label)}</strong> <code>${escape(row.token_prefix)}…</code>
-<dl class="meta"><div><dt>発行</dt><dd>${time(row.created_at)}</dd></div>
-<div><dt>最終使用</dt><dd>${row.last_used_at ? time(row.last_used_at) : "未使用"}</dd></div></dl>
-<form action="${path}" method="post"><input type="hidden" name="action" value="revoke">
-<input type="hidden" name="id" value="${escape(row.id)}">
-<button class="button danger">無効にする</button></form></li>`).join("");
-    return page("AI 接続キー | Karte", `<main class="guide">${key ? issuedKey(key, app) : ""}
-<section class="paper"><h1>AI 接続キー</h1>
-<p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
-${copy("personal-url", "接続先 URL", context.url.origin + home + "/mcp")}
-<p>ChatGPT と Claude は，この URL と Google ログインだけでつながります．AI 接続キーの発行は不要です．</p>
-<p><a href="/guide?ai=chatgpt">ChatGPT の設定</a> · <a href="/guide?ai=claude">Claude の設定</a> · <a href="/guide?ai=grok">Grok Bot の設定</a> · <a href="/guide?ai=muse">Muse の設定</a></p>
-<h3>新しいキーを発行する</h3>
-<p>使う AI ごとにキーを作れます．使えるキーは ${keyLimit} 個までです．</p>
+<dl class="meta"><div><dt>発行</dt><dd>${tokyoTime(row.created_at)}</dd></div>
+<div><dt>最終使用</dt><dd>${row.last_used_at ? tokyoTime(row.last_used_at) : "未使用"}</dd></div></dl>
+<a class="button danger" href="${path}/revoke/${encodeURIComponent(row.id)}" aria-label="無効にする（「${escape(row.label)}」，${escape(row.token_prefix)}…）">無効にする</a></li>`).join("");
+    const issueForm = `<p>使う AI ごとにキーを作れます．使えるキーは ${keyLimit} 個までです．</p>
 <form class="editor" action="${path}" method="post"${error && !field ? ` aria-describedby="${issueError}"` : ""}>
 <input type="hidden" name="action" value="issue">
 ${formError(issueError, error)}
@@ -65,14 +77,36 @@ ${formError(issueError, error)}
 <option value=""${selected === undefined ? " selected" : ""} disabled>選んでください</option>
 ${keyApps.map(([value, name]) => `<option value="${value}"${value === selected ? " selected" : ""}>${name}</option>`).join("\n")}</select>
 <label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="Grok Bot / Muse"${invalidField(issueError, field === "label" || field === "both")}>
-<div><button class="button primary">AI 接続キーを発行する</button></div></form>
+<div><button class="button primary">AI 接続キーを発行する</button></div></form>`;
+    const notice = revoked === undefined ? "" : `<p class="save-notice" role="status">「${escape(revoked)}」を無効にしました．</p>`;
+    return page("AI 接続キー | Karte", `<main class="guide">${key ? issuedKey(key, app) : ""}
+<section class="paper"><h1>AI 接続キー</h1>
+${notice}<p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
+${copy("personal-url", "接続先 URL", context.url.origin + home + "/mcp")}
+<p>ChatGPT と Claude は，この URL と Google ログインだけでつながります．AI 接続キーの発行は不要です．</p>
+<p><a href="/guide?ai=chatgpt">ChatGPT の設定</a> · <a href="/guide?ai=claude">Claude の設定</a> · <a href="/guide?ai=grok">Grok Bot の設定</a> · <a href="/guide?ai=muse">Muse の設定</a></p>
+${key && !error ? `<details class="issue-options"><summary>別のキーを発行する</summary>${issueForm}</details>`
+    : `<h3>新しいキーを発行する</h3>${issueForm}`}
 <h3>使えるキー（${keys.length} / ${keyLimit}）</h3>
 <p>日時は日本時間です．無効にしたキーでは接続できません．</p>
 ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません．</p>"}</section></main>`,
-      context, { status, section: "keys", script: guidePath });
+      context, { status, headers, section: "keys", script: guidePath });
   };
 
-  if (request.method === "GET") return render();
+  if (request.method === "GET") {
+    const notice = context.url.searchParams.get("revoked");
+    if (!notice || !noticeId.test(notice)) return render();
+    const name = revokedCookie + notice;
+    const value = cookieValue(request, name);
+    if (!value) return render();
+    const id = decodeId(value);
+    const key = id ? await findKey(db, handle, id) : null;
+    if (!key?.revoked_at) return render();
+    return render(200, {
+      revoked: key.label,
+      headers: { "Set-Cookie": cookie(name) },
+    });
+  }
   if (request.method !== "POST") return response(null, 405, { Allow: "GET, POST" });
   const input = await readFormInput(request, 4096);
   if (!input) return render(400, { error: unreadable, field: "both" });
@@ -102,8 +136,9 @@ ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません�
     const id = form.get("id");
     if (id) {
       const result = await revokeKey(db, handle, id);
-      if (result.meta.changes) return redirect(path, [], 303);
-      return missingPage(context);
+      if (!result.meta.changes) return missingPage(context);
+      const notice = crypto.randomUUID();
+      return redirect(`${path}?revoked=${notice}`, [cookie(revokedCookie + notice, encodeURIComponent(id), 60)], 303);
     }
   }
   return render(400, { error: unreadable, app });

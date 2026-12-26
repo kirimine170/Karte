@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { sha256, type Env } from "../src/shared";
 import { validateHandle } from "../src/personal";
-import { assertSecurity, complete, db, email, env, origin, request } from "./web-fixtures";
+import { assertSecurity, complete, db, email, env, getCookie, origin, request } from "./web-fixtures";
 
 const setupNotice = "ID を登録したら，個人 Karte の「接続ガイド」を開くと，自分の URL が入った案内を見られます．";
 const other = "other@example.test";
@@ -22,6 +22,13 @@ function expectRedirect(response: Response, location: string, status = 302) {
   expect(response.status).toBe(status);
   expect(response.headers.get("Location")).toBe(location);
   assertSecurity(response);
+}
+
+function expectExternalScripts(html: string, ...paths: string[]) {
+  expect(html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi)).toEqual(
+    ["/assets/theme.js", ...paths].map(path => `<script src="${path}" defer></script>`),
+  );
+  expect(html).not.toMatch(/<[^>]+\son[a-z]+\s*=/i);
 }
 
 async function sharedNote(id: string, title: string) {
@@ -111,6 +118,40 @@ test("validates and normalizes IDs", () => {
     " ADMIN ", "guide", "gUide", "well-known"]) {
     expect(validateHandle(input).error).toMatch(/．$/);
   }
+});
+
+test("previews the registered URL with a local script, including after validation fails", async () => {
+  const reader = browser((await complete({}, personal)).cookie);
+  const form = await reader.get("/onboarding");
+  assertSecurity(form);
+  expect(form.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
+  const html = await form.text();
+  expect(html).toContain("登録した ID はあとから変更できません．");
+  expect(html).toMatch(/<input id="handle"[^>]*maxlength="32"/);
+  expect(html).toContain(`id="handle-url" data-base="${origin}/@">${origin}/@&lt;id&gt;`);
+  expectExternalScripts(html, "/assets/onboarding.js");
+  const invalid = await reader.post("/onboarding", { handle: "A<B" });
+  expect(invalid.status).toBe(400);
+  const error = await invalid.text();
+  expect(error).toContain('value="A&lt;B"');
+  expectExternalScripts(error, "/assets/onboarding.js");
+  const asset = await request("/assets/onboarding.js", undefined, personal);
+  expect(asset.status).toBe(200);
+  expect(asset.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
+  assertSecurity(asset);
+
+  const preview = { textContent: origin + "/@<id>", dataset: { base: origin + "/@" } };
+  const events = new Map<string, () => void>();
+  const input = { value: "A<B", addEventListener: (event: string, handler: () => void) => events.set(event, handler) };
+  const document = { getElementById: (id: string) => id === "handle" ? input : preview };
+  new Function("document", await asset.text())(document);
+  expect(preview.textContent).toBe(origin + "/@a<b");
+  input.value = " My-Notes ";
+  events.get("input")!();
+  expect(preview.textContent).toBe(origin + "/@my-notes");
+  input.value = "";
+  events.get("input")!();
+  expect(preview.textContent).toBe(origin + "/@<id>");
 });
 
 test.each([
@@ -207,10 +248,19 @@ test("scopes notes and mutations to their owner", async () => {
 
   const fresh = await reader.get("/@first/new");
   expect(fresh.status).toBe(200);
-  expect(await fresh.text()).toContain('maxlength="200000"');
+  const editor = await fresh.text();
+  expect(editor).toContain('maxlength="200000"');
+  expect(editor).toContain('<a class="button secondary" href="/@first">キャンセル</a>');
+  expect(editor).toContain('id="body-hint">Markdown（見出し・箇条書き・コードブロックなど）が使えます．</p>');
+  expect(editor).toMatch(/<textarea id="body"[^>]*aria-describedby="body-hint"/);
+  expectExternalScripts(editor);
   expect((await reader.post("/@first/new", { title: " " })).status).toBe(400);
   expect((await reader.post("/@first/new", { title: "x".repeat(201) })).status).toBe(400);
-  expect((await reader.post("/@first/new", { title: "x", body: "x".repeat(200001) })).status).toBe(400);
+  const invalidBody = await reader.post("/@first/new", { title: "x", body: "x".repeat(200001) });
+  expect(invalidBody.status).toBe(400);
+  const bodyError = await invalidBody.text();
+  expect(bodyError).toMatch(/<textarea id="body"[^>]*aria-describedby="body-hint note-error" aria-invalid="true"/);
+  expect(bodyError).toContain('href="/@first">キャンセル</a>');
   const body = "## Note\n\n<script>secret</script>\n\n[bad](javascript:alert%281%29)\n\nMATCH 100%\n\n| Heading |\n| ---: |\n| Cell |";
   const created = await reader.post("/@first/new", { title: "First <note>", body });
   const doc = new URL(created.headers.get("Location")!, origin).pathname;
@@ -237,7 +287,7 @@ test("scopes notes and mutations to their owner", async () => {
   expect(html).not.toContain('class="save-notice"');
   for (const item of ["<h1>First &lt;note&gt;</h1>", "<h2>Note</h2>", "&lt;script&gt;secret", "/assets/print.js",
     'id="print" class="button secondary"', `class="button primary" href="${doc}/edit"`,
-    `action="${doc}/delete" method="post"><button class="button danger">削除`]) expect(html).toContain(item);
+    `class="button danger" href="${doc}/delete" aria-label="削除（「First &lt;note&gt;」）">削除</a>`]) expect(html).toContain(item);
   expect(html).toContain('<th class="align-right">Heading</th>');
   expect(html).not.toMatch(/<script>|href="javascript:| style=|Second secret|Shared secret/);
   const search = await (await reader.get("/@first?q=match")).text();
@@ -268,7 +318,7 @@ test("scopes notes and mutations to their owner", async () => {
     }
   }
   const foreignId = secondDoc.split("/").at(-1)!;
-  for (const path of [`/@first/doc/${foreignId}`, `/@first/doc/${foreignId}/edit`]) {
+  for (const path of [`/@first/doc/${foreignId}`, `/@first/doc/${foreignId}/edit`, `/@first/doc/${foreignId}/delete`]) {
     const denied = await reader.get(path + "?q=private");
     expect(denied.status).toBe(404);
     expect(await denied.text()).toBe(missingHtml);
@@ -282,24 +332,45 @@ test("scopes notes and mutations to their owner", async () => {
     expect(denied.status).toBe(403);
     assertSecurity(denied);
   }
-  expect((await reader.get(doc + "/delete")).status).toBe(405);
+  const confirm = await reader.get(doc + "/delete");
+  expect(confirm.status).toBe(200);
+  assertSecurity(confirm);
+  const confirmation = await confirm.text();
+  expect(confirmation).toContain("「First &lt;note&gt;」を削除します．");
+  expect(confirmation).toContain(`action="${doc}/delete" method="post">`);
+  expect(confirmation).toContain('<button class="button danger">削除する</button>');
+  expect(confirmation).toContain(`class="button secondary" href="${doc}">やめる</a>`);
+  expectExternalScripts(confirmation);
+  expect((await reader.get(doc)).status).toBe(200);
 
   const edit = await (await reader.get(doc + "/edit")).text();
   expect(edit).toContain('value="First &lt;note&gt;"');
   expect(edit).toContain("&lt;script&gt;secret");
+  expect(edit).toContain(`class="button secondary" href="${doc}">キャンセル</a>`);
+  expect(edit).toMatch(/<textarea id="body"[^>]*aria-describedby="body-hint"/);
   const invalidEdit = await reader.post(doc, { title: " ", body: "bad" });
   expect(invalidEdit.status).toBe(400);
   const editError = await invalidEdit.text();
   expect(editError).toContain('<p role="alert" id="note-error">');
   expect(editError).toMatch(/<input id="title"[^>]*aria-describedby="note-error" aria-invalid="true">/);
   expect(editError).not.toMatch(/<textarea id="body"[^>]*aria-invalid/);
+  expect(editError).toContain(`href="${doc}">キャンセル</a>`);
   expectRedirect(await reader.post(doc, { title: "Revised", body: "NEW body" }), doc + "?saved=1", 303);
   expect(await (await reader.get(doc + "?saved=1")).text()).toContain('<p class="save-notice" role="status">保存しました．</p>');
   expect(await (await reader.get(doc + "/edit?saved=1")).text()).not.toContain('class="save-notice"');
   expect(await (await reader.get("/@first?q=match")).text()).not.toContain("Revised");
   expect(await (await reader.get("/@first?q=new+body")).text()).toContain("Revised");
   expect(await (await reader.get(doc)).text()).toContain("NEW body");
-  expectRedirect(await reader.post(doc + "/delete"), "/@first", 303);
+  expectRedirect(await reader.post(doc + "/delete"), "/@first?deleted=1", 303);
+  const deleted = await (await reader.get("/@first?deleted=0&deleted=1&q=one%20two&%64eleted=%31&q=again&flag")).text();
+  expect(deleted).toContain('<aside class="sidebar" aria-labelledby="list-title">\n<p class="save-notice" role="status">ノートを削除しました．</p>');
+  const deletedNext = "/@first?deleted=0&q=one%20two&q=again&flag";
+  expect(deleted).toContain(`name="next" value="${deletedNext.replaceAll("&", "&amp;")}"`);
+  expectRedirect(await reader.post("/theme", { next: deletedNext, theme: "dark" }), deletedNext, 303);
+  expect(await (await reader.get(deletedNext)).text()).not.toContain('class="save-notice"');
+  const deletedConfirm = await reader.get(doc + "/delete");
+  expect(deletedConfirm.status).toBe(404);
+  expect(await deletedConfirm.text()).toBe(missingHtml);
   expect((await reader.post(doc + "/delete")).status).toBe(404);
   expect((await reader.get(doc)).status).toBe(404);
   expect((await second.get(secondDoc)).status).toBe(200);
@@ -323,12 +394,57 @@ test("rejects malformed and oversized note forms before writing", async () => {
 const connect = "/@my-notes/connect";
 const mcpPath = "/@my-notes/mcp";
 
+function revokeNotice(response: Response) {
+  const location = response.headers.get("Location")!;
+  const notice = new URL(location, origin).searchParams.get("revoked");
+  expect(notice).toMatch(new RegExp(`^${uuid.source}$`));
+  expectRedirect(response, `${connect}?revoked=${notice}`, 303);
+  const name = "__Host-karte_revoked_" + notice;
+  return { location, name, flash: getCookie(response, name) };
+}
+
 async function registered(config = personal) {
   const { cookie } = await complete({}, config);
   const reader = browser(cookie, config);
   expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
   return { reader, cookie };
 }
+
+test("shows search counts, recent updates and only prefixes attached to UUIDs", async () => {
+  const { reader } = await registered();
+  const home = "/@my-notes";
+  const empty = await (await reader.get(home)).text();
+  expect(empty).toContain("まだノートはありません．");
+  expect(empty).toContain("ノートを作るか，一覧から開いてください．");
+  expect(empty).not.toContain("検索をクリア");
+  const entries = [
+    ["KT_A-11111111-1111-4111-8111-111111111111", "Prefix note", "2026-01-02T17:05:00Z"],
+    ["22222222-2222-4222-8222-222222222222", "Plain note", "2026-01-01T01:00:00Z"],
+    ["other-id", "Legacy note", "2026-01-01T02:00:00Z"],
+  ];
+  await db.DB.batch(entries.map(([id, title, date]) => db.DB.prepare(
+    "INSERT INTO personal_docs VALUES ('my-notes', ?1, ?2, '', lower(?2), '', ?3, ?3)",
+  ).bind(id, title, date)));
+  const recent = await (await reader.get(home)).text();
+  expect(recent).toContain('<time datetime="2026-01-02T17:05:00Z">2026/01/03 2:05</time><code>KT_A</code>');
+  expect(recent.match(/<code>/g)).toHaveLength(1);
+  expect(recent.indexOf("Prefix note")).toBeLessThan(recent.indexOf("Legacy note"));
+  expect(recent.indexOf("Legacy note")).toBeLessThan(recent.indexOf("Plain note"));
+
+  for (const q of ["t_a-111", "kt_a-", "_"]) {
+    const found = await (await reader.get(home + "?" + new URLSearchParams({ q }))).text();
+    expect(found).toContain("検索結果 1 件");
+    expect(found).toContain(`href="${home}">検索をクリア</a>`);
+    expect(found).toContain("Prefix note");
+    expect(found).not.toMatch(/Plain note|Legacy note/);
+  }
+  const query = '"><script>%';
+  const unmatched = await (await reader.get(home + "?" + new URLSearchParams({ q: query }))).text();
+  expect(unmatched).toContain("検索結果 0 件");
+  expect(unmatched).toContain("「&quot;&gt;&lt;script&gt;%」に一致するノートはありません．");
+  expect(unmatched).not.toContain("まだノートはありません．");
+  expectExternalScripts(unmatched);
+});
 
 async function issuedKey(response: Response) {
   expect(response.status).toBe(200);
@@ -337,6 +453,7 @@ async function issuedKey(response: Response) {
   expect(response.headers.has("Location")).toBe(false);
   const html = await response.text();
   expect(html).toContain("キー全体を表示するのはこの画面だけ");
+  expect(html).toMatch(/<details class="issue-options"><summary>別のキーを発行する<\/summary>[\s\S]*?name="action" value="issue"[\s\S]*?<\/details>/);
   const key = /id="ai-key" rows="2" readonly>(kp_[\w-]{43})<\/textarea>/.exec(html)?.[1];
   expect(key).toBeDefined();
   expect(html.split(key!).length).toBe(2);
@@ -400,6 +517,7 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   expect(formHtml).toContain(origin + mcpPath);
   expect(formHtml).toContain('data-copy="personal-url"');
   expect(formHtml).toContain('<script src="/assets/guide.js" defer></script>');
+  expect(formHtml).not.toContain("<details");
   const key = await issuedKey(await reader.post(connect, { action: "issue", label: "<Grok>" }));
   const row = await db.DB.prepare("SELECT * FROM personal_mcp_tokens").first<{ id: string }>();
   expect(row).toMatchObject({
@@ -422,6 +540,7 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
       expect(html).toContain("使えるキーは5個までです");
       expect(selectedApps(html)).toEqual(["codex"]);
       expect(html).not.toContain('id="ai-key"');
+      expect(html).not.toContain("<details");
     } else expect(html).toContain("名前なし");
   }
   expect((await reader.post(connect, { action: "revoke", id: row!.id }, "https://foreign.test")).status).toBe(403);
@@ -430,9 +549,100 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
     .bind(row!.id).first<string>("last_used_at");
   expect(used).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   expect(await (await reader.get(connect)).text()).toContain(`datetime="${used}"`);
-  expectRedirect(await reader.post(connect, { action: "revoke", id: row!.id }), connect, 303);
+  revokeNotice(await reader.post(connect, { action: "revoke", id: row!.id }));
   expect((await personalRpc(key, "ping")).status).toBe(401);
   expect(await issuedKey(await reader.post(connect, { action: "issue", label: "Muse" }))).not.toBe(key);
+});
+
+test("confirms a key before revoking it and shows its name once", async () => {
+  const { reader, cookie } = await registered();
+  const { cookie: secondCookie } = await complete({ email: other }, personal);
+  const second = browser(secondCookie);
+  expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
+  const key = await issuedKey(await reader.post(connect, { action: "issue", label: '"><b>確認</b>' }));
+  const id = await db.DB.prepare("SELECT id FROM personal_mcp_tokens").first<string>("id");
+  const path = connect + "/revoke/" + id;
+  const keys = await (await reader.get(connect)).text();
+  expect(keys).toContain(`class="button danger" href="${path}" aria-label="無効にする（「&quot;&gt;&lt;b&gt;確認&lt;/b&gt;」，${key.slice(0, 10)}…）">無効にする</a>`);
+  expect(keys).not.toContain('name="action" value="revoke"');
+
+  const confirm = await reader.get(path);
+  expect(confirm.status).toBe(200);
+  assertSecurity(confirm);
+  const html = await confirm.text();
+  expect(html).toContain("「&quot;&gt;&lt;b&gt;確認&lt;/b&gt;」");
+  expect(html).toContain(`<code>${key.slice(0, 10)}…</code>`);
+  expect(html).not.toContain(key);
+  expect(html).toContain(`action="${connect}" method="post">`);
+  expect(html).toContain('name="action" value="revoke"');
+  expect(html).toContain(`name="id" value="${id}"`);
+  expect(html).toContain('<button class="button danger">無効にする</button>');
+  expect(html).toContain(`class="button secondary" href="${connect}">やめる</a>`);
+  expectExternalScripts(html);
+
+  const missing = await (await reader.get("/missing")).text();
+  for (const wrong of [connect + "/revoke/missing", connect + "/revoke/%FF", path.replace("@my-notes", "@second")]) {
+    const response = await reader.get(wrong);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe(missing);
+  }
+  expect((await second.get(path)).status).toBe(404);
+  expect((await second.get(path.replace("@my-notes", "@second"))).status).toBe(404);
+  expect((await reader.post(connect, { action: "revoke", id: id! }, "https://foreign.test")).status).toBe(403);
+  expect((await personalRpc(key, "ping")).status).toBe(200);
+
+  const revoked = await reader.post(connect, { action: "revoke", id: id! });
+  const { location, name, flash } = revokeNotice(revoked);
+  expect(revoked.headers.getSetCookie()).toEqual([`${name}=${id}; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax`]);
+  const done = await browser(cookie + "; " + flash).get(location);
+  const donePage = await done.text();
+  expect(donePage).toContain('<p class="save-notice" role="status">「&quot;&gt;&lt;b&gt;確認&lt;/b&gt;」を無効にしました．</p>');
+  expect(donePage).not.toContain(path);
+  expect(donePage).not.toContain(key);
+  expect(done.headers.getSetCookie()).toEqual([`${name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`]);
+  expect(await (await reader.get(location)).text()).not.toContain('class="save-notice"');
+  const foreignNotice = await browser(secondCookie + "; " + flash).get(location.replace("@my-notes", "@second"));
+  expect(await foreignNotice.text()).not.toContain('class="save-notice"');
+  expect(foreignNotice.headers.getSetCookie()).toEqual([]);
+  expect((await personalRpc(key, "ping")).status).toBe(401);
+  const alreadyRevoked = await reader.get(path);
+  expect(alreadyRevoked.status).toBe(404);
+  expect(await alreadyRevoked.text()).toBe(missing);
+  expect((await reader.post(connect, { action: "revoke", id: id! })).status).toBe(404);
+});
+
+test("keeps pending revoke notices independent across tabs", async () => {
+  const { reader, cookie } = await registered();
+  const labels = ["Tab A", "Tab B"];
+  const [first, second] = await Promise.all(labels.map(async label => {
+    await issuedKey(await reader.post(connect, { action: "issue", label }));
+    const id = await db.DB.prepare("SELECT id FROM personal_mcp_tokens WHERE label = ?").bind(label).first<string>("id");
+    return revokeNotice(await reader.post(connect, { action: "revoke", id: id! }));
+  }));
+  expect(first.location).not.toBe(second.location);
+  const both = browser([cookie, first.flash, second.flash].join("; "));
+  for (const path of [connect, connect + "?revoked=" + crypto.randomUUID(), connect + "?revoked=%22%3E%3Cb%3E"]) {
+    const unrelated = await both.get(path);
+    expect(unrelated.headers.getSetCookie()).toEqual([]);
+    expect(await unrelated.text()).not.toContain('class="save-notice"');
+  }
+
+  const firstPage = await both.get(first.location);
+  expect(firstPage.headers.getSetCookie()).toEqual([`${first.name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`]);
+  const firstHtml = await firstPage.text();
+  expect(firstHtml).toContain("「Tab A」を無効にしました．");
+  expect(firstHtml).not.toContain("「Tab B」を無効にしました．");
+
+  const remaining = browser(cookie + "; " + second.flash);
+  const reloaded = await remaining.get(first.location);
+  expect(reloaded.headers.getSetCookie()).toEqual([]);
+  expect(await reloaded.text()).not.toContain('class="save-notice"');
+  const secondPage = await remaining.get(second.location);
+  expect(secondPage.headers.getSetCookie()).toEqual([`${second.name}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`]);
+  const secondHtml = await secondPage.text();
+  expect(secondHtml).toContain("「Tab B」を無効にしました．");
+  expect(secondHtml).not.toContain("「Tab A」を無効にしました．");
+  expect(await (await reader.get(second.location)).text()).not.toContain('class="save-notice"');
 });
 
 test("offers an AI choice and puts the corresponding copy button first", async () => {
@@ -801,19 +1011,21 @@ test("lets a verified guest use only their own personal workspace", async () => 
   const written = await call("karte_write_note", { title: "MCP note", body: "written by MCP", prefix: "Kt_9--" });
   expect(written).toMatchObject({ status: "ok", doc_id: expect.stringMatching(new RegExp(`^Kt_9---${uuid.source}$`)) });
   const mcpDoc = "/@my-notes/doc/" + written.doc_id;
-  expect(await (await reader.get("/@my-notes")).text()).toContain(`href="${mcpDoc}">MCP note</a>`);
+  const list = await (await reader.get("/@my-notes")).text();
+  expect(list).toContain(`href="${mcpDoc}">\n<span class="doc-title">MCP note</span>`);
+  expect(list).toContain("<code>Kt_9--</code>");
   const detail = await reader.get(mcpDoc);
   expect(detail.status).toBe(200);
   const html = await detail.text();
   expect(html).toContain("written by MCP");
   expect(html).toContain(`href="${mcpDoc}/edit"`);
-  expect(html).toContain(`action="${mcpDoc}/delete"`);
+  expect(html).toContain(`href="${mcpDoc}/delete"`);
   const edit = await reader.get(mcpDoc + "/edit");
   expect(edit.status).toBe(200);
   expect(await edit.text()).toContain(`action="${mcpDoc}"`);
   expectRedirect(await reader.post(mcpDoc, { title: "Edited note", body: "edited in Web" }), mcpDoc + "?saved=1", 303);
   expect(await (await reader.get(mcpDoc)).text()).toContain("edited in Web");
-  expectRedirect(await reader.post(mcpDoc + "/delete"), "/@my-notes", 303);
+  expectRedirect(await reader.post(mcpDoc + "/delete"), "/@my-notes?deleted=1", 303);
   expect((await reader.get(mcpDoc)).status).toBe(404);
 
   for (const path of ["/@second/mcp", "/mcp"]) {
