@@ -7,13 +7,13 @@ import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
 import { sync } from "./sync/sync";
 import { syncHealth } from "./sync/health";
-import { web } from "./web";
+import { adminPage, web } from "./web";
 import { response as webResponse } from "./web/layout";
 
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    const webPath = ["/", "/admin", "/guide", "/connect", "/onboarding", "/register", "/theme"].includes(url.pathname) ||
+    const webPath = ["/", "/guide", "/connect", "/onboarding", "/register", "/theme"].includes(url.pathname) ||
       ["/doc/", "/auth/", "/assets/", "/@"].some(prefix => url.pathname.startsWith(prefix));
     if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {
       return webPath ? webResponse(null, 404) : new Response(null, { status: 404 });
@@ -36,6 +36,10 @@ export default {
       if (callback) return callback;
     }
     if (webPath) return web(request, env, url);
+    if (url.pathname === "/admin") {
+      const page = await adminPage(request, env, url);
+      if (page) return page;
+    }
     return mcp(request, env);
   },
   async scheduled(_event, env) {

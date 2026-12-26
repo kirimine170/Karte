@@ -117,6 +117,24 @@ ${printable ? '<button id="print" class="secondary" type="button">印刷</button
 </div>`, theme, code, url, undefined, printable ? printPath : undefined, guideLink + personalLink(handle) + adminNav);
 }
 
+function isAdmin(env: Env, email: string) {
+  return list(env.ADMIN_EMAILS).has(email);
+}
+
+export async function adminPage(request: Request, env: Env, url: URL) {
+  const config = webConfig(env, request, url);
+  if (!config) return;
+  const user = await session(request, config).catch(() => undefined);
+  if (!user || !isAdmin(env, user.email)) return;
+  if (request.method !== "GET") return response(null, 405, { Allow: "GET" });
+  const theme = validTheme(cookieValue(request, themeCookie));
+  try {
+    return await admin(env, url, theme, user.shared);
+  } catch {
+    return message("表示できません | Karte", "<h1>画面を表示できませんでした．</h1>", theme, 500);
+  }
+}
+
 export async function web(request: Request, env: Env, url: URL) {
   const config = webConfig(env, request, url);
   if (!config) return response("404", 404);
@@ -124,8 +142,7 @@ export async function web(request: Request, env: Env, url: URL) {
   const theme = validTheme(cookieValue(request, themeCookie));
   const post = request.method === "POST";
   const personal = path.startsWith("/@");
-  const adminPage = path === "/admin";
-  if (post && !adminPage && !isSameOrigin(request, url.origin)) return response(null, 403);
+  if (post && !isSameOrigin(request, url.origin)) return response(null, 403);
   if (path === "/theme") {
     if (!post) return response(null, 405, { Allow: "POST" });
     const form = await readForm(request, 24576);
@@ -169,12 +186,10 @@ export async function web(request: Request, env: Env, url: URL) {
     const sharedPage = path === "/" || path.startsWith("/doc/");
     const personalPage = allowPost || path === "/register";
     const guidePage = path === "/guide" || path === "/connect";
-    if (!sharedPage && !personalPage && !guidePage && !adminPage) return response("404", 404);
+    if (!sharedPage && !personalPage && !guidePage) return response("404", 404);
 
     const user = await session(request, config);
-    const isAdmin = !!user && list(env.ADMIN_EMAILS).has(user.email);
-    const adminNav = isAdmin ? adminLink : "";
-    if (adminPage) return isAdmin ? await admin(env, url, theme, user.shared) : response("404", 404);
+    const adminNav = user && isAdmin(env, user.email) ? adminLink : "";
     if (!user && personalPage) return redirect("/auth/login?next=" + encodeURIComponent(path + url.search));
     if (!user && sharedPage && path !== "/") return redirect("/auth/login");
     if (path === "/register") return redirect("/onboarding");

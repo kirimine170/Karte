@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Env } from "../src/shared";
 import { safeNext } from "../src/web/auth";
-import { assertSecurity, complete, db, env, request } from "./web-fixtures";
+import { assertSecurity, complete, db, env, host, request } from "./web-fixtures";
 
 const owner = "shizuku.kirimine@hacksick.com";
 const reader = "kirimine170@gmail.com";
@@ -22,21 +22,28 @@ function browse(cookie: string, path: string, settings: Env = config, method = "
   return request(path, { method, headers: { Cookie: cookie } }, settings);
 }
 
+async function expectHidden(cookie = "", settings: Env = config) {
+  for (const method of ["GET", "POST"]) {
+    const hidden = await browse(cookie, "/admin", settings, method);
+    const unknown = await browse(cookie, "/no-such-page", settings, method);
+    expect(hidden.status).toBe(404);
+    expect(hidden.status).toBe(unknown.status);
+    expect([...hidden.headers]).toEqual([...unknown.headers]);
+    expect(await hidden.text()).toBe(await unknown.text());
+  }
+}
+
 test("hides the admin page and link from visitors, shared readers and open signup users", async () => {
-  const hidden = await request("/admin", undefined, config);
-  expect(hidden.status).toBe(404);
-  expect(hidden.headers.get("Location")).toBeNull();
-  expect(await hidden.text()).toBe("404");
-  assertSecurity(hidden);
+  await expectHidden();
+  await expectHidden("", { ...config, BETA_HOST: host });
+  await expectHidden("", { ...config, BETA_HOST: "other.example.test" });
   expect(await (await request("/guide", undefined, config)).text()).not.toContain(adminLink);
 
   for (const [email, handle, home] of [[reader, "reader", "/"], [guest, "guest", "/@guest"]]) {
     await register(email, handle);
     const { cookie } = await complete({ email, hd: undefined }, config);
     expect(cookie).not.toBe("");
-    const page = await browse(cookie, "/admin");
-    expect(page.status).toBe(404);
-    expect(page.headers.get("Location")).toBeNull();
+    await expectHidden(cookie);
     for (const path of [home, "/guide", "/connect", `/@${handle}/connect`]) {
       const response = await browse(cookie, path);
       expect(response.status).toBe(200);
@@ -73,6 +80,9 @@ test("shows only counts and metadata to the owner and filters literal search ter
   const response = await browse(cookie, "/admin");
   expect(response.status).toBe(200);
   assertSecurity(response);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  expect((await browse(cookie, "/admin", { ...config, BETA_HOST: host })).status).toBe(200);
+  await expectHidden(cookie, { ...config, BETA_HOST: "other.example.test" });
   const html = await response.text();
   for (const value of ["3 / 100", "<dt>個人ノート</dt><dd>2</dd>", "<dt>有効な個人 AI キー</dt><dd>1</dd>",
     "<dt>共有文書</dt><dd>1</dd>", "オープン登録", "エラー", "2026/01/03 2:00", "2026/01/04 3:12",
@@ -108,10 +118,10 @@ test("requires an exact allowlist entry and a valid session", async () => {
   const { cookie } = await complete({ email: owner, hd: undefined }, config);
   for (const ADMIN_EMAILS of ["", undefined, "hacksick.com", owner + ".example", "x" + owner]) {
     const settings = { ...config, ADMIN_EMAILS };
-    expect((await browse(cookie, "/admin", settings)).status).toBe(404);
+    await expectHidden(cookie, settings);
     expect(await (await browse(cookie, "/", settings)).text()).not.toContain(adminLink);
   }
-  expect((await browse(cookie + "!", "/admin")).status).toBe(404);
+  await expectHidden(cookie + "!");
   const html = await (await browse(cookie, "/admin", { ...config, PERSONAL_OPEN_SIGNUP: "off" })).text();
   expect(html).toContain("招待制");
   expect(html).toContain("不明");
