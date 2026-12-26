@@ -27,6 +27,8 @@ type Member = {
 
 export async function admin(env: Env, url: URL, theme: Theme, shared: boolean) {
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, queryLimit);
+  const location = new URL("/admin", url);
+  if (query) location.searchParams.set("q", query);
   const pattern = "%" + query.replace(/[!%_]/g, char => "!" + char) + "%";
   const [totals, members, sync] = await Promise.all([
     env.DB.prepare(`SELECT
@@ -73,7 +75,7 @@ export async function admin(env: Env, url: URL, theme: Theme, shared: boolean) {
 ${rows ? `<div class="table-scroll" tabindex="0" role="region" aria-label="登録済みユーザーの一覧"><table>
 <thead><tr><th scope="col">個人 ID</th><th scope="col">メールアドレス</th><th scope="col">登録日時（JST）</th>
 <th scope="col">個人ノート</th><th scope="col">有効なキー</th><th scope="col">キーの最終利用（JST）</th></tr></thead>
-<tbody>${rows}</tbody></table></div>` : "<p>該当するユーザーはいません。</p>"}
-</section></main>`, theme, 200, url, undefined, undefined,
+<tbody>${rows}</tbody></table></div>` : "<p>該当するユーザーはいません．</p>"}
+</section></main>`, theme, 200, location, undefined, undefined,
     guideLink + (shared ? '<a href="/">共有 Karte</a>' : "") + adminLink);
 }

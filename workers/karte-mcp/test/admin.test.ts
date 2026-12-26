@@ -111,7 +111,35 @@ test("shows only counts and metadata to the owner and filters literal search ter
   expect(empty).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(empty).not.toContain(payload);
   expect(empty).toContain("0 件");
-  expect(empty).toContain("該当するユーザーはいません。");
+  expect(empty).toContain("該当するユーザーはいません．");
+});
+
+test("keeps only the bounded search in the theme form", async () => {
+  const { cookie } = await complete({ email: owner, hd: undefined }, config);
+  const bounded = "search term ".repeat(17).slice(0, 200);
+  const long = bounded + "extra";
+  const query = new URLSearchParams({ q: long, extra: "discard" });
+  const html = await (await browse(cookie, "/admin?" + query)).text();
+  expect(html).not.toContain(long);
+  expect(html).not.toContain(new URLSearchParams({ q: long }).toString());
+  expect(html).toContain(`name="next" value="/admin?${new URLSearchParams({ q: bounded })}"`);
+  const blank = await (await browse(cookie, "/admin?q=+&extra=discard")).text();
+  expect(blank).toContain('name="next" value="/admin"');
+});
+
+test("hides admin when the owner's web access is removed", async () => {
+  await register(owner, "owner");
+  const { cookie } = await complete({ email: owner, hd: undefined }, config);
+  expect((await browse(cookie, "/admin")).status).toBe(200);
+
+  const settings = {
+    ...config, PERSONAL_OPEN_SIGNUP: "off",
+    WEB_ALLOWED_EMAILS: reader, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: "",
+  };
+  await expectHidden(cookie, settings);
+  for (const path of ["/", "/guide", "/connect", "/@owner", "/@owner/connect"]) {
+    expect(await (await browse(cookie, path, settings)).text()).not.toContain(adminLink);
+  }
 });
 
 test("requires an exact allowlist entry and a valid session", async () => {
