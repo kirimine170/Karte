@@ -1070,13 +1070,16 @@ test.each([redirectUri, claudeUri, grokUri])("connects %s to personal notes with
     const rpc = await response.json<{ result: { content: { text: string }[] } }>();
     return JSON.parse(rpc.result.content[0].text);
   };
-  const { doc_id } = await call("karte_write_note", { title: "Personal note", body: "Original" });
+  const { doc_id } = await call("karte_write_note", { title: "Personal note", body: "Original", prefix: "KT" });
+  expect(doc_id).toMatch(/^KT-[0-9a-f-]{36}$/);
   expect(await call("karte_search", { query: "Personal" })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
+  expect(await call("karte_search", { query: "Original" })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
+  expect(await call("karte_search", { query: "KT" })).toEqual({ status: "ok", results: [] });
   expect(await call("karte_read", { id: "other-note" })).toMatchObject({ status: "not_found" });
   expect(await call("karte_edit", { id: "other-note", title: "Updated", body: "Revised" })).toMatchObject({ status: "not_found" });
-  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { body: "Original" } });
-  expect(await call("karte_edit", { doc_id, title: "Updated", body: "Revised" })).toMatchObject({ status: "ok" });
-  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { body: "Revised" } });
+  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { doc_id, body: "Original" } });
+  expect(await call("karte_edit", { doc_id, title: "Updated", body: "Revised" })).toMatchObject({ status: "ok", doc_id });
+  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { doc_id, body: "Revised" } });
   expect((await db.DB.prepare("SELECT owner_handle FROM personal_docs WHERE doc_id = ?").bind(doc_id).all()).results)
     .toEqual([{ owner_handle: "my-notes" }]);
   expect((await oauthMcp(tokens.access_token, undefined, undefined, openSignup)).status).toBe(401);
