@@ -36,8 +36,6 @@ a{color:inherit}
 .header-divider{height:20px;width:1px;background:var(--border)}
 .app-description{font-size:11px;color:#a19aa9;letter-spacing:.3px}
 .header-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
-.local-badge{display:flex;align-items:center;gap:6px;font-size:8px;letter-spacing:1.2px;color:#9d96a5;margin-right:12px}
-.local-badge span{width:5px;height:5px;border-radius:50%;background:#a0b89c}
 .app-layout{display:grid;grid-template-columns:326px minmax(0,1fr);min-height:calc(100vh - 76px)}
 .editor{background:#fff;border-right:1px solid var(--border);position:sticky;top:0;height:calc(100vh - 76px);display:flex;flex-direction:column;min-height:650px}
 .editor-heading{display:flex;justify-content:space-between;align-items:center;padding:26px 23px 18px}
@@ -201,8 +199,7 @@ tbody tr:last-child>*{border-bottom:0}
 .view-tab{font-size:10px;gap:4px}
 .view-tab svg{width:13px}
 .preview-settings summary{font-size:9px}
-.comparison-hint{display:none}
-.local-badge{display:none}}
+.comparison-hint{display:none}}
 @media(max-width:900px){.app-header{padding:0 20px;gap:15px}
 .app-description{display:none}
 .header-divider{display:none}
@@ -228,7 +225,7 @@ tbody tr:last-child>*{border-bottom:0}
 .guide-cards{grid-template-columns:1fr}
 .custom-settings{flex-wrap:wrap}
 .custom-settings>span{display:none}}
-@media(max-width:640px){.app-header{height:65px;padding:0 17px}
+@media(max-width:640px){.app-header{height:auto;min-height:65px;padding:8px 12px;gap:4px 10px;flex-wrap:wrap}
 .brand{font-size:21px}
 .brand-icon{width:29px;height:29px;border-radius:8px}
 .brand-icon svg{width:19px}

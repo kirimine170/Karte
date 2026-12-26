@@ -50,16 +50,20 @@ func (a *App) savePostLabFile(filename, label, pattern string, data []byte) (str
 	if ctx == nil {
 		return "", fmt.Errorf("application runtime is not ready")
 	}
-	return savePostLabExport(ctx, filename, label, pattern, data)
+	return savePostLabExport(ctx, runtime.SaveDialogOptions{
+		Title: label + "を保存", DefaultFilename: filename,
+		Filters: []runtime.FileFilter{{DisplayName: label, Pattern: pattern}},
+	}, data)
 }
 
-func savePostLabExport(ctx context.Context, filename, label, pattern string, data []byte) (string, error) {
-	path, err := postLabSaveDialog(ctx, runtime.SaveDialogOptions{Title: label + "を保存", DefaultFilename: filename, Filters: []runtime.FileFilter{{DisplayName: label, Pattern: pattern}}})
+func savePostLabExport(ctx context.Context, options runtime.SaveDialogOptions, data []byte) (string, error) {
+	path, err := postLabSaveDialog(ctx, options)
 	if err != nil || path == "" {
 		return "", err
 	}
 	// Only the native dialog selects a destination．The embedded editor supplies no path．
-	f, err := os.CreateTemp(filepath.Dir(path), ".karte-postlab-*")
+	// The shared-folder mirror ignores this prefix until the rename publishes the complete file．
+	f, err := os.CreateTemp(filepath.Dir(path), ".karte-write-postlab-*")
 	if err != nil {
 		return "", err
 	}
