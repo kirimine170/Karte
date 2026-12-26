@@ -1,3 +1,4 @@
+import { ephyToken, findEphyAuth, useEphyLink } from "./ephy-links";
 import { oauthConfig, oauthPersonalIdentity, personalChallenge } from "./oauth";
 import { audit } from "./mcp";
 import { authenticateKey } from "./personal-keys";
@@ -117,20 +118,27 @@ async function post(request: Request, env: Env, handle: string) {
   }
   try {
     const authorization = request.headers.get("Authorization") ?? "";
-    if (!await authenticateKey(env, handle, authorization)) {
+    const token = ephyToken(authorization);
+    const unauthorized = (config: ReturnType<typeof oauthConfig>) =>
+      plain(401, "Unauthorized", { "WWW-Authenticate": personalChallenge(config, handle) });
+    const ephy = token ? await findEphyAuth(env, handle, token) : undefined;
+    if (token) {
+      if (!ephy) return unauthorized(oauthConfig(env, request));
+    } else if (!await authenticateKey(env, handle, authorization)) {
       const config = oauthConfig(env, request);
       if (!config || !await oauthPersonalIdentity(env, config, handle, authorization)) {
-        return plain(401, "Unauthorized", { "WWW-Authenticate": personalChallenge(config, handle) });
+        return unauthorized(config);
       }
     }
-    if (!jsonMedia(request)) return plain(415, "Expected application/json");
-    let input;
-    try {
-      // A JSON string can encode each UTF-16 unit as six bytes.
-      input = await requestText(request, 6 * (titleLimit + bodyLimit) + 4096);
-    } catch {
-      return plain(400, "Invalid request body");
+    const media = jsonMedia(request);
+    // A JSON string can encode each UTF-16 unit as six bytes.
+    const input = media ? await requestText(request, 6 * (titleLimit + bodyLimit) + 4096).catch(() => undefined) : undefined;
+    // 本文を待っている間に解除された連携も拒否する．
+    if (ephy && !await useEphyLink(env.DB, ephy)) {
+      return unauthorized(oauthConfig(env, request));
     }
+    if (!media) return plain(415, "Expected application/json");
+    if (input === undefined) return plain(400, "Invalid request body");
     return await dispatch(input, request.headers.get("MCP-Protocol-Version"), {
       name: "karte-personal",
       instructions: "自分のノートを検索し，読んだり書いたりできます．",

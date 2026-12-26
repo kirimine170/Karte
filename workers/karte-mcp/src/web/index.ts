@@ -9,6 +9,7 @@ import { admin } from "./admin";
 import { callback, list, cookie, cookieValue, isSameOrigin, login, loginCookie, loginNext, safeNext, session, sessionCookie, webConfig } from "./auth";
 import { renderNote, useCsv } from "./csv";
 import { personalHandle, personalPath } from "../personal";
+import { ephyLink, ephyUnlink } from "./ephy";
 import { escape, guidePath, listBack, message, missingPage, page, printPath, printScript, redirect, requestTheme, response,
   stylePath, themeAge, themeChoice, themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
@@ -287,6 +288,8 @@ export async function web(request: Request, env: Env, url: URL) {
     if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);
     if (match && handle) {
       if (match[2] === "connect") return await personalConnect(request, env.DB, handle, user, context);
+      if (match[2] === "ephy") return await ephyLink(request, env, handle, user, context);
+      if (match[2] === "ephy/unlink") return await ephyUnlink(request, env.DB, handle, context);
       const revoke = !post && /^connect\/revoke\/([^/]+)$/.exec(match[2] ?? "");
       if (revoke) return await revokeConfirmation(env.DB, handle, revoke[1], context);
       return await personalWorkspace(request, env.DB, handle, match[2] ?? "", context, body => markdown.render(body));
