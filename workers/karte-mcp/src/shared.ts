@@ -23,6 +23,7 @@ export interface Env {
   PERSONAL_ALLOWED_EMAILS?: string;
   PERSONAL_OPEN_SIGNUP?: string;
   WEB_ALLOWED_DOMAINS?: string;
+  EPHY_ORIGIN?: string;
 }
 
 export const encode = (value: string) => new TextEncoder().encode(value);

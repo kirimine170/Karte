@@ -22,6 +22,7 @@
     "ADMIN_EMAILS": "shizuku.kirimine@hacksick.com",
     "WEB_ALLOWED_DOMAINS": "",
     "PERSONAL_OPEN_SIGNUP": "on",
-    "PERSONAL_ALLOWED_EMAILS": ""
+    "PERSONAL_ALLOWED_EMAILS": "",
+    "EPHY_ORIGIN": ""
   }
 }

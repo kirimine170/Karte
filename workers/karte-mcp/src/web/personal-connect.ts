@@ -85,6 +85,7 @@ ${notice}<p>AI に自分のノートを読んだり書いたりしてもらう�
 ${copy("personal-url", "接続先 URL", context.url.origin + home + "/mcp")}
 <p>ChatGPT と Claude は，この URL と Google ログインだけでつながります．AI 接続キーの発行は不要です．</p>
 <p><a href="/guide?ai=chatgpt">ChatGPT の設定</a> · <a href="/guide?ai=claude">Claude の設定</a> · <a href="/guide?ai=grok">Grok Bot の設定</a> · <a href="/guide?ai=muse">Muse の設定</a></p>
+<p><a href="${home}/ephy">ephy と連携する（同一メールアドレスで確認）</a></p>
 ${key && !error ? `<details class="issue-options"><summary>別のキーを発行する</summary>${issueForm}</details>`
     : `<h3>新しいキーを発行する</h3>${issueForm}`}
 <h3>使えるキー（${keys.length} / ${keyLimit}）</h3>
