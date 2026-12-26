@@ -261,26 +261,42 @@ test("enforces one active link during simultaneous requests and in the database"
     .rejects.toThrow("UNIQUE constraint failed: ephy_links.owner_handle");
 });
 
-test("offers the configured ephy link only for an active link and leaves personal notes alone", async () => {
+test("offers the configured ephy link only for an active link, including on personal note pages", async () => {
   const client = await registered();
   const enabled = { ...env, EPHY_ORIGIN: "https://ephy.example.test" };
   const getEnabled = browser(client.cookie, enabled).get;
-  const note = `${home}/doc/${await personalCreate(db.DB, handle, { title: "My note", body: "Text" })}`;
+  const id = await personalCreate(db.DB, handle, { title: "My note & more", body: "Text" });
+  const note = `${home}/doc/${id}`;
+  const askHref = (prompt?: string) => {
+    const url = new URL("https://ephy.example.test/");
+    url.searchParams.set("from", "karte");
+    if (prompt) url.searchParams.set("prompt", prompt);
+    return url.href.replace(/&/g, "&amp;");
+  };
+  const noteAsk = `<p class="ephy-ask"><a href="${askHref(`Karte Personal のノート「My note & more」（${origin}${note}）について相談したいです．`)}" rel="noreferrer">${ask}</a></p>`;
   const original = await (await client.get(note)).text();
   for (const value of [undefined, "", enabled.EPHY_ORIGIN]) {
     expect(await (await browser(client.cookie, { ...env, EPHY_ORIGIN: value }).get(path)).text()).not.toContain(ask);
+    expect(await (await browser(client.cookie, { ...env, EPHY_ORIGIN: value }).get(note)).text()).toBe(original);
   }
   await tokenFrom(await client.post(path, linkForm));
   expect(await (await getEnabled(path + "?ephy_origin=https://foreign.test/")).text())
-    .toContain('href="https://ephy.example.test/" rel="noreferrer">' + ask);
-  expect(await (await getEnabled(note)).text()).toBe(original);
+    .toContain(`href="${askHref()}" rel="noreferrer">` + ask);
+  const linkedNote = await (await getEnabled(note)).text();
+  expect(linkedNote).toContain(noteAsk);
+  expect(linkedNote.indexOf(noteAsk)).toBeGreaterThan(linkedNote.indexOf("/delete"));
+  expect(linkedNote.indexOf(noteAsk)).toBeLessThan(linkedNote.indexOf("<article>"));
+  for (const other of [note + "/edit", home + "/new", home]) {
+    expect(await (await getEnabled(other)).text()).not.toContain(ask);
+  }
   for (const value of [undefined, "", "http://ephy.example.test", "https://ephy.example.test/path", "https://ephy.example.test/../",
     "https://ephy.example.test?", "https://ephy.example.test#", "https://user:pass@ephy.example.test", "https://@ephy.example.test",
-    "https://ephy.example.test\\", "https://ephy.example.test\n", "https://ephy.example.test\u0000", "https://"]) {
+    "https://ephy.example.test\\\\", "https://ephy.example.test\\n", "https://ephy.example.test\\u0000", "https://"]) {
     const get = browser(client.cookie, { ...env, EPHY_ORIGIN: value }).get;
     expect(await (await get(path)).text()).not.toContain(ask);
     expect(await (await get(note)).text()).toBe(original);
   }
   await client.post(unlink, { id: (await links())[0].id });
   expect(await (await getEnabled(path)).text()).not.toContain(ask);
+  expect(await (await getEnabled(note)).text()).toBe(original);
 });

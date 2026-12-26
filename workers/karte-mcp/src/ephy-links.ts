@@ -5,6 +5,22 @@ type EphyLink = { id: string; ephy_email: string; token_prefix: string; created_
 type EphyAuth = { id: string; handle: string; email: string; hosted: number; hash: string };
 const linkFields = "id, ephy_email, token_prefix, created_at, last_used_at";
 
+export function ephyOrigin(value?: string) {
+  if (!value || !/^https:\/\/[^/?#@\\\s\p{Cc}]+\/?$/iu.test(value)) return;
+  try {
+    return new URL(value).origin;
+  } catch {
+    return;
+  }
+}
+
+export function ephyAskUrl(origin: string, prompt?: string) {
+  const url = new URL("/", origin);
+  url.searchParams.set("from", "karte");
+  if (prompt) url.searchParams.set("prompt", prompt);
+  return url.href;
+}
+
 export function activeEphyLink(db: D1Database, handle: string) {
   return db.prepare(`SELECT ${linkFields}
     FROM ephy_links WHERE owner_handle = ? AND revoked_at IS NULL`).bind(handle)

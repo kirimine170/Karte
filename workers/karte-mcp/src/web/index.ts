@@ -292,7 +292,7 @@ export async function web(request: Request, env: Env, url: URL) {
       if (match[2] === "ephy/unlink") return await ephyUnlink(request, env.DB, handle, context);
       const revoke = !post && /^connect\/revoke\/([^/]+)$/.exec(match[2] ?? "");
       if (revoke) return await revokeConfirmation(env.DB, handle, revoke[1], context);
-      return await personalWorkspace(request, env.DB, handle, match[2] ?? "", context, body => markdown.render(body));
+      return await personalWorkspace(request, env, handle, user.email, match[2] ?? "", context, body => markdown.render(body));
     }
     return await workspace(env, "web:" + user.email, context);
   } catch {
