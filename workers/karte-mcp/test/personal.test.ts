@@ -7,6 +7,7 @@ const setupNotice = "ID を登録したら，個人 Karte の「AI とつなぐ�
 const other = "other@example.test";
 const personal = { ...env, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: ` ${email.toUpperCase()} , ${other} ` };
 const sharedEmail = { ...env, WEB_ALLOWED_DOMAINS: "", WEB_ALLOWED_EMAILS: email };
+const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
 
 function browser(cookie: string, config: Env = personal) {
   return {
@@ -210,7 +211,7 @@ test("scopes notes and mutations to their owner", async () => {
   const body = "## Note\n\n<script>secret</script>\n\n[bad](javascript:alert%281%29)\n\nMATCH 100%\n\n| Heading |\n| ---: |\n| Cell |";
   const created = await reader.post("/@first/new", { title: "First <note>", body });
   const doc = created.headers.get("Location")!;
-  expect(doc).toMatch(/^\/@first\/doc\/[a-f0-9-]{36}$/);
+  expect(doc).toMatch(new RegExp(`^/@first/doc/${uuid.source}$`));
   expectRedirect(created, doc, 303);
   const id = doc.split("/").at(-1)!;
   await sharedNote(id, "Shared secret");
@@ -546,15 +547,23 @@ test("serves personal MCP tools with owner isolation and audit events", async ()
   expect(notice.status).toBe(202);
   expect(notice.body).toBeNull();
   expect((await rpc("ping")).result).toEqual({});
-  expect((await rpc("tools/list")).result.tools?.map(tool => tool.name)).toEqual([
+  const { tools } = (await rpc("tools/list")).result;
+  expect(tools?.map(tool => tool.name)).toEqual([
     "karte_search", "karte_read", "karte_write_note", "karte_edit",
   ]);
+  expect(tools?.find(tool => tool.name === "karte_write_note")).toMatchObject({
+    description: expect.stringContaining("prefix-UUID"),
+    inputSchema: {
+      properties: { prefix: { type: "string", description: expect.stringContaining("空なら省略") } },
+      required: ["title", "body"],
+    },
+  });
   const call = async (name: string, args?: object) => {
     const { result } = await rpc("tools/call", { name, arguments: args });
     return { error: result.isError, ...JSON.parse(result.content![0].text) };
   };
   const created = await call("karte_write_note", { title: " Own match ", body: "first\r\nline" });
-  expect(created).toMatchObject({ status: "ok", doc_id: expect.any(String) });
+  expect(created).toMatchObject({ status: "ok", doc_id: expect.stringMatching(new RegExp(`^${uuid.source}$`)) });
   const id = created.doc_id;
   const results = [{ doc_id: id, title: "Own match" }];
   expect(await call("karte_search")).toMatchObject({ results });
@@ -582,6 +591,31 @@ test("serves personal MCP tools with owner isolation and audit events", async ()
   expect(await (await second.get(otherDoc)).text()).toContain("Other match");
   expect(await db.AUDIT.prepare("SELECT count(*) AS n FROM audit_events WHERE operation = 'search' AND status = 'ok'").first("n")).toBe(3);
   expect(await db.AUDIT.prepare("SELECT count(*) AS n FROM write_audit_events WHERE status = 'ok'").first("n")).toBe(2);
+});
+
+test("validates and trims personal MCP note prefixes", async () => {
+  const { reader } = await registered();
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const write = async (prefix: unknown) => {
+    const response = await personalRpc(key, "tools/call", {
+      name: "karte_write_note", arguments: { title: "Prefixed note", body: "", prefix },
+    });
+    expect(response.status).toBe(200);
+    const { result } = await response.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+    return { error: result.isError, ...JSON.parse(result.content[0].text) };
+  };
+  for (const prefix of [null, 42, true, {}, [], "_KT", "-KT", "K/T", "K\\T", "K.T", "K T", "日本語", "<KT>", "A".repeat(17), "KT\nNEXT", "KT\rNEXT", "KT\u2028NEXT"]) {
+    expect(await write(prefix), JSON.stringify(prefix)).toEqual({
+      error: true, status: "invalid",
+      message: "prefix は文字列で指定してください．先頭は半角英数字です．半角英数字と _ と - が使えます．16文字までです．",
+    });
+  }
+  expect(await db.DB.prepare("SELECT count(*) AS n FROM personal_docs").first("n")).toBe(0);
+  for (const [prefix, start] of [["", ""], [" \t\n　", ""], [" \tKt_9--\n", "Kt_9---"], ["9", "9-"], ["A".repeat(16), "A".repeat(16) + "-"]]) {
+    expect(await write(prefix), JSON.stringify(prefix)).toMatchObject({
+      status: "ok", doc_id: expect.stringMatching(new RegExp(`^${start}${uuid.source}$`)),
+    });
+  }
 });
 
 test("rejects ambiguous forms, control characters and unsupported methods without changing keys", async () => {
@@ -736,9 +770,23 @@ test("lets a verified guest use only their own personal workspace", async () => 
     return JSON.parse(result.content[0].text);
   };
   expect(await call("karte_search", { query: "Guest" })).toMatchObject({ results: [{ title: "Guest note" }] });
-  const written = await call("karte_write_note", { title: "MCP note", body: "written by MCP" });
-  expect(written).toMatchObject({ status: "ok", doc_id: expect.any(String) });
-  expect(await (await reader.get("/@my-notes/doc/" + written.doc_id)).text()).toContain("written by MCP");
+  const written = await call("karte_write_note", { title: "MCP note", body: "written by MCP", prefix: "Kt_9--" });
+  expect(written).toMatchObject({ status: "ok", doc_id: expect.stringMatching(new RegExp(`^Kt_9---${uuid.source}$`)) });
+  const mcpDoc = "/@my-notes/doc/" + written.doc_id;
+  expect(await (await reader.get("/@my-notes")).text()).toContain(`href="${mcpDoc}">MCP note</a>`);
+  const detail = await reader.get(mcpDoc);
+  expect(detail.status).toBe(200);
+  const html = await detail.text();
+  expect(html).toContain("written by MCP");
+  expect(html).toContain(`href="${mcpDoc}/edit"`);
+  expect(html).toContain(`action="${mcpDoc}/delete"`);
+  const edit = await reader.get(mcpDoc + "/edit");
+  expect(edit.status).toBe(200);
+  expect(await edit.text()).toContain(`action="${mcpDoc}"`);
+  expectRedirect(await reader.post(mcpDoc, { title: "Edited note", body: "edited in Web" }), mcpDoc, 303);
+  expect(await (await reader.get(mcpDoc)).text()).toContain("edited in Web");
+  expectRedirect(await reader.post(mcpDoc + "/delete"), "/@my-notes", 303);
+  expect((await reader.get(mcpDoc)).status).toBe(404);
 
   for (const path of ["/@second/mcp", "/mcp"]) {
     expect((await personalRpc(key, "ping", undefined, path, openSignup)).status).toBe(401);

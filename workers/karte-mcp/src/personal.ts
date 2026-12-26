@@ -54,8 +54,9 @@ export function personalRead(db: D1Database, handle: string, id: string) {
     .bind(handle, id).first<PersonalNote>();
 }
 
-export async function personalCreate(db: D1Database, handle: string, { title, body }: PersonalNote) {
-  const id = crypto.randomUUID();
+export async function personalCreate(db: D1Database, handle: string, { title, body }: PersonalNote, prefix?: string) {
+  const uuid = crypto.randomUUID();
+  const id = prefix ? `${prefix}-${uuid}` : uuid;
   const date = now();
   await db.prepare(`INSERT INTO personal_docs
     (owner_handle, doc_id, title, body, title_lower, body_lower, created_at, updated_at)

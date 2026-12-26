@@ -9,6 +9,8 @@ const idFields = { id: { type: "string" }, doc_id: { type: "string" } };
 const noteFields = { title: { type: "string", maxLength: titleLimit }, body: { type: "string", maxLength: bodyLimit } };
 const noteRequired = ["title", "body"];
 const idRequired = [{ required: ["id"] }, { required: ["doc_id"] }];
+const prefixPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
+const prefixRules = "先頭は半角英数字です．半角英数字と _ と - が使えます．16文字までです．";
 const tools = [
   {
     name: "karte_search", description: "自分のノートを検索します．",
@@ -19,8 +21,20 @@ const tools = [
     inputSchema: { type: "object", properties: idFields, anyOf: idRequired },
   },
   {
-    name: "karte_write_note", description: "自分の Karte にノートを作ります．",
-    inputSchema: { type: "object", properties: noteFields, required: noteRequired },
+    name: "karte_write_note",
+    description: "自分の Karte にノートを作ります．prefix を指定すると，ID は prefix-UUID になります．省略すると UUID のみになります．",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...noteFields,
+        prefix: {
+          type: "string",
+          description: "前後の空白を取り除き，空なら省略と同じです．" + prefixRules +
+            "ハイフンは末尾に置いたり，続けたりできます．大文字と小文字はそのまま使います．",
+        },
+      },
+      required: noteRequired,
+    },
   },
   {
     name: "karte_edit", description: "自分のノートのタイトルと本文を更新します．",
@@ -39,6 +53,7 @@ function toolError(status: string, code: string, message: string) {
 }
 
 const invalid = toolError("invalid", "invalid_arguments", "入力が正しくありません．");
+const invalidPrefix = toolError("invalid", "invalid_arguments", "prefix は文字列で指定してください．" + prefixRules);
 const missing = toolError("not_found", "not_found", "ノートが見つかりません．");
 
 async function runTool(db: D1Database, handle: string, name: ToolName, args: unknown) {
@@ -66,7 +81,11 @@ async function runTool(db: D1Database, handle: string, name: ToolName, args: unk
 
   const note = { title, body };
   if (name === "karte_write_note") {
-    const docId = await personalCreate(db, handle, note);
+    const rawPrefix = input.prefix === undefined ? "" : input.prefix;
+    if (typeof rawPrefix !== "string") return invalidPrefix;
+    const prefix = rawPrefix.trim();
+    if (prefix && !prefixPattern.test(prefix)) return invalidPrefix;
+    const docId = await personalCreate(db, handle, note, prefix);
     return { payload: { status: "ok", doc_id: docId }, count: 1, code: null };
   }
   if (typeof id !== "string" || !id) return invalid;
