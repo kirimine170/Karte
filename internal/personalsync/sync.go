@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -138,7 +139,9 @@ func (r *run) reconcile(id string, link entry, listed string, retry bool) error 
 	if err != nil {
 		return err
 	}
-	if link.UpdatedAt != "" && listed == link.UpdatedAt && !link.Pulling {
+	// Windows cannot flush directory entries. A missing file could be a lost pull.
+	restoreMissing := runtime.GOOS == "windows" && !local.exists()
+	if link.UpdatedAt != "" && listed == link.UpdatedAt && !link.Pulling && !restoreMissing {
 		return r.sameVersion(id, link, local, retry)
 	}
 	// Confirm missing entries and fetch changed documents before any local write.
@@ -150,17 +153,23 @@ func (r *run) reconcile(id string, link entry, listed string, retry bool) error 
 		return err
 	}
 	if !local.exists() {
-		if !link.Pulling && doc.note.hash() == link.Hash {
+		if !link.Pulling && !restoreMissing && doc.note.hash() == link.Hash {
 			link.UpdatedAt = doc.UpdatedAt
 			return r.sameVersion(id, link, local, retry)
 		}
 		if !link.Pulling {
-			r.result.Conflicts = append(r.result.Conflicts, link.Path+"（Personal の変更を戻しました）")
+			r.result.Conflicts = append(r.result.Conflicts, link.Path+"（Personal から戻しました）")
 		}
 		return r.pull(doc, link.Path, local)
 	}
 	localHash, remoteHash := local.note.hash(), doc.note.hash()
 	if localHash == remoteHash {
+		if link.Pulling {
+			// A previous pull may have installed the link without flushing it.
+			if err := r.fs.SyncDir("notes"); err != nil {
+				return err
+			}
+		}
 		return r.record(id, entry{Path: link.Path, UpdatedAt: doc.UpdatedAt, Hash: remoteHash})
 	}
 	if link.UpdatedAt == "" {

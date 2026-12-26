@@ -210,6 +210,14 @@ func (w *Writer) Remove(name string) error {
 	return syncDirectory(w.root, filepath.Dir(name))
 }
 
+// SyncDir flushes directory entries where the platform supports it.
+func (w *Writer) SyncDir(name string) error {
+	if err := w.check(name); err != nil {
+		return err
+	}
+	return syncDirectory(w.root, filepath.FromSlash(name))
+}
+
 // ReadLimit bounds untrusted mailbox reads before allocating their payload．
 func (w *Writer) ReadLimit(name string, limit int64) ([]byte, error) {
 	if err := w.check(name); err != nil {

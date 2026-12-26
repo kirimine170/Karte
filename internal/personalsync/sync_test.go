@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -175,11 +176,20 @@ func TestSyncRoundTripAndDeletes(t *testing.T) {
 	}
 	delete(f.docs, "prefix-remote")
 	data = f.sync(t)
-	if len(data.Docs) != 0 || data.Last.LocalDeleted != 1 || data.Last.RemoteDeleted != 1 || len(f.docs) != 0 {
+	if data.Last.Error != "" || data.Last.LocalDeleted != 1 {
 		t.Fatalf("delete: %+v", data.Last)
 	}
 	if _, err := os.Stat(pulled); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("local file remains: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if data.Last.RemoteDeleted != 0 || data.Last.Pulled != 1 || len(f.docs) != 1 ||
+			data.Docs[newID].Path != filepath.Base(newPath) ||
+			string(readFile(t, newPath)) != string(markdown(f.docs[newID].note)) {
+			t.Fatalf("missing file was not restored: %+v", data.Last)
+		}
+	} else if data.Last.RemoteDeleted != 1 || len(data.Docs) != 0 || len(f.docs) != 0 {
+		t.Fatalf("remote file remains: %+v", data.Last)
 	}
 }
 
@@ -197,11 +207,15 @@ func TestSyncConflictAndDeletionWithEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := note{"Remote", "keep me too"}
-	// Change Personal after the list so both PUT and DELETE receive 409.
+	// Change Personal after listing so the local edits and removals still race.
+	missingRequest := http.MethodDelete
+	if runtime.GOOS == "windows" {
+		missingRequest = http.MethodGet
+	}
 	f.mu.Lock()
 	f.before = func(_ http.ResponseWriter, req *http.Request) bool {
 		id := filepath.Base(req.URL.Path)
-		if req.Method == "PUT" && id == "updated-both" || req.Method == "DELETE" && id == "deleted-here" {
+		if req.Method == http.MethodPut && id == "updated-both" || req.Method == missingRequest && id == "deleted-here" {
 			f.put(id, other)
 		}
 		return false

@@ -130,6 +130,9 @@ func (w *workspace) recoverMove() error {
 		if err := w.root.Link(backup, path); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
+		if err := w.syncMove(); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -247,7 +250,10 @@ func (w *workspace) replace(name, expected string, data []byte) error {
 				return err
 			}
 		}
-		return w.root.Link(temp, path)
+		if err := w.root.Link(temp, path); err != nil {
+			return err
+		}
+		return w.fs.SyncDir("notes")
 	}
 	return w.backup(name, expected)
 }
@@ -270,12 +276,23 @@ func (w *workspace) backup(name, expected string) error {
 	if err := w.root.Rename(notePath(name), path); err != nil {
 		return err
 	}
+	if err := w.syncMove(); err != nil {
+		return err
+	}
 	raw, err := w.fs.ReadLimit(path, noteLimit)
 	if err != nil || canonical.Hash(raw) != expected {
 		// Leave the move in state so recovery can restore it without overwriting.
 		return errLocalChanged
 	}
 	return nil
+}
+
+func (w *workspace) syncMove() error {
+	// Persist the backup before flushing the removal from notes.
+	if err := w.fs.SyncDir("recovery"); err != nil {
+		return err
+	}
+	return w.fs.SyncDir("notes")
 }
 
 func (w *workspace) conflict(doc document) (string, error) {
@@ -294,7 +311,10 @@ func (w *workspace) conflict(doc document) (string, error) {
 		// Keep an existing copy for this version, including user edits.
 		_, err = w.fs.Permissions(path)
 	}
-	return filepath.ToSlash(path), err
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(path), w.fs.SyncDir("conflicts")
 }
 
 func pulledName(doc document, files map[string]string) string {
