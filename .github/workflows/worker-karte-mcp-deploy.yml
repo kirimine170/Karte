@@ -67,6 +67,7 @@ jobs:
           KARTE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.KARTE_DRIVE_ROOT_FOLDER_ID }}
           KARTE_MCP_OAUTH_ALLOWED_EMAILS: ${{ secrets.KARTE_MCP_OAUTH_ALLOWED_EMAILS }}
           KARTE_WEB_ALLOWED_EMAILS: ${{ secrets.KARTE_WEB_ALLOWED_EMAILS }}
+          KARTE_PERSONAL_ALLOWED_EMAILS: ${{ secrets.KARTE_PERSONAL_ALLOWED_EMAILS }}
         run: node scripts/ci-config.mjs
       - name: Apply D1 migrations
         env: *cloudflare
@@ -131,8 +132,8 @@ jobs:
           if [[ -n "$KARTE_CUSTOM_DOMAIN" ]]; then
             result=$(curl -sS --max-time 10 --output /dev/null --write-out '%{http_code} %{redirect_url}' \
               -- "https://${KARTE_CUSTOM_DOMAIN}/")
-            if [[ "$result" != "404 " && "$result" != "302 https://${KARTE_CUSTOM_DOMAIN}/auth/login" ]]; then
-              echo "::error::Expected HTTP 404 or a redirect to /auth/login from the custom domain root"
+            if [[ "$result" != "404 " && "$result" != "200 " && "$result" != "302 https://${KARTE_CUSTOM_DOMAIN}/auth/login" ]]; then
+              echo "::error::Expected HTTP 404, 200, or a redirect to /auth/login from the custom domain root"
               exit 1
             fi
           fi
