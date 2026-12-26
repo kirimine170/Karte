@@ -14,7 +14,8 @@ export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
     const webPath = ["/", "/guide", "/connect", "/onboarding", "/register", "/theme"].includes(url.pathname) ||
-      ["/doc/", "/auth/", "/assets/", "/@"].some(prefix => url.pathname.startsWith(prefix));
+      ["/doc/", "/auth/", "/assets/", "/@"].some(prefix => url.pathname.startsWith(prefix)) ||
+      ["/favicon.svg", "/favicon.ico", "/favicon-32x32.png", "/apple-touch-icon.png"].includes(url.pathname);
     if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {
       return webPath ? webResponse(null, 404) : new Response(null, { status: 404 });
     }

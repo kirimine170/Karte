@@ -67,7 +67,9 @@ a { color: var(--accent); }
 .controls { margin-inline-start: auto; gap: .5rem .75rem; }
 .theme-status { color: var(--danger); }
 .theme-status:empty { position: absolute; }
-.brand { font-size: 1.5rem; font-weight: 750; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.5rem; font-weight: 750; text-decoration: none; }
+.brand-mark { display: block; width: 24px; height: 24px; flex: none; border-radius: 6px; }
+:root[data-theme="hc"] .brand-mark { outline: 2px solid var(--line-strong); outline-offset: 1px; }
 input, select, textarea {
   font: inherit; color: inherit; background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: .4rem .65rem;

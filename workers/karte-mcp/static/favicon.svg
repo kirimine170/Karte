@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="78%">
+      <stop offset="0" stop-color="#1b0c3b"/>
+      <stop offset="0.6" stop-color="#140a2c"/>
+      <stop offset="1" stop-color="#0f0622"/>
+    </radialGradient>
+    <linearGradient id="chevron" x1="0" y1="127.5" x2="0" y2="385" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#efe4fe"/>
+      <stop offset="0.5" stop-color="#dcc8fc"/>
+      <stop offset="0.78" stop-color="#c3a2ff"/>
+      <stop offset="1" stop-color="#ab7cf4"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="80" ry="80" fill="url(#bg)"/>
+  <polygon fill="#ffffff" points="223,102.4 223,207.3 191.5,243.3 191.5,258.5 223,294.1 223,353 161.75,402.3 161.75,150.4"/>
+  <polygon fill="url(#chevron)" points="311.2,127.5 382.9,127.5 272.2,252.6 388.6,385 323,385 205.3,250.5"/>
+</svg>
