@@ -48,6 +48,7 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
     assert.deepEqual(config.routes, [{ pattern: `${team}.beta.example.com`, custom_domain: true }]);
     assert.equal(config.vars.BETA_HOST, config.routes[0].pattern);
     assert.equal(config.vars.WEB_HOST, config.vars.BETA_HOST);
+    assert.equal(config.vars.ADMIN_EMAILS, "");
     assert.equal(config.workers_dev, false);
     assert.equal(config.preview_urls, false);
     assert.equal(config.assets.binding, "ASSETS");

@@ -7,7 +7,7 @@ import type { Env } from "./shared";
 import { errorReason } from "./sync/errors";
 import { sync } from "./sync/sync";
 import { syncHealth } from "./sync/health";
-import { web } from "./web";
+import { adminPage, web } from "./web";
 import { response as webResponse } from "./web/layout";
 
 export default {
@@ -36,6 +36,10 @@ export default {
       if (callback) return callback;
     }
     if (webPath) return web(request, env, url);
+    if (url.pathname === "/admin") {
+      const page = await adminPage(request, env, url);
+      if (page) return page;
+    }
     return mcp(request, env);
   },
   async scheduled(_event, env) {

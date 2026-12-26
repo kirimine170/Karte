@@ -60,6 +60,9 @@ function generateConfig() {
     generated.vars.PERSONAL_OPEN_SIGNUP = openSignup;
   }
   generated.vars.PERSONAL_ALLOWED_EMAILS = allowedList("KARTE_PERSONAL_ALLOWED_EMAILS", validEmail);
+  if (process.env.KARTE_ADMIN_EMAILS?.trim()) {
+    generated.vars.ADMIN_EMAILS = allowedList("KARTE_ADMIN_EMAILS", validEmail);
+  }
   generated.vars.WEB_ALLOWED_EMAILS = allowedList("KARTE_WEB_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_DOMAINS = allowedList("KARTE_WEB_ALLOWED_DOMAINS", validHostname);
   const oauth = process.env.KARTE_MCP_OAUTH || "off";

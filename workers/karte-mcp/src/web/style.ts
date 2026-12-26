@@ -92,6 +92,18 @@ button:hover { background: var(--bg); }
   border-radius: 4px; padding: clamp(1rem, 3vw, 2.25rem);
 }
 .guide { width: min(100% - 2rem, 48rem); margin: 2rem auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; overflow-wrap: anywhere; }
+.admin { width: min(100% - 2rem, 72rem); margin: 1rem auto 2rem; }
+.admin section + section { margin-top: 1.5rem; }
+.admin .paper h2 { margin-top: 0; }
+.admin .summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem;
+}
+.admin .summary > div { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: .75rem 1rem; }
+.admin .summary dd { margin: .25rem 0 0; font-weight: 700; }
+.admin .search { max-width: 34rem; }
+.admin .table-scroll { overflow-x: auto; }
+.admin table { width: 100%; border-collapse: collapse; text-align: left; }
+.admin th, .admin td { border-bottom: 1px solid var(--line); padding: .55rem .75rem; white-space: nowrap; }
 .keys { list-style: none; padding: 0; }
 .keys li { padding: .75rem 0; border-top: 1px solid var(--line); }
 .keys form { margin-top: .5rem; }

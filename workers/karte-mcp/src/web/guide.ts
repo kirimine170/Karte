@@ -112,7 +112,7 @@ for (const button of guide.querySelectorAll("[data-copy]")) {
 }
 `;
 
-export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle?: string) {
+export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle?: string, adminNav = "") {
   const selected = apps.find(([key]) => key === url.searchParams.get("ai"))?.[0] ?? "chatgpt";
   const login = '<a class="button primary" href="/auth/login">Google でログインしてはじめる</a>';
   const home = user && handle ? personalPath(handle) : undefined;
@@ -142,5 +142,5 @@ ${apps.map(([key]) => `<div id="ai-${key}"${key === selected ? "" : " hidden"}>$
 <h3>③ 接続テストをする</h3>
 ${copy("test-prompt", "試すときの質問", "Karte で最近の記録を探して，タイトルを3件まで教えてください．")}
 <p>この質問を AI のチャットに貼り付けて送ります．Karte の記録をもとに答えが返れば，接続できています．</p>
-</section></main>`, theme, 200, url, undefined, guidePath, user ? personalLink(handle) + (user.shared ? '<a href="/">共有 Karte</a>' : "") : undefined);
+</section></main>`, theme, 200, url, undefined, guidePath, user ? personalLink(handle) + (user.shared ? '<a href="/">共有 Karte</a>' : "") + adminNav : undefined);
 }
