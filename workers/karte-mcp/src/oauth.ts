@@ -233,10 +233,11 @@ async function authorize(request: Request, url: URL, db: D1Database, config: Con
     : grokRedirect.test(uri) ? "Grok Bot" : "ChatGPT";
   const confirm = random();
   const value = await seal(config.google, "confirm", { pending, confirm, exp: seconds() + confirmAge });
-  return page("Karte への接続", `<main class="message">
+  const product = resource.handle ? "Karte Personal" : "Karte Team";
+  return page(`${product} への接続`, `<main class="message">
   <h1>${clientName} からの接続を許可しますか？</h1>
-  <p>${resource.handle ? `${clientName} に，自分の Karte（@${escape(resource.handle)}）のノートを読んだり書いたりすることを許可します．`
-    : `${clientName} に Karte の読み取り${pending.write
+  <p>${resource.handle ? `${clientName} に，${product}（@${escape(resource.handle)}）のノートを読んだり書いたりすることを許可します．`
+    : `${clientName} に，${product} の文書を読むこと${pending.write
       ? "と，この Google アカウントに割り当てられたメンバーとして日報・メモを書くこと" : ""}を許可します．`}</p>
   <p>ログイン後は ${clientName} に戻ります．</p>
   <form class="actions" method="post" action="${startPath}">

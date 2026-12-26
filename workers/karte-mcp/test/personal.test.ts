@@ -57,9 +57,11 @@ test("serves the public guide without any document data", async () => {
     expect(response.headers.get("Content-Security-Policy")).toContain("img-src 'self'");
     const html = await response.text();
     for (const item of ["ChatGPT", "Claude", "Grok Bot", "Muse",
+      "<title>Karte Personal | AI 接続ガイド</title>", "<h1>Karte Personal</h1>",
       'href="/auth/login">Google でログインしてはじめる',
       "Google でログインして " + setupNotice,
       "① 接続先を確認する", "② AI の設定画面でつなぐ", "③ 接続テストをする", "コピー",
+      'readonly>Karte Personal で最近の記録を探して，タイトルを 3 件まで教えてください．</textarea>',
       '<script src="/assets/guide.js" defer></script>']) expect(html).toContain(item);
     expect(html).not.toContain(origin + "/mcp");
     expect(html).not.toContain("claude-tools.webp");
@@ -68,7 +70,7 @@ test("serves the public guide without any document data", async () => {
       expect(html).toContain(`data-ai="${ai}" href="/guide?ai=${ai}"`);
     }
     expect(html).not.toMatch(/(?:id|data-copy)="(?:mcp-url|muse-prompt)"/);
-    expect(html).not.toContain("共有 Karte の資料を使えます");
+    expect(html).not.toMatch(/共有 Karte|Karte Team を開く/);
     expect(html).not.toMatch(/OAuth|トークン|SharedDocSecret|PersonalDocSecret|my-notes/i);
   }
   for (const ai of ["chatgpt", "claude", "grok", "muse"]) {
@@ -98,18 +100,24 @@ test("serves the public guide without any document data", async () => {
 
 test("guides every AI tab using the reader's ID registration status", async () => {
   const reader = browser((await complete({}, personal)).cookie);
-  const tabs = ["chatgpt", "claude", "grok", "muse"] as const;
+  const tabs = [
+    ["chatgpt", "<dt>Name</dt><dd>Karte Personal</dd>"],
+    ["claude", "名前には <strong>Karte Personal</strong> と入力し"],
+    ["grok", "「Name」は Karte Personal，"],
+    ["muse", "Karte Personal というカスタムコネクターを作ってください．"],
+  ] as const;
   const endpoint = origin + "/@my-notes/mcp";
   for (const state of ["visitor", "unregistered", "registered"] as const) {
     if (state === "registered") {
       expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
     }
-    for (const ai of tabs) {
+    for (const [ai, name] of tabs) {
       const path = "/guide?ai=" + ai;
       const response = state === "visitor" ? await request(path, undefined, personal) : await reader.get(path);
       const html = await response.text();
       expect(html).toContain(`data-ai="${ai}" href="/guide?ai=${ai}" aria-current="true"`);
       const panel = html.split(`id="ai-${ai}">`)[1].split(/<div id="ai-|<h3>/)[0];
+      if (ai !== "muse" || state === "registered") expect(panel).toContain(name);
       if (state === "registered") {
         expect(html).toContain(`id="mcp-url" rows="2" readonly>${endpoint}</textarea>`);
         const existing = {
@@ -143,7 +151,7 @@ test("shows how to issue and copy a key in the Grok Bot and Muse guides", async 
   ]) {
     const html = await (await request("/guide?ai=" + ai)).text();
     const panel = html.split(`id="ai-${ai}">`)[1].split(/<div id="ai-|<h3>/)[0];
-    expect(panel).toContain(`個人 Karte の「AI 接続キー」を開き，「使う AI」で「${name}」を選んで「AI 接続キーを発行する」を押します．発行直後の画面で「${button}」を押し`);
+    expect(panel).toContain(`Karte Personal の「AI 接続キー」を開き，「使う AI」で「${name}」を選んで「AI 接続キーを発行する」を押します．発行直後の画面で「${button}」を押し`);
     if (ai === "grok") expect(panel).toContain("「AI 接続キー（Bearer なし）」欄からキーをコピー");
   }
 });
@@ -232,7 +240,9 @@ test.each([
   expectRedirect(await reader.get("/register"), "/onboarding");
   const form = await reader.get("/onboarding");
   expect(form.status).toBe(200);
-  expect(await form.text()).toContain(origin + "/@&lt;id&gt;");
+  const formHtml = await form.text();
+  expect(formHtml).toContain("<title>個人 ID を登録 | Karte Personal</title>");
+  expect(formHtml).toContain(origin + "/@&lt;id&gt;");
   const invalid = await reader.post("/onboarding", { handle: 'a"<b' });
   expect(invalid.status).toBe(400);
   const invalidHtml = await invalid.text();
@@ -249,19 +259,19 @@ test.each([
   const home = await reader.get("/@my-notes");
   expect(home.status).toBe(200);
   const html = await home.text();
+  expect(html).toContain("<title>Karte Personal</title>");
   expect(html).toContain("新しいノート");
   expect(html).toContain('href="/guide">接続ガイド');
   const guide = await (await reader.get("/guide")).text();
   expect(guide).not.toContain(setupNotice);
   expect(guide).not.toContain("claude-tools.webp");
-  expect(guide).toContain('href="/@my-notes"');
-  expect(guide).toContain("を開く");
+  expect(guide).toContain('href="/@my-notes">Karte Personal を開く');
   if (firstPage === "/") {
-    expect(html).toContain('href="/">共有 Karte');
-    expect(guide).toContain("共有 Karte を開く");
-    expect(await (await reader.get("/")).text()).toContain('href="/@my-notes">個人 Karte');
+    expect(html).toContain('href="/">Karte Team');
+    expect(guide).toContain('href="/">Karte Team を開く</a>');
+    expect(await (await reader.get("/")).text()).toContain('href="/@my-notes">Karte Personal');
   } else {
-    expect(guide).not.toContain("共有 Karte を開く");
+    expect(guide).not.toContain("Karte Team を開く");
     expectRedirect(await reader.get("/"), "/@my-notes");
     expectRedirect(await reader.get("/doc/shared"), "/@my-notes");
     expectRedirect((await complete({}, config)).response, "/@my-notes");
@@ -344,14 +354,15 @@ test("scopes notes and mutations to their owner", async () => {
   expect(view.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
   const html = await view.text();
   expect(html).not.toContain('class="save-notice"');
-  for (const item of ["<h1>First &lt;note&gt;</h1>", "<h2>Note</h2>", "&lt;script&gt;secret", "/assets/print.js",
+  for (const item of ["<title>First &lt;note&gt; | Karte Personal</title>", "<h1>First &lt;note&gt;</h1>",
+    "<h2>Note</h2>", "&lt;script&gt;secret", "/assets/print.js",
     'id="print" class="button secondary"', `class="button primary" href="${doc}/edit"`,
     `class="button danger" href="${doc}/delete" aria-label="削除（「First &lt;note&gt;」）">削除</a>`]) expect(html).toContain(item);
   expect(html).toContain('<th class="align-right">Heading</th>');
   expect(html).not.toMatch(/<script>|href="javascript:| style=|Second secret|Shared secret/);
   const search = await (await reader.get("/@first?q=match")).text();
   expect(search).toContain('class="workspace list-only"');
-  expect(search).toContain('<h1 class="list-heading">自分の Karte</h1>');
+  expect(search).toContain('<h1 class="list-heading">Karte Personal</h1>');
   expect(search).toContain("First &lt;note&gt;");
   const matchedNote = await (await reader.get(doc + "?q=match")).text();
   expect(matchedNote).toContain('class="workspace has-detail"');
@@ -369,7 +380,7 @@ test("scopes notes and mutations to their owner", async () => {
   const missingHtml = await missing.text();
   expect(missing.status).toBe(404);
   expect(missingHtml).toContain("<h1>ページが見つかりません</h1>");
-  expect(missingHtml).toContain('href="/@first">自分の Karte');
+  expect(missingHtml).toContain('class="button primary" href="/@first">Karte Personal を開く</a>');
   for (const handle of ["second", "missing", "SECOND", "%73econd", "FIRST", "%66irst"]) {
     const home = "/@" + handle;
     const otherDoc = home + secondDoc.slice("/@second".length);
@@ -401,6 +412,7 @@ test("scopes notes and mutations to their owner", async () => {
   expect(confirm.status).toBe(200);
   assertSecurity(confirm);
   const confirmation = await confirm.text();
+  expect(confirmation).toContain("<title>ノートを削除 | Karte Personal</title>");
   expect(confirmation).toContain("「First &lt;note&gt;」を削除します．");
   expect(confirmation).toContain(`action="${doc}/delete" method="post">`);
   expect(confirmation).toContain('<button class="button danger">削除する</button>');
@@ -579,6 +591,7 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   const form = await reader.get(connect);
   assertSecurity(form);
   const formHtml = await form.text();
+  expect(formHtml).toContain("<title>AI 接続キー | Karte Personal</title>");
   expect(formHtml).toContain(origin + mcpPath);
   expect(formHtml).toContain('data-copy="personal-url"');
   expect(formHtml).toContain('placeholder="例：Grok Bot / Muse / Codex"');
@@ -636,6 +649,7 @@ test("confirms a key before revoking it and shows its name once", async () => {
   expect(confirm.status).toBe(200);
   assertSecurity(confirm);
   const html = await confirm.text();
+  expect(html).toContain("<title>AI 接続キーを無効にする | Karte Personal</title>");
   expect(html).toContain("「&quot;&gt;&lt;b&gt;確認&lt;/b&gt;」");
   expect(html).toContain(`<code>${key.slice(0, 10)}…</code>`);
   expect(html).not.toContain(key);
@@ -785,7 +799,9 @@ test("keeps a valid AI choice when the issue form has other errors", async () =>
 test("protects the connection page and shows personal URLs only to signed-in users with an ID", async () => {
   const { reader, cookie } = await registered();
   const second = browser((await complete({ email: other }, personal)).cookie);
-  expect((await second.get(connect)).status).toBe(404);
+  const unregistered = await second.get(connect);
+  expect(unregistered.status).toBe(404);
+  expect(await unregistered.text()).toContain('class="button primary" href="/onboarding">個人 ID を登録</a>');
   expect((await second.post(connect, { action: "issue" })).status).toBe(404);
   expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
   expectRedirect(await request(connect, undefined, personal), "/auth/login?next=" + encodeURIComponent(connect));

@@ -52,7 +52,7 @@ export async function onboarding(request: Request, db: D1Database, email: string
 
   const title = "個人 ID を登録";
   const base = escape(url.origin) + "/@";
-  const render = (input = "", error?: string, status = 200) => page(title + " | Karte", `
+  const render = (input = "", error?: string, status = 200) => page(title + " | Karte Personal", `
 <main class="message"><h1>${title}</h1>
 <p>自分のノートを開く URL は <code id="handle-url" data-base="${base}">${base}&lt;id&gt;</code> です．</p>
 <p>登録した ID はあとから変更できません．</p>
@@ -115,10 +115,10 @@ export async function personalWorkspace(request: Request, db: D1Database, handle
       next = url.pathname + (remaining.length ? "?" + remaining.join("&") : "");
     }
     const banner = notice ? `<p class="save-notice" role="status">${notices[notice]}</p>` : "";
-    return page(title + " | Karte", `<main class="workspace ${subpath ? "has-detail" : "list-only"}">
+    return page(subpath ? `${title} | Karte Personal` : title, `<main class="workspace ${subpath ? "has-detail" : "list-only"}">
 <section class="sidebar" aria-labelledby="list-title">
 ${notice === "deleted" ? banner : ""}
-${subpath ? "" : '<h1 class="list-heading">自分の Karte</h1>'}
+${subpath ? "" : '<h1 class="list-heading">Karte Personal</h1>'}
 <form action="${home}" method="get" role="search"><label for="q">検索する言葉</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <p><a class="button ${subpath === "new" ? "secondary" : "primary"}" href="${home}/new">新しいノート</a></p>
@@ -134,7 +134,7 @@ ${content}</div></div></main>`,
   if (!subpath) {
     const notice = url.searchParams.getAll("deleted").includes("1") ? "deleted" : undefined;
     return post ? response(null, 405, { Allow: "GET" })
-      : render("自分の Karte", "<p>ノートを作るか，一覧から開いてください．</p>", { notice });
+      : render("Karte Personal", "<p>ノートを作るか，一覧から開いてください．</p>", { notice });
   }
   const creating = subpath === "new";
   const match = /^doc\/([^/]+)(?:\/(edit|delete))?$/.exec(subpath);
@@ -156,7 +156,7 @@ ${content}</div></div></main>`,
   const existing = creating ? { title: "", body: "" } : await personalRead(db, handle, id);
   if (!existing) return missingPage(context);
   if (mode === "delete") {
-    return page("ノートを削除 | Karte", `<main class="message">
+    return page("ノートを削除 | Karte Personal", `<main class="message">
 <h1>ノートを削除しますか？</h1>
 <p>「${escape(existing.title)}」を削除します．削除したノートは元に戻せません．</p>
 <form class="actions" action="${escape(doc)}/delete" method="post">
