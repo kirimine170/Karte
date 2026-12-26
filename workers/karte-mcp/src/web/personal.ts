@@ -6,13 +6,25 @@ import { bodyBytes } from "../shared";
 import { escape, page, printPath, redirect, response, type Theme } from "./layout";
 
 export async function readForm(request: Request, limit: number) {
+  const input = await readFormInput(request, limit);
+  if (input?.valid) return input.form;
+}
+
+export async function readFormInput(request: Request, limit: number) {
   const type = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return;
   try {
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await bodyBytes(request, limit));
-    // URLSearchParams silently replaces malformed escapes and invalid UTF-8.
-    decodeURIComponent(text);
-    return new URLSearchParams(text);
+    const bytes = await bodyBytes(request, limit);
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      // URLSearchParams silently replaces malformed escapes and invalid UTF-8.
+      decodeURIComponent(text);
+      return { form: new URLSearchParams(text), valid: true };
+    } catch {
+      // Recover known form choices for display while rejecting the submission.
+      const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+      return { form: new URLSearchParams(text), valid: false };
+    }
   } catch {
     return;
   }
