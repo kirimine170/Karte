@@ -158,7 +158,8 @@ test("shows how to issue and copy a key in the Grok Bot and Muse guides", async 
 
 test("serves only local guide screenshots through the same web host checks", async () => {
   const html = await (await request("/guide")).text();
-  const paths = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1]);
+  const paths = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1]).filter(path => path !== "/favicon.svg");
+  expect(html).toContain('<img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">');
   expect(new Set(paths).size).toBe(7);
   for (const path of paths) {
     expect(path).toMatch(/^\/assets\/guide\/[a-z-]+\.webp$/);
@@ -172,7 +173,7 @@ test("serves only local guide screenshots through the same web host checks", asy
   expect((await request(paths[0], undefined, { ...env, BETA_HOST: "other.example.test" })).status).toBe(404);
   expect((await request("/assets/guide/missing.webp")).status).toBe(404);
   const { cookie } = await complete({}, personal);
-  expect((await browser(cookie).get("/onboarding")).headers.get("Content-Security-Policy")).not.toContain("img-src");
+  expect((await browser(cookie).get("/onboarding")).headers.get("Content-Security-Policy")).toContain("img-src 'self'");
 });
 
 test("validates and normalizes IDs", () => {
@@ -1136,4 +1137,41 @@ test.each(["off", undefined, "ON"])("denies unlisted accounts when signup is %s"
   const key = await issuedKey(await reader.post(connect, { action: "issue" }));
   expectRedirect(await browser(cookie, closed).get("/@my-notes"), "/auth/login?next=%2F%40my-notes");
   expect((await personalRpc(key, "ping", undefined, mcpPath, closed)).status).toBe(401);
+});
+
+test("serves the Karte icon files and links them from every page", async () => {
+  const icons = [
+    ["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"],
+    ["/favicon-32x32.png", "image/png"], ["/apple-touch-icon.png", "image/png"],
+  ] as const;
+  for (const [path, type] of icons) {
+    const icon = await request(path);
+    expect(icon.status, path).toBe(200);
+    expect(icon.headers.get("Content-Type"), path).toBe(type);
+    expect((await icon.arrayBuffer()).byteLength, path).toBeGreaterThan(100);
+    const head = await request(path, { method: "HEAD" });
+    expect(head.status, path).toBe(200);
+    expect(await head.text()).toBe("");
+    expect((await request(path, { method: "POST", headers: { Origin: origin } })).status, path).toBe(405);
+    expect((await request(path, undefined, { ...env, WEB_HOST: "" })).status, path).toBe(404);
+  }
+  const svg = await (await request("/favicon.svg")).text();
+  expect(svg).toContain('viewBox="0 0 512 512"');
+  expect((await request("/favicon-unknown.png")).status).toBe(404);
+  const unknownHead = await request("/favicon-unknown.png", { method: "HEAD", headers: { Accept: "text/html" } });
+  expect(unknownHead.status).toBe(404);
+  const etag = (await request("/favicon.svg")).headers.get("ETag");
+  if (etag) {
+    const cached = await request("/favicon.svg", { headers: { "If-None-Match": etag } });
+    expect(cached.status).toBe(304);
+    expect(await cached.text()).toBe("");
+  }
+  for (const path of ["/", "/guide"]) {
+    const page = await request(path, { headers: { Accept: "text/html" } });
+    const html = await page.text();
+    expect(html, path).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
+    expect(html, path).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">');
+    expect(html, path).toContain('<img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">');
+    expect(page.headers.get("Content-Security-Policy"), path).toContain("img-src 'self'");
+  }
 });

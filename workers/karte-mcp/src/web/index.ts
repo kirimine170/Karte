@@ -19,6 +19,10 @@ import { css } from "./style";
 const scripts = new Map([
   [printPath, printScript], [guidePath, guideScript], [themePath, themeScript], [onboardingPath, onboardingScript],
 ]);
+const iconPaths = new Map([
+  ["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"],
+  ["/favicon-32x32.png", "image/png"], ["/apple-touch-icon.png", "image/png"],
+]);
 const personalRoute = /^\/@([^/]+)(?:\/(.*))?$/;
 const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
@@ -180,6 +184,23 @@ export async function webFallback(request: Request, env: Env, url: URL) {
 export async function web(request: Request, env: Env, url: URL) {
   const path = url.pathname;
   const config = webConfig(env, request, url);
+  if (env.ASSETS && iconPaths.has(path) && (config || oauthConfig(env, request, url))) {
+    if (request.method !== "GET" && request.method !== "HEAD") return response(null, 405, { Allow: "GET, HEAD" });
+    // Pass validators through so unchanged icons can be answered with 304.
+    const conditional = new Headers();
+    for (const name of ["If-None-Match", "If-Modified-Since"]) {
+      const value = request.headers.get(name);
+      if (value) conditional.set(name, value);
+    }
+    const asset = await env.ASSETS.fetch(new Request(url.origin + path, { method: "GET", headers: conditional }));
+    if (asset.status !== 200 && asset.status !== 304) return response(null, 404);
+    const headers = new Headers(asset.headers);
+    headers.set("Content-Type", iconPaths.get(path)!);
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Cache-Control", "public, max-age=86400");
+    const empty = request.method === "HEAD" || asset.status === 304;
+    return new Response(empty ? null : asset.body, { status: asset.status, headers });
+  }
   if (path === stylePath && request.method === "GET" && (config || oauthConfig(env, request, url))) {
     return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
   }

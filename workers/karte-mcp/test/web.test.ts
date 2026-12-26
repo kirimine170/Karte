@@ -217,7 +217,7 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(article).toContain("<h2>Heading</h2>");
   expect(article).toContain("&lt;script&gt;");
   expect(article).not.toContain("<script>");
-  expect(article).not.toContain("<img");
+  expect(article.replace(/<img class="brand-mark"[^>]*>/, "")).not.toContain("<img");
   expect(article).not.toContain('href="javascript:');
   expect(article).not.toContain('href="mailto:');
   expect(article).toContain('href="./next"');
@@ -652,7 +652,7 @@ async function confirmation(params: Record<string, string>, config = oauthEnv) {
   const clientName = uri === geminiUri ? "Gemini" : uri === claudeUri ? "Claude" : uri === grokUri ? "Grok Bot" :
     redirectHost === "chatgpt.com" ? "ChatGPT" : redirectHost;
   expect(html).toContain('<link rel="stylesheet" href="/assets/app.css">');
-  expect(html).toContain('<header class="topbar"><div class="brand">Karte</div></header>');
+  expect(html).toContain('<header class="topbar"><div class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">Karte</div></header>');
   expect(html).not.toMatch(/<script|<nav|<a\s/i);
   expect(html).toContain(`<h1>${clientName} からの接続を許可しますか？</h1>`);
   if (params.resource?.startsWith(origin + "/@")) {
@@ -680,6 +680,17 @@ function submitConfirmation(confirm: string, signed: string, from = origin, conf
     method: "POST", headers: { Cookie: signed, Origin: from }, body: new URLSearchParams({ confirm }),
   }, config);
 }
+
+test("serves the icon files on an OAuth-only host", async () => {
+  for (const [path, type] of [
+    ["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"],
+    ["/favicon-32x32.png", "image/png"], ["/apple-touch-icon.png", "image/png"],
+  ]) {
+    const icon = await oauthRequest(path);
+    expect(icon.status, path).toBe(200);
+    expect(icon.headers.get("Content-Type"), path).toBe(type);
+  }
+});
 
 test("serves the consent stylesheet and follows either theme cookie on an OAuth-only host", async () => {
   const params = await authParams();

@@ -54,9 +54,8 @@ export function response(body: string | null, status: number, headers: HeadersIn
     if (name !== "Referrer-Policy" || !result.has(name)) result.set(name, value);
   }
   const formAction = ["'self'", ...formTargets].join(" ");
-  let policy = `default-src 'none'; style-src 'self'; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`;
+  let policy = `default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'`;
   if (script) policy += "; script-src 'self'; connect-src 'self'";
-  if (script === guidePath) policy += "; img-src 'self'";
   result.set("Content-Security-Policy", policy);
   return new Response(body, { status, headers: result });
 }
@@ -98,7 +97,7 @@ function header({ theme, viewer }: PageContext, next: string, section?: Section)
     `<a href="${escape(href)}"${section === key ? ' aria-current="page"' : ""}>${label}</a>`;
   const home = personalPath(viewer?.handle);
   return `<header class="topbar"><nav aria-label="上のメニュー">
-<a class="brand" href="/">Karte</a>
+<a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">Karte</a>
 <div class="nav-links">
 ${viewer ? link("personal", home, viewer.handle ? "Karte Personal" : "個人 ID を登録") : ""}
 ${viewer?.handle ? link("keys", home + "/connect", "AI 接続キー") : ""}
@@ -129,9 +128,12 @@ export function page(title: string, body: string, context: PageContext,
   const scripts = plainHeader ? [] : [themePath, ...(script ? [script] : [])];
   return response(`<!doctype html>
 <html lang="ja"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title><link rel="stylesheet" href="${stylePath}">
+<title>${escape(title)}</title>
+<link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="stylesheet" href="${stylePath}">
 ${scripts.map(path => `<script src="${path}" defer></script>`).join("")}</head>
-<body>${plainHeader ? '<header class="topbar"><div class="brand">Karte</div></header>' : header(context, next, section)}
+<body>${plainHeader ? '<header class="topbar"><div class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">Karte</div></header>' : header(context, next, section)}
 ${body}</body></html>`, status, result, scripts.at(-1), formTargets);
 }
 
