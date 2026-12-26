@@ -1,4 +1,5 @@
 export interface Env {
+  ASSETS?: Fetcher;
   DB: D1Database;
   AUDIT: D1Database;
   POST_PREVIEW_BROWSER?: Pick<BrowserRun, "quickAction">;

@@ -91,16 +91,38 @@ button:hover { background: var(--bg); }
   background: var(--panel); border: 1px solid var(--line);
   border-radius: 4px; padding: clamp(1rem, 3vw, 2.25rem);
 }
-.guide { width: min(100% - 2rem, 48rem); margin: 2rem auto; display: grid; gap: 1rem; }
+.guide { width: min(100% - 2rem, 48rem); margin: 2rem auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; overflow-wrap: anywhere; }
 .guide h2 { margin-top: 0; }
-.guide h3 { margin-top: 1.5rem; }
+.guide h3 { margin: 1.75rem 0 .75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.guide h4 { margin: 1.5rem 0 .4rem; font-size: 1.1rem; }
+.guide h4 + p, .guide-hint { margin-top: 0; }
+.guide-hint, .guide [role="status"] { color: var(--muted); font-size: .95rem; }
+.guide textarea { flex: 1; min-width: 0; field-sizing: content; resize: vertical; }
+.guide .search { align-items: start; }
+.guide-shot { display: block; margin: .8rem auto 0; border-radius: 7px; cursor: zoom-in; }
+.guide-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: inherit; }
+.guide-shot:hover { outline: 2px solid var(--accent); }
+.guide-shot + .guide-shot { margin-top: .3rem; }
+.guide-form { margin-top: 1.5rem; }
+.guide-form h4 { margin-top: 0; }
+.guide-form dt { font-weight: bold; }
+.guide-form dd { margin: 0 0 .75rem; }
+@media (max-width: 440px) {
+  .guide nav.actions { display: grid; grid-template-columns: 1fr 1fr; text-align: center; }
+  .guide .search { flex-direction: column; }
+  .guide textarea { flex: none; width: 100%; }
+  .guide .search button { align-self: end; }
+}
+@media (min-width: 650px) {
+  .guide-form { display: grid; grid-template-columns: 2fr 3fr; gap: 1.5rem; align-items: start; }
+  .guide-form .guide-shot { margin: 0; min-width: 0; }
+}
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; }
 .button { display: inline-block; padding: .35rem .7rem; border: 1px solid var(--accent); border-radius: 6px; text-decoration: none; }
 .button:hover, .button[aria-current="true"] { background: var(--accent-glow); }
 .button[aria-current="true"] { font-weight: bold; }
 .button.primary { background: var(--accent); color: var(--panel); font-weight: bold; }
 .button.primary:hover { text-decoration: underline; }
-.copy + .copy { margin-top: .7rem; }
 .editor { display: grid; gap: .5rem; }
 .editor textarea { width: 100%; resize: vertical; }
 .message { max-width: 42rem; margin: 2rem auto; }

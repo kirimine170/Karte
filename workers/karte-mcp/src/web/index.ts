@@ -7,9 +7,9 @@ import { syncNotice } from "../sync/health";
 import { callback, cookie, cookieValue, isSameOrigin, login, loginCookie, safeNext, session, sessionCookie, webConfig } from "./auth";
 import { renderNote, useCsv } from "./csv";
 import { personalHandle, personalPath } from "../personal";
-import { escape, guideLink, message, page, personalLink, printPath, printScript, redirect, response, themeCookie,
+import { escape, guideLink, guidePath, message, page, personalLink, printPath, printScript, redirect, response, themeCookie,
   validTheme, type Theme } from "./layout";
-import { guide, guidePath, guideScript } from "./guide";
+import { guide, guideScript } from "./guide";
 import { onboarding, personalWorkspace, readForm } from "./personal";
 import { css } from "./style";
 
@@ -142,6 +142,9 @@ export async function web(request: Request, env: Env, url: URL) {
     return response(null, 405, { Allow: allowPost ? "GET, POST" : "GET" });
   }
   if (path === "/assets/app.css") return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
+  if (env.ASSETS && /^\/assets\/guide\/[a-z-]+\.webp$/.test(path)) {
+    return env.ASSETS.fetch(url.origin + path);
+  }
   if (path === printPath || path === guidePath) {
     return response(path === printPath ? printScript : guideScript, 200, { "Content-Type": "text/javascript; charset=utf-8" });
   }
