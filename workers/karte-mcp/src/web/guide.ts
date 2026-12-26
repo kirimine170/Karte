@@ -44,8 +44,7 @@ ${screenshot("claude-before", 1669, 89, "Claude の接続前の Karte と右端�
 ${screenshot("claude-login", 1340, 262, "Claude の読み取り許可とログイン後の戻り先")}
 <h4>接続できたことを確認する</h4>
 <p>Claude に戻り，Karte の右側に <strong>Connected</strong> と表示されたら，「Show details」で検索（karte_search）と読み取り（karte_read）を確認します．</p>
-${screenshot("claude-after", 1667, 143, "Claude で Karte が Connected になった状態")}
-${endpoint ? "" : screenshot("claude-tools", 1667, 85, "Karte の読み取り専用ツール一覧")}`,
+${screenshot("claude-after", 1667, 143, "Claude で Karte が Connected になった状態")}`,
 
     grok: `<h4>Grok Bot に接続先を追加する</h4>
 <p>デスクトップ版の「Connect apps」から <strong>Add a custom connector</strong> を選びます．「Name」は Karte，「Type」は Remote HTTPS にし，「Server URL」に①の URL を貼り付けます．</p>
@@ -115,10 +114,10 @@ export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle
     (user?.shared ? '<a class="button" href="/">共有 Karte を開く</a>' : "");
   const endpoint = home ? url.origin + home + "/mcp" : undefined;
   const panels = instructions(endpoint, Boolean(user));
-  const setup = user ? `<p>まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．</p>
-<a class="button primary" href="/onboarding">ID を登録する</a>` :
-    `<p>まず Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．<code>${escape(url.origin)}/@あなたのID/mcp</code> のような URL です．</p>
-<a class="button primary" href="/auth/login">Google でログインしてはじめる</a>`;
+  const setupNotice = user ? "まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．" :
+    `まず Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．<code>${escape(url.origin)}/@あなたのID/mcp</code> のような URL です．`;
+  const setupAction = user ? '<a class="button primary" href="/onboarding">ID を登録する</a>' :
+    '<a class="button primary" href="/auth/login">Google でログインしてはじめる</a>';
 
   return page("Karte | AI 接続ガイド", `<main class="guide">
 <section class="paper"><h1>Karte</h1>
@@ -129,7 +128,9 @@ ${actions ? `<div class="actions">${actions}</div>` : ""}</section>
 <nav class="actions" aria-label="使う AI を選ぶ">${apps.map(([key, name]) =>
     `<a class="button" data-ai="${key}" href="?ai=${key}"${key === selected ? ' aria-current="true"' : ""}>${name}</a>`).join("")}</nav>
 <h3>${endpoint ? "① 接続先をコピー" : "① 接続先を確認する"}</h3>
-${endpoint ? copy("mcp-url", "接続先 URL", endpoint) : setup}
+${endpoint ? copy("mcp-url", "接続先 URL", endpoint) : `<p>${setupNotice}</p>
+<p>ID を登録したら，個人 Karte の「AI とつなぐ」を開くと，自分の URL が入った案内を見られます．</p>
+${setupAction}`}
 <h3>② AI の設定画面でつなぐ</h3>
 <p class="guide-hint">画像内の URL は例です．①に表示される自分の URL を使ってください．画像は別タブで拡大できます．</p>
 ${apps.map(([key]) => `<div id="ai-${key}"${key === selected ? "" : " hidden"}>${panels[key]}</div>`).join("")}

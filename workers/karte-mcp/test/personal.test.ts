@@ -3,6 +3,7 @@ import { sha256, type Env } from "../src/shared";
 import { validateHandle } from "../src/personal";
 import { assertSecurity, complete, db, email, env, origin, request } from "./web-fixtures";
 
+const setupNotice = "ID を登録したら，個人 Karte の「AI とつなぐ」を開くと，自分の URL が入った案内を見られます．";
 const other = "other@example.test";
 const personal = { ...env, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: ` ${email.toUpperCase()} , ${other} ` };
 const sharedEmail = { ...env, WEB_ALLOWED_DOMAINS: "", WEB_ALLOWED_EMAILS: email };
@@ -49,9 +50,11 @@ test("serves the public guide without any document data", async () => {
     for (const item of ["ChatGPT", "Claude", "Grok Bot", "Muse", origin + "/@あなたのID/mcp",
       'href="/auth/login">Google でログインしてはじめる',
       "まず Google でログインして自分の ID を登録すると，あなた専用の接続先 URL が表示されます．",
+      setupNotice,
       "① 接続先を確認する", "② AI の設定画面でつなぐ", "③ 接続テストをする", "コピー",
       '<script src="/assets/guide.js" defer></script>']) expect(html).toContain(item);
     expect(html).not.toContain(origin + "/mcp");
+    expect(html).not.toContain("claude-tools.webp");
     expect(html).not.toMatch(/(?:id|data-copy)="(?:mcp-url|muse-prompt)"/);
     expect(html).not.toContain("共有 Karte の資料を使えます");
     expect(html).not.toMatch(/OAuth|Bearer|トークン|SharedDocSecret|PersonalDocSecret|my-notes/i);
@@ -83,7 +86,7 @@ test("serves the public guide without any document data", async () => {
 test("serves only local guide screenshots through the same web host checks", async () => {
   const html = await (await request("/guide")).text();
   const paths = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1]);
-  expect(new Set(paths).size).toBe(10);
+  expect(new Set(paths).size).toBe(9);
   for (const path of paths) {
     expect(path).toMatch(/^\/assets\/guide\/[a-z-]+\.webp$/);
     const asset = await request(path);
@@ -121,9 +124,11 @@ test.each([
   expect(setupGuide.status).toBe(200);
   const setupHtml = await setupGuide.text();
   expect(setupHtml).toContain("まず自分の ID を登録すると，あなた専用の接続先 URL が表示されます．");
+  expect(setupHtml).toContain(setupNotice);
   expect(setupHtml).toContain('href="/onboarding">ID を登録する');
   expect(setupHtml).toContain("<p>ID を登録すると，自分の URL が入った依頼文が表示されます．</p>");
   expect(setupHtml).not.toContain(origin + "/mcp");
+  expect(setupHtml).not.toContain("claude-tools.webp");
   expect(setupHtml).not.toMatch(/(?:id|data-copy)="(?:mcp-url|muse-prompt)"/);
   expectRedirect(await reader.get("/register"), "/onboarding");
   const form = await reader.get("/onboarding");
@@ -145,6 +150,8 @@ test.each([
   expect(html).toContain("新しいノート");
   expect(html).toContain('href="/guide">AI とつなぐ');
   const guide = await (await reader.get("/guide")).text();
+  expect(guide).not.toContain(setupNotice);
+  expect(guide).not.toContain("claude-tools.webp");
   expect(guide).toContain('href="/@my-notes"');
   expect(guide).toContain("を開く");
   if (firstPage === "/") {
