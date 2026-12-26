@@ -1,3 +1,4 @@
+import { dispatch, jsonMedia, plain, withCors } from "./rpc";
 import { syncNotice } from "./sync/health";
 import { read, search } from "./documents";
 import { edit, type EditArgs } from "./edit";
@@ -10,10 +11,6 @@ import { encode, now, object, requestText, sha256, type Env } from "./shared";
 import { editToolName, historyToolName, supersedeToolName, tools, validateArguments, writeRules } from "./tools";
 import { supersede, type SupersedeArgs } from "./supersede";
 import { save, WriteError, type Kind, type WriteArgs } from "./writes";
-
-const currentVersion = "2025-11-25";
-const supportedVersions = new Set([currentVersion, "2025-06-18", "2025-03-26"]);
-const browserOrigins = new Set(["https://chatgpt.com", "https://muse.ai", "https://agent.meta.ai", "https://gemini.google.com"]);
 
 const oauthGrant: Grant = { sensitivity_ceiling: "confidential", projects: ["*"], capabilities: ["search", "read"] };
 const oauthWriteGrant: Grant = { ...oauthGrant, capabilities: ["search", "read", "write"] };
@@ -34,28 +31,11 @@ async function authenticate(db: D1Database, authorization: string) {
   if (subtle.timingSafeEqual(encode(await sha256(secret)), encode(row.sha256))) return { agent, member: row.member_id };
 }
 
-function plain(status: number, message: string | null, headers?: Record<string, string>) {
-  return new Response(message === null ? null : message + "\n", { status, headers: {
-    "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", ...headers,
-  } });
-}
-
 export async function mcp(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const upload = url.pathname === postPreviewPath;
   if (url.pathname !== "/mcp" && !upload) return plain(404, "404 page not found");
-  const origin = request.headers.get("Origin");
-  if (origin === null) return post(request, env, upload);
-  if (origin !== url.origin && !browserOrigins.has(origin)) return plain(403, "Origin is not allowed");
-  const response = request.method === "OPTIONS"
-    ? new Response(null, { status: 204, headers: {
-      "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
-    } })
-    : await post(request, env, upload);
-  response.headers.set("Access-Control-Allow-Origin", origin);
-  response.headers.set("Access-Control-Expose-Headers", "WWW-Authenticate");
-  response.headers.append("Vary", "Origin");
-  return response;
+  return withCors(request, () => post(request, env, upload));
 }
 
 function previewBrowser(env: Env, agent: string, grant: Grant) {
@@ -86,96 +66,52 @@ async function post(request: Request, env: Env, upload: boolean): Promise<Respon
     const browser = previewBrowser(env, agent, grant);
     if (upload) return browser ? uploadPostPreview(request, browser) : plain(403, "投稿プレビューの権限がありません．");
     const version = request.headers.get("MCP-Protocol-Version");
-    const media = request.headers.get("Content-Type") ?? "";
-    if (!/^application\/json\s*(?:;\s*[\w!#$%&'*+.^`|~-]+\s*=\s*(?:"(?:[^"\\]|\\.)*"|[\w!#$%&'*+.^`|~-]+)\s*)*;?$/i.test(media)) {
-      return plain(415, "Expected application/json");
-    }
+    if (!jsonMedia(request)) return plain(415, "Expected application/json");
     let input;
     try {
       input = await requestText(request);
     } catch {
       return plain(400, "Invalid request body");
     }
-    return await dispatch(input, env, agent, member, grant, version);
+    return await dispatch(input, version, {
+      name: "karte-context",
+      instructions: "許可された文書を検索して読み、書き込みが許可されていれば日報やノートを書けます。\n" + writeRules,
+      list: () => allowedTools(env, agent, grant),
+      call: (name, args) => dispatchTool(env, agent, member, grant, name, args),
+    });
   } catch {
     return plain(500, "MCP processing failed");
   }
 }
 
-async function dispatch(input: string, env: Env, agent: string, member: string | null, grant: Grant, version: string | null) {
-  const headers = { "Cache-Control": "no-store" };
-  let id: unknown = null;
-  const reply = (data: object) => Response.json({ jsonrpc: "2.0", id, ...data }, { headers });
-  const error = (code: number, message: string) => reply({ error: { code, message } });
-  let req: unknown;
-  try {
-    req = JSON.parse(input) ?? {};
-  } catch {
-    return error(-32700, "parse error");
-  }
-  if (!object(req) || (req.jsonrpc != null && typeof req.jsonrpc !== "string") ||
-      (req.method != null && typeof req.method !== "string")) return error(-32700, "parse error");
-  id = req.id ?? null;
-  if (req.jsonrpc !== "2.0") return error(-32600, "invalid request: jsonrpc must be 2.0");
-  if (req.method !== "initialize" && version !== null && !supportedVersions.has(version)) {
-    return plain(400, "Unsupported MCP protocol version", { "MCP-Protocol-Version": currentVersion });
-  }
-  if (!Object.hasOwn(req, "id") || req.method === "notifications/initialized") {
-    return new Response(null, { status: 202, headers });
-  }
-  const params = req.params ?? {};
-  switch (req.method) {
-    case "initialize":
-      if (!object(params) || (params.protocolVersion != null && typeof params.protocolVersion !== "string")) {
-        return error(-32602, "invalid initialize params");
-      }
-      return reply({ result: {
-        protocolVersion: typeof params.protocolVersion === "string" && supportedVersions.has(params.protocolVersion)
-          ? params.protocolVersion : currentVersion,
-        serverInfo: { name: "karte-context", version: "0.1.0" },
-        capabilities: { tools: { listChanged: false } },
-        instructions: "許可された文書を検索して読み、書き込みが許可されていれば日報やノートを書けます。\n" + writeRules,
-      } });
-    case "ping":
-      return reply({ result: {} });
-    case "tools/list": {
-      const allowed = tools.filter(({ name }) => {
-        if (name === postPreviewToolName) return Boolean(previewBrowser(env, agent, grant));
-        const capability = name === historyToolName ? "read" :
-          (name === editToolName || name === supersedeToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
-        return grant.capabilities?.includes(capability);
-      });
-      return reply({ result: { tools: allowed } });
+function allowedTools(env: Env, agent: string, grant: Grant) {
+  return tools.filter(({ name }) => {
+    if (name === postPreviewToolName) return Boolean(previewBrowser(env, agent, grant));
+    const capability = name === historyToolName ? "read" :
+      (name === editToolName || name === supersedeToolName || name.startsWith("karte_write_")) ? "write" : name.slice(6);
+    return grant.capabilities?.includes(capability);
+  });
+}
+
+async function dispatchTool(env: Env, agent: string, member: string | null, grant: Grant, name: string, args: unknown) {
+  const tool = tools.find(tool => tool.name === name);
+  if (!tool) return;
+  const invalid = validateArguments(tool.inputSchema, args);
+  if (name === postPreviewToolName) {
+    const browser = previewBrowser(env, agent, grant);
+    if (!browser) return;
+    if (invalid || !object(args)) {
+      return { isError: true, content: [{ type: "text", text: `入力が正しくありません．${invalid}` }] };
     }
-    case "tools/call": {
-      if (!Object.hasOwn(req, "params") || !object(params) || (params.name != null && typeof params.name !== "string")) {
-        return error(-32602, "invalid params");
-      }
-      const name = params.name ?? "";
-      const tool = tools.find(tool => tool.name === name);
-      if (!tool) return error(-32602, `unknown tool: ${name}`);
-      const invalid = validateArguments(tool.inputSchema, params.arguments);
-      if (name === postPreviewToolName) {
-        const browser = previewBrowser(env, agent, grant);
-        if (!browser) return error(-32602, `unknown tool: ${name}`);
-        if (invalid || !object(params.arguments)) {
-          return reply({ result: { isError: true, content: [{ type: "text", text: `入力が正しくありません．${invalid}` }] } });
-        }
-        return reply({ result: await callPostPreview(browser, params.arguments) });
-      }
-      if (name === "karte_write_report" || name === "karte_write_note") {
-        return reply({ result: await writeCall(env, agent, member, grant, name === "karte_write_report" ? "report" : "note",
-          params.arguments, invalid) });
-      }
-      if (name === editToolName) return reply({ result: await writeCall(env, agent, member, grant, "edit", params.arguments, invalid) });
-      if (name === supersedeToolName) return reply({ result: await writeCall(env, agent, member, grant, "supersede", params.arguments, invalid) });
-      const operation = name === historyToolName ? "history" : name === "karte_search" ? "search" : "read";
-      return reply({ result: await call(env, agent, grant, operation,
-        params.arguments, invalid) });
-    }
-    default:
-      return error(-32601, `method not found: ${req.method ?? ""}`);
+    return callPostPreview(browser, args);
   }
+  if (name === "karte_write_report" || name === "karte_write_note") {
+    return writeCall(env, agent, member, grant, name === "karte_write_report" ? "report" : "note", args, invalid);
+  }
+  if (name === editToolName) return writeCall(env, agent, member, grant, "edit", args, invalid);
+  if (name === supersedeToolName) return writeCall(env, agent, member, grant, "supersede", args, invalid);
+  const operation = name === historyToolName ? "history" : name === "karte_search" ? "search" : "read";
+  return call(env, agent, grant, operation, args, invalid);
 }
 
 type Operation = "search" | "read";

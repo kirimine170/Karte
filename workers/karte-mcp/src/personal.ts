@@ -35,6 +35,10 @@ export function personalPath(handle?: string) {
   return handle ? "/@" + handle : "/onboarding";
 }
 
+export const queryLimit = 500;
+export const titleLimit = 200;
+export const bodyLimit = 200000;
+
 export type PersonalNote = { title: string; body: string };
 
 export async function personalList(db: D1Database, handle: string, query: string) {

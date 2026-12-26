@@ -75,16 +75,17 @@ export async function unseal(request: Request, name: string, config: Config, pur
   }
 }
 
-function emailDomain(email: string) {
+export function emailDomain(email: string) {
   return /^[^\s@]+@([^\s@]+)$/.exec(email)?.[1] ?? "";
 }
 
 export async function session(request: Request, config: WebConfig) {
   const verified = await unseal(request, sessionCookie, config, ["domain", "email"]);
-  const email = verified?.claims.email;
-  if (typeof email !== "string") return;
-  const shared = config.emails.has(email) || (verified?.purpose === "domain" && config.domains.has(emailDomain(email)));
-  if (shared || config.personal.has(email)) return { email, shared };
+  if (typeof verified?.claims.email !== "string") return;
+  const email = verified.claims.email.toLowerCase();
+  const hosted = verified.purpose === "domain";
+  const shared = config.emails.has(email) || (hosted && config.domains.has(emailDomain(email)));
+  if (shared || config.personal.has(email)) return { email, shared, hosted };
 }
 
 export function isSameOrigin(request: Request, origin: string) {

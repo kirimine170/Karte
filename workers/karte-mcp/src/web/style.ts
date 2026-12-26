@@ -92,6 +92,9 @@ button:hover { background: var(--bg); }
   border-radius: 4px; padding: clamp(1rem, 3vw, 2.25rem);
 }
 .guide { width: min(100% - 2rem, 48rem); margin: 2rem auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; overflow-wrap: anywhere; }
+.keys { list-style: none; padding: 0; }
+.keys li { padding: .75rem 0; border-top: 1px solid var(--line); }
+.keys form { margin-top: .5rem; }
 .guide h2 { margin-top: 0; }
 .guide h3 { margin: 1.75rem 0 .75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .guide h4 { margin: 1.5rem 0 .4rem; font-size: 1.1rem; }

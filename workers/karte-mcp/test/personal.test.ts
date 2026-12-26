@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import type { Env } from "../src/shared";
+import { expect, test, vi } from "vitest";
+import { sha256, type Env } from "../src/shared";
 import { validateHandle } from "../src/personal";
 import { assertSecurity, complete, db, email, env, origin, request } from "./web-fixtures";
 
@@ -269,4 +269,317 @@ test("rejects malformed and oversized note forms before writing", async () => {
     assertSecurity(rejected);
   }
   expect(await db.DB.prepare("SELECT count(*) FROM personal_docs").first()).toEqual({ "count(*)": 0 });
+});
+
+const connect = "/@my-notes/connect";
+const mcpPath = "/@my-notes/mcp";
+
+async function registered(config = personal) {
+  const { cookie } = await complete({}, config);
+  const reader = browser(cookie, config);
+  expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
+  return { reader, cookie };
+}
+
+async function issuedKey(response: Response) {
+  expect(response.status).toBe(200);
+  assertSecurity(response);
+  const html = await response.text();
+  expect(html).toContain("キー全体を表示するのはこの画面だけ");
+  const key = /id="ai-key" rows="2" readonly>(kp_[\w-]{43})<\/textarea>/.exec(html)?.[1];
+  expect(key).toBeDefined();
+  expect(html.split(key!).length).toBe(2);
+  return key!;
+}
+
+function personalRpc(key: string, method: string, params?: object, path = mcpPath, config: Env = personal) {
+  return request(path, {
+    method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: method.startsWith("notifications/") ? undefined : 7, method, params }),
+  }, config);
+}
+
+test("allows Muse to preflight and initialize a personal MCP connection", async () => {
+  const { reader } = await registered();
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const preflight = (source: string) => request(mcpPath, {
+    method: "OPTIONS", headers: {
+      Origin: source, "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "authorization, content-type, mcp-protocol-version",
+    },
+  }, personal);
+  const initialize = (source: string) => request(mcpPath, {
+    method: "POST", headers: { Origin: source, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+  }, personal);
+
+  const muse = "https://muse.ai";
+  const options = await preflight(muse);
+  expect(options.status).toBe(204);
+  expect(options.headers.get("Access-Control-Allow-Methods")).toBe("POST");
+  expect(options.headers.get("Access-Control-Allow-Headers")).toBe("Authorization, Content-Type, MCP-Protocol-Version");
+  const post = await initialize(muse);
+  expect(post.status).toBe(200);
+  expect(await post.json()).toMatchObject({ result: { serverInfo: { name: "karte-personal" } } });
+  for (const response of [options, post]) {
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(muse);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBe("WWW-Authenticate");
+    expect(response.headers.get("Vary")).toBe("Origin");
+  }
+
+  const unknown = "https://evil.example";
+  for (const response of [await preflight(unknown), await initialize(unknown)]) {
+    expect(response.status).toBe(403);
+    expect(response.headers.has("Access-Control-Allow-Origin")).toBe(false);
+  }
+});
+
+test("issues private keys, limits concurrent issuance, and frees a slot on revoke", async () => {
+  const { reader } = await registered();
+  const home = await (await reader.get("/@my-notes")).text();
+  expect(home).toContain('href="/@my-notes/connect">AI 接続キー');
+  const form = await reader.get(connect);
+  assertSecurity(form);
+  const formHtml = await form.text();
+  expect(formHtml).toContain(origin + mcpPath);
+  expect(formHtml).toContain('data-copy="personal-url"');
+  expect(formHtml).toContain('<script src="/assets/guide.js" defer></script>');
+  const key = await issuedKey(await reader.post(connect, { action: "issue", label: "<Grok>" }));
+  const row = await db.DB.prepare("SELECT * FROM personal_mcp_tokens").first<{ id: string }>();
+  expect(row).toMatchObject({
+    owner_handle: "my-notes", owner_email: email, label: "<Grok>", token_hash: await sha256(key),
+    token_prefix: key.slice(0, 10), last_used_at: null, revoked_at: null,
+  });
+  expect(JSON.stringify(row)).not.toContain(key);
+  const list = await (await reader.get(connect)).text();
+  expect(list).not.toContain(key);
+  expect(list).not.toContain('id="ai-key"');
+  expect(list).toContain("&lt;Grok&gt;");
+  expect(list).toContain(key.slice(0, 10));
+  expect(list).toContain("日本時間");
+  expect(list).toContain("未使用");
+  const responses = await Promise.all(Array.from({ length: 6 }, () => reader.post(connect, { action: "issue" })));
+  expect(responses.map(response => response.status).sort()).toEqual([200, 200, 200, 200, 409, 409]);
+  for (const response of responses) {
+    if (response.status === 409) expect(await response.text()).toContain("使えるキーは5個までです");
+    else expect(await response.text()).toContain("名前なし");
+  }
+  expect((await reader.post(connect, { action: "revoke", id: row!.id }, "https://foreign.test")).status).toBe(403);
+  expect((await personalRpc(key, "ping")).status).toBe(200);
+  const used = await db.DB.prepare("SELECT last_used_at FROM personal_mcp_tokens WHERE id = ?")
+    .bind(row!.id).first<string>("last_used_at");
+  expect(used).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  expect(await (await reader.get(connect)).text()).toContain(`datetime="${used}"`);
+  expectRedirect(await reader.post(connect, { action: "revoke", id: row!.id }), connect, 303);
+  expect((await personalRpc(key, "ping")).status).toBe(401);
+  expect(await issuedKey(await reader.post(connect, { action: "issue", label: "Muse" }))).not.toBe(key);
+});
+
+test("protects the connection page and shows personal URLs only to signed-in users with an ID", async () => {
+  const { reader, cookie } = await registered();
+  const second = browser((await complete({ email: other }, personal)).cookie);
+  expect((await second.get(connect)).status).toBe(404);
+  expect((await second.post(connect, { action: "issue" })).status).toBe(404);
+  expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
+  expectRedirect(await request(connect, undefined, personal), "/auth/login?next=" + encodeURIComponent(connect));
+  expect((await second.get(connect)).status).toBe(404);
+  expect((await second.post(connect, { action: "issue" })).status).toBe(404);
+  expect((await second.post(connect, { action: "revoke" })).status).toBe(404);
+  expect((await reader.post(connect, { action: "issue" }, "https://foreign.test")).status).toBe(403);
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const id = await db.DB.prepare("SELECT id FROM personal_mcp_tokens").first<string>("id");
+  expect((await second.post("/@second/connect", { action: "revoke", id: id! })).status).toBe(404);
+  expect((await personalRpc(key, "ping")).status).toBe(200);
+  for (const ai of ["grok", "muse", "chatgpt", "claude"]) {
+    const path = "/guide?ai=" + ai;
+    const publicGuide = await (await request(path, undefined, personal)).text();
+    expect(publicGuide).toContain(origin + "/mcp");
+    expect(publicGuide).not.toContain(mcpPath);
+    const ownGuide = await (await request(path, { headers: { Cookie: cookie } }, personal)).text();
+    expect(ownGuide).toContain(origin + mcpPath);
+    expect(ownGuide).toContain(`href="${connect}">AI 接続キーを発行・管理する`);
+    expect(ownGuide).not.toMatch(/OAuth|Bearer|トークン|ハッシュ/i);
+    expect(ownGuide).toContain(ai === "grok" || ai === "muse" ? "<div data-shared-url hidden>" : "<div data-personal-url hidden>");
+  }
+});
+
+test("serves personal MCP tools with owner isolation and audit events", async () => {
+  const { reader, cookie } = await registered();
+  const second = browser((await complete({ email: other }, personal)).cookie);
+  expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
+  const otherDoc = (await second.post("/@second/new", { title: "Other match" })).headers.get("Location")!;
+  const otherId = otherDoc.split("/").at(-1)!;
+  await sharedNote("shared-match", "Shared Match");
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+
+  for (const method of ["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]) {
+    const response = await request(mcpPath, { method }, personal);
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("POST");
+    if (method === "HEAD") expect(response.body).toBeNull();
+  }
+  expect((await request(mcpPath, { method: "POST", headers: { Cookie: cookie } }, personal)).status).toBe(401);
+  expect((await personalRpc("invalid", "ping")).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, "/@second/mcp")).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, "/@MY-NOTES/mcp")).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, "/mcp")).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, { ...personal, PERSONAL_ALLOWED_EMAILS: other })).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, { ...personal, BETA_HOST: "elsewhere.test" })).status).toBe(404);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, env)).status).toBe(200);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, sharedEmail)).status).toBe(200);
+
+  const rpc = async (method: string, params?: object) => {
+    const response = await personalRpc(key, method, params);
+    expect(response.status).toBe(200);
+    return response.json<{ jsonrpc: string; id: number; result: {
+      protocolVersion?: string; tools?: { name: string }[]; isError?: boolean; content?: { text: string }[];
+    }; error?: { code: number } }>();
+  };
+  const init = await rpc("initialize", { protocolVersion: "2025-06-18" });
+  expect(init).toMatchObject({ jsonrpc: "2.0", id: 7, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } });
+  const notice = await personalRpc(key, "notifications/initialized");
+  expect(notice.status).toBe(202);
+  expect(notice.body).toBeNull();
+  expect((await rpc("ping")).result).toEqual({});
+  expect((await rpc("tools/list")).result.tools?.map(tool => tool.name)).toEqual([
+    "karte_search", "karte_read", "karte_write_note", "karte_edit",
+  ]);
+  const call = async (name: string, args?: object) => {
+    const { result } = await rpc("tools/call", { name, arguments: args });
+    return { error: result.isError, ...JSON.parse(result.content![0].text) };
+  };
+  const created = await call("karte_write_note", { title: " Own match ", body: "first\r\nline" });
+  expect(created).toMatchObject({ status: "ok", doc_id: expect.any(String) });
+  const id = created.doc_id;
+  const results = [{ doc_id: id, title: "Own match" }];
+  expect(await call("karte_search")).toMatchObject({ results });
+  expect(await call("karte_search", { query: "MATCH" })).toMatchObject({ results });
+  expect(await call("karte_search", { query: "x".repeat(500) })).toMatchObject({ results: [] });
+  expect(await call("karte_search", { query: "x".repeat(501) })).toMatchObject({ error: true, status: "invalid" });
+  expect(await call("karte_read", { id })).toMatchObject({
+    document: { doc_id: id, title: "Own match", body: "first\nline" },
+  });
+  expect(await call("karte_edit", { doc_id: id, title: "Edited", body: "new body" })).toMatchObject({ status: "ok", doc_id: id });
+  expect(await call("karte_read", { id, doc_id: otherId })).toMatchObject({ error: true, status: "invalid" });
+  expect(await call("karte_edit", { id, doc_id: otherId, title: "Wrong", body: "" }))
+    .toMatchObject({ error: true, status: "invalid" });
+  expect(await call("karte_read", { id, doc_id: id })).toMatchObject({ document: { title: "Edited", body: "new body" } });
+  expect(await (await reader.get("/@my-notes/doc/" + id)).text()).toContain("new body");
+  for (const hidden of [otherId, "shared-match"]) {
+    expect(await call("karte_read", { doc_id: hidden })).toMatchObject({ error: true, status: "not_found" });
+    expect(await call("karte_edit", { id: hidden, title: "attempt", body: "" })).toMatchObject({ error: true, status: "not_found" });
+  }
+  for (const note of [{ title: " ", body: "" }, { title: "x".repeat(201), body: "" }, { title: "ok", body: "x".repeat(200001) }]) {
+    expect(await call("karte_write_note", note)).toMatchObject({ error: true, status: "invalid" });
+  }
+  expect((await rpc("tools/call", { name: "karte_write_report" })).error?.code).toBe(-32602);
+  expect(await db.DB.prepare("SELECT title FROM docs WHERE doc_id = 'shared-match'").first("title")).toBe("Shared Match");
+  expect(await (await second.get(otherDoc)).text()).toContain("Other match");
+  expect(await db.AUDIT.prepare("SELECT count(*) AS n FROM audit_events WHERE operation = 'search' AND status = 'ok'").first("n")).toBe(3);
+  expect(await db.AUDIT.prepare("SELECT count(*) AS n FROM write_audit_events WHERE status = 'ok'").first("n")).toBe(2);
+});
+
+test("rejects ambiguous forms, control characters and unsupported methods without changing keys", async () => {
+  const { cookie, reader } = await registered();
+  const headers = { Cookie: cookie, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" };
+  for (const method of ["PUT", "DELETE", "HEAD"]) {
+    const response = await request(connect, { method, headers }, personal);
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe("GET, POST");
+    expect(response.body).toBeNull();
+    assertSecurity(response);
+  }
+
+  const key = await issuedKey(await reader.post(connect, { action: "issue", label: "　Muse  " }));
+  const row = await db.DB.prepare("SELECT id, label FROM personal_mcp_tokens").first<{ id: string; label: string }>();
+  expect(row?.label).toBe("Muse");
+  for (const body of [
+    "action=issue&action=revoke", "action=issue&label=a&label=b", "action=issue&label=%09Muse",
+    "action=issue&label=Mu%00se", "action=issue&label=Mu%E2%80%AEse",
+    "action=issue&label=" + "a".repeat(81), "action=issue&label=%FF",
+    "action=revoke&id=" + row!.id + "&id=other",
+  ]) {
+    const response = await request(connect, { method: "POST", headers, body }, personal);
+    expect(response.status, body).toBe(400);
+    assertSecurity(response);
+    expect(await response.text()).not.toContain(key);
+  }
+  for (const source of [undefined, "null", "https://foreign.test"]) {
+    const denied = new Headers(headers);
+    if (source === undefined) denied.delete("Origin");
+    else denied.set("Origin", source);
+    denied.set("Sec-Fetch-Site", "same-site");
+    expect((await request(connect, { method: "POST", headers: denied, body: "action=issue" }, personal)).status).toBe(403);
+  }
+  expect(await db.DB.prepare("SELECT count(*) AS n FROM personal_mcp_tokens").first("n")).toBe(1);
+  expect((await personalRpc(key, "ping")).status).toBe(200);
+});
+
+test("requires verified domain membership and rechecks explicit email access", async () => {
+  const { cookie } = await complete({ email: email.toUpperCase(), hd: undefined }, personal);
+  const reader = browser(cookie);
+  expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  expect(await db.DB.prepare("SELECT owner_email, hosted FROM personal_mcp_tokens").first())
+    .toEqual({ owner_email: email, hosted: 0 });
+  expect((await personalRpc(key, "ping", undefined, mcpPath, env)).status).toBe(401);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, sharedEmail)).status).toBe(200);
+  expect((await personalRpc(key, "ping", undefined, mcpPath, { ...personal, WEB_HOST: "" })).status).toBe(404);
+  expect((await personalRpc(key, "ping", undefined, "https://alternate.example.test" + mcpPath)).status).toBe(404);
+
+  const ping = (authorization: string, source = origin) => request(mcpPath, {
+    method: "POST", headers: { Authorization: authorization, Origin: source, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  }, personal);
+  expect((await ping("bEaReR  " + key)).status).toBe(200);
+  expect((await ping("Bearer " + key, "https://foreign.test")).status).toBe(403);
+  for (const bad of ["Basic " + key, "Bearer\t" + key, "Bearer " + key + ", Bearer " + key,
+    "Bearer " + key.slice(0, -1) + "B"]) {
+    const response = await ping(bad);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe("Bearer");
+  }
+
+  await db.DB.prepare("UPDATE personal_users SET email = ? WHERE handle = 'my-notes'").bind(other).run();
+  expect((await personalRpc(key, "ping")).status).toBe(401);
+});
+
+test("keeps the result of a saved note when audit recording fails", async () => {
+  const { reader } = await registered();
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const unavailable = { prepare: () => { throw new Error("database unavailable"); } } as unknown as D1Database;
+  const response = await personalRpc(key, "tools/call", {
+    name: "karte_write_note", arguments: { title: "Saved despite audit failure", body: "" },
+  }, mcpPath, { ...personal, AUDIT: unavailable });
+  expect(response.status).toBe(200);
+  const { result } = await response.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+  expect(result.isError).toBeUndefined();
+  expect(JSON.parse(result.content[0].text)).toMatchObject({ status: "ok" });
+  expect(await db.DB.prepare("SELECT title FROM personal_docs").first("title")).toBe("Saved despite audit failure");
+  expect(log).toHaveBeenCalledWith("Could not record personal MCP audit event");
+});
+
+test("copies a connection key on a page without AI tabs", async () => {
+  const script = await (await request("/assets/guide.js", undefined, personal)).text();
+  const writeText = vi.fn(async (_text: string) => {});
+  const status = { textContent: "" };
+  let click: (() => Promise<void>) | undefined;
+  const button = {
+    hidden: true, dataset: { copy: "ai-key" },
+    addEventListener: (_type: string, handler: () => Promise<void>) => { click = handler; },
+    closest: () => ({ querySelector: () => status }),
+    hasAttribute: (name: string) => name === "data-grok",
+  };
+  const document = {
+    querySelector: () => ({ querySelectorAll: (selector: string) => selector === "[data-copy]" ? [button] : [] }),
+    getElementById: () => ({ value: "synthetic-key" }),
+  };
+  const window = { addEventListener: vi.fn() };
+  new Function("document", "window", "navigator", script)(document, window, { clipboard: { writeText } });
+  expect(window.addEventListener).not.toHaveBeenCalled();
+  expect(button.hidden).toBe(false);
+  await click!();
+  expect(writeText).toHaveBeenCalledWith("Bearer synthetic-key");
+  expect(status.textContent).toBe("コピーしました．");
 });

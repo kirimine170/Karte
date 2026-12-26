@@ -1,6 +1,6 @@
 import {
   personalCreate, personalDelete, personalList, personalPath, personalRead, personalUpdate,
-  registerHandle, validateHandle, type PersonalNote,
+  bodyLimit, queryLimit, registerHandle, titleLimit, validateHandle, type PersonalNote,
 } from "../personal";
 import { bodyBytes } from "../shared";
 import { escape, page, printPath, redirect, response, type Theme } from "./layout";
@@ -50,9 +50,6 @@ ${formError(error)}
     : render(input, "この ID はすでに使われています．", 409);
 }
 
-const titleLimit = 200;
-const bodyLimit = 200000;
-
 function noteForm(action: string, note: PersonalNote, error?: string) {
   return `${formError(error)}<form class="editor" action="${escape(action)}" method="post">
 <label for="title">タイトル</label><input id="title" name="title" value="${escape(note.title)}" maxlength="${titleLimit}" required>
@@ -64,7 +61,7 @@ export async function personalWorkspace(request: Request, db: D1Database, url: U
   subpath: string, theme: Theme, navigation: string, renderMarkdown: (body: string) => string) {
   const home = personalPath(handle);
   const post = request.method === "POST";
-  const query = (url.searchParams.get("q") ?? "").trim().slice(0, 500);
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, queryLimit);
   const render = async (title: string, content: string, status = 200, id?: string, script?: string) => {
     const notes = await personalList(db, handle, query);
     const items = notes.map(note => {
@@ -75,7 +72,7 @@ export async function personalWorkspace(request: Request, db: D1Database, url: U
     return page(title + " | Karte", `<div class="workspace">
 <aside class="sidebar" aria-labelledby="list-title">
 <form action="${home}" method="get" role="search"><label for="q">検索する言葉</label>
-<div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button>検索</button></div></form>
+<div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button>検索</button></div></form>
 <p><a class="button" href="${home}/new">新しいノート</a></p>
 <h2 id="list-title">${query ? "検索結果" : "最近のノート"}</h2>
 <div class="list">${items ? `<ul class="documents">${items}</ul>` : "<p>ノートが見つかりませんでした．</p>"}</div></aside>
