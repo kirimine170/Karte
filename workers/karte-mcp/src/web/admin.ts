@@ -1,8 +1,6 @@
 import type { Env } from "../shared";
 import { syncHealth } from "../sync/health";
-import { escape, guideLink, page, type Theme } from "./layout";
-
-export const adminLink = '<a href="/admin">管理</a>';
+import { escape, page, type PageContext } from "./layout";
 
 const queryLimit = 200;
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -25,7 +23,8 @@ type Member = {
   last_used_at: string | null;
 };
 
-export async function admin(env: Env, url: URL, theme: Theme, shared: boolean) {
+export async function admin(env: Env, context: PageContext) {
+  const { url } = context;
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, queryLimit);
   const location = new URL("/admin", url);
   if (query) location.searchParams.set("q", query);
@@ -70,12 +69,11 @@ export async function admin(env: Env, url: URL, theme: Theme, shared: boolean) {
 <div><dt>共有 Drive の同期</dt><dd>${status}<br>最終同期 ${time(sync.lastSyncAt)}（JST）</dd></div></dl></section>
 <section class="paper" aria-labelledby="members-title"><h2 id="members-title">登録済みユーザー</h2>
 <form action="/admin" method="get" role="search"><label for="q">個人 ID またはメールアドレス</label>
-<div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button>検索</button></div></form>
+<div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
 <p>${members.results.length} 件</p>
 ${rows ? `<div class="table-scroll" tabindex="0" role="region" aria-label="登録済みユーザーの一覧"><table>
 <thead><tr><th scope="col">個人 ID</th><th scope="col">メールアドレス</th><th scope="col">登録日時（JST）</th>
 <th scope="col">個人ノート</th><th scope="col">有効なキー</th><th scope="col">キーの最終利用（JST）</th></tr></thead>
 <tbody>${rows}</tbody></table></div>` : "<p>該当するユーザーはいません．</p>"}
-</section></main>`, theme, 200, location, undefined, undefined,
-    guideLink + (shared ? '<a href="/">共有 Karte</a>' : "") + adminLink);
+</section></main>`, context, { section: "admin", next: location.pathname + location.search });
 }

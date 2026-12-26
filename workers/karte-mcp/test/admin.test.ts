@@ -6,7 +6,7 @@ import { assertSecurity, complete, db, env, host, request } from "./web-fixtures
 const owner = "shizuku.kirimine@hacksick.com";
 const reader = "kirimine170@gmail.com";
 const guest = "guest@example.test";
-const adminLink = '<a href="/admin">管理</a>';
+const adminLink = /<a href="\/admin"(?: aria-current="page")?>管理<\/a>/;
 const config = {
   ...env, ADMIN_EMAILS: ` other@example.test , ${owner.toUpperCase()} `,
   WEB_ALLOWED_EMAILS: `${owner},${reader}`, PERSONAL_OPEN_SIGNUP: "on",
@@ -29,7 +29,13 @@ async function expectHidden(cookie = "", settings: Env = config) {
     expect(hidden.status).toBe(404);
     expect(hidden.status).toBe(unknown.status);
     expect([...hidden.headers]).toEqual([...unknown.headers]);
-    expect(await hidden.text()).toBe(await unknown.text());
+    const html = await hidden.text();
+    expect(html).toBe(await unknown.text());
+    if (method === "GET" && settings.BETA_HOST !== "other.example.test") {
+      expect(html).toContain("<h1>ページが見つかりません</h1>");
+      expect(html).toContain('href="/guide">接続ガイド');
+      expect(html).not.toMatch(adminLink);
+    }
   }
 }
 
@@ -37,7 +43,7 @@ test("hides the admin page and link from visitors, shared readers and open signu
   await expectHidden();
   await expectHidden("", { ...config, BETA_HOST: host });
   await expectHidden("", { ...config, BETA_HOST: "other.example.test" });
-  expect(await (await request("/guide", undefined, config)).text()).not.toContain(adminLink);
+  expect(await (await request("/guide", undefined, config)).text()).not.toMatch(adminLink);
 
   for (const [email, handle, home] of [[reader, "reader", "/"], [guest, "guest", "/@guest"]]) {
     await register(email, handle);
@@ -47,8 +53,36 @@ test("hides the admin page and link from visitors, shared readers and open signu
     for (const path of [home, "/guide", "/connect", `/@${handle}/connect`]) {
       const response = await browse(cookie, path);
       expect(response.status).toBe(200);
-      expect(await response.text()).not.toContain(adminLink);
+      expect(await response.text()).not.toMatch(adminLink);
     }
+  }
+});
+
+test("gives the same HEAD response for hidden personal and admin pages and unknown paths", async () => {
+  await register(reader, "reader");
+  await register(owner, "owner");
+  const { cookie } = await complete({ email: reader, hd: undefined }, config);
+  for (const accept of ["text/html", "application/json", undefined]) {
+    const headers = new Headers({ Cookie: cookie });
+    if (accept) headers.set("Accept", accept);
+    const head = (path: string) => request(path, { method: "HEAD", headers }, config);
+    const unknown = await head("/no-such-page");
+    expect(unknown.status).toBe(404);
+    const body = await unknown.text();
+    for (const path of ["/admin", "/@owner", "/@unknown", "/@owner/doc/note", "/@unknown/doc/note"]) {
+      const hidden = await head(path);
+      expect(hidden.status).toBe(404);
+      expect([...hidden.headers]).toEqual([...unknown.headers]);
+      expect(await hidden.text()).toBe(body);
+    }
+    const own = await head("/@reader");
+    expect(own.status).toBe(405);
+    expect(own.headers.get("Allow")).toBe("GET, POST");
+  }
+  for (const path of ["/@owner", "/@unknown"]) {
+    const visitor = await request(path, { headers: { Accept: "text/html" } }, config);
+    expect(visitor.status).toBe(302);
+    expect(visitor.headers.get("Location")).toBe("/auth/login?next=" + encodeURIComponent(path));
   }
 });
 
@@ -86,15 +120,25 @@ test("shows only counts and metadata to the owner and filters literal search ter
   const html = await response.text();
   for (const value of ["3 / 100", "<dt>個人ノート</dt><dd>2</dd>", "<dt>有効な個人 AI キー</dt><dd>1</dd>",
     "<dt>共有文書</dt><dd>1</dd>", "オープン登録", "エラー", "2026/01/03 2:00", "2026/01/04 3:12",
-    "<td>2</td><td>1</td>", "a%_!@example.test", "@owner", "@second", "3 件", adminLink]) {
+    "<td>2</td><td>1</td>", "a%_!@example.test", "@owner", "@second", "3 件"]) {
     expect(html).toContain(value);
   }
-  expect(html.indexOf("@second")).toBeLessThan(html.indexOf("@owner"));
+  expect(html.indexOf('scope="row">@second')).toBeLessThan(html.indexOf('scope="row">@owner'));
   for (const secret of ["PrivateTitle", "PrivateBody", "PrivateHash", "PrivatePrefix", "PrivateSyncError"]) {
     expect(html).not.toContain(secret);
   }
-  for (const path of ["/", "/@owner", "/@owner/connect", "/guide", "/connect", "/doc/shared"]) {
-    expect(await (await browse(cookie, path)).text()).toContain(adminLink);
+  const menu = [
+    ["/@owner", "個人 Karte"], ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"],
+    ["/", "共有 Karte"], ["/admin", "管理"],
+  ];
+  for (const [path, current] of [
+    ["/", "共有 Karte"], ["/doc/shared", "共有 Karte"], ["/@owner", "個人 Karte"], ["/@owner/new", "個人 Karte"],
+    ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"], ["/connect", "接続ガイド"], ["/admin", "管理"],
+  ]) {
+    const html = await (await browse(cookie, path)).text();
+    const links = html.match(/<div class="nav-links">([\s\S]*?)<\/div>/)?.[1];
+    expect(links?.trim().split("\n").filter(Boolean)).toEqual(menu.map(([href, label]) =>
+      `<a href="${href}"${current === label ? ' aria-current="page"' : ""}>${label}</a>`));
   }
   expect((await browse(cookie, "/admin", config, "POST")).status).toBe(405);
 
@@ -102,8 +146,8 @@ test("shows only counts and metadata to the owner and filters literal search ter
     const filtered = await (await browse(cookie, "/admin?" + new URLSearchParams({ q }))).text();
     expect(filtered).toContain("1 件");
     expect(filtered).toContain("@second");
-    expect(filtered).not.toContain("@ordinary");
-    expect(filtered).not.toContain("@owner");
+    expect(filtered).not.toContain('scope="row">@ordinary');
+    expect(filtered).not.toContain('scope="row">@owner');
   }
 
   const payload = '"><script>alert(1)</script>';
@@ -138,7 +182,7 @@ test("hides admin when the owner's web access is removed", async () => {
   };
   await expectHidden(cookie, settings);
   for (const path of ["/", "/guide", "/connect", "/@owner", "/@owner/connect"]) {
-    expect(await (await browse(cookie, path, settings)).text()).not.toContain(adminLink);
+    expect(await (await browse(cookie, path, settings)).text()).not.toMatch(adminLink);
   }
 });
 

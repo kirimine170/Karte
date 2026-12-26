@@ -4,6 +4,7 @@ import { base64url, type JWTPayload } from "jose";
 import { expect, test, vi } from "vitest";
 import { decode, encode, sha256, type Env } from "../src/shared";
 import { loginCookie, mcpCookie, sessionCookie } from "../src/web/auth";
+import { themeChoice } from "../src/web/layout";
 import { assertSecurity, clientId, db, email, env, getCookie, host, mockGoogle, origin, request, start, complete } from "./web-fixtures";
 
 test("disables all web routes until the settings are present and keeps MCP separate", async () => {
@@ -12,7 +13,7 @@ test("disables all web routes until the settings are present and keeps MCP separ
     { WEB_SESSION_SECRET: "" }, { WEB_HOST: "" }, { WEB_ALLOWED_DOMAINS: " , " },
   ]) {
     for (const path of [
-      "/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/?theme=dark", "/assets/app.css", "/assets/print.js",
+      "/", "/doc/x", "/auth/login", "/auth/callback", "/auth/logout", "/?theme=dark", "/assets/app.css", "/assets/print.js", "/assets/theme.js",
     ]) {
       const hidden = await request(path, undefined, { ...env, ...overrides });
       expect(hidden.status).toBe(404);
@@ -186,17 +187,19 @@ test("reuses the index and audit, hides sensitive documents and renders safe Mar
   expect(doc.status).toBe(200);
   assertSecurity(doc);
   const article = await doc.text();
-  const printButton = '<button id="print" class="secondary" type="button">印刷</button>';
+  const printButton = '<button id="print" class="button secondary" type="button">印刷</button>';
   expect(article).toContain(printButton);
   expect(article).toContain('<script src="/assets/print.js" defer></script>');
   expect(article).not.toMatch(/\sonclick=/i);
   expect(doc.headers.get("Content-Security-Policy")?.split("; ")).toContain("script-src 'self'");
   const missing = await request("/doc/missing", { headers });
   expect(missing.status).toBe(404);
-  for (const [response, page] of [[recent, home], [result, html], [missing, await missing.text()]] as const) {
+  const missingHtml = await missing.text();
+  expect(missingHtml).toBe(await (await request("/missing", { headers })).text());
+  for (const [response, page] of [[recent, home], [result, html], [missing, missingHtml]] as const) {
     expect(page).not.toContain(printButton);
     expect(page).not.toContain("/assets/print.js");
-    expect(response.headers.get("Content-Security-Policy")).not.toContain("script-src");
+    expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
   }
   expect(article).toContain('href="/doc/internal?q=synthetic" aria-current="page"');
   expect(article).toContain('value="synthetic"');
@@ -245,7 +248,7 @@ test("serves the print styles and button script from the same origin", async () 
 });
 
 
-test("uses the theme cookie and applies the preference without JavaScript", async () => {
+test("uses the theme cookie and serves the switch with a form fallback", async () => {
   const { cookie } = await complete();
   for (const [preference, expected] of [["", "light"], ["dark", "dark"], ["hc", "hc"], ['bad"value', "light"]]) {
     const response = await request("/", { headers: { Cookie: cookie + "; karte_theme=" + preference } });
@@ -257,8 +260,19 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
     for (const [value, label] of Object.entries(labels)) {
       expect(html).toContain(`<option value="${value}"${value === expected ? " selected" : ""}>${label}</option>`);
     }
-    expect(html).not.toContain("<script");
+    expect(html).toContain('<script src="/assets/theme.js" defer></script>');
+    expect(html).toContain('<noscript><button class="button secondary">適用</button></noscript>');
+    expect(html).not.toMatch(/<script>|\sonchange=/i);
+    const csp = response.headers.get("Content-Security-Policy")?.split("; ");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("connect-src 'self'");
   }
+
+  const script = await request("/assets/theme.js");
+  expect(script.status).toBe(200);
+  expect(script.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
+  assertSecurity(script);
+  expect(await script.text()).toContain('addEventListener("change"');
 
   const unchanged = await request("/doc/?id=..&q=synthetic&theme=hc", { headers: { Cookie: cookie } });
   expect(unchanged.headers.getSetCookie()).toEqual([]);
@@ -273,17 +287,130 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
   expect(changed.headers.getSetCookie()).toEqual([
     "karte_theme=hc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax",
   ]);
+  for (const source of [origin, "https://other.example.test"]) {
+    const saved = await request("/theme", {
+      method: "POST", headers: { Origin: source, Accept: "application/json" }, body: form(),
+    });
+    assertSecurity(saved);
+    expect(saved.status).toBe(source === origin ? 204 : 403);
+    expect(saved.headers.has("Location")).toBe(false);
+    expect(saved.headers.getSetCookie()).toEqual(source === origin ? changed.headers.getSetCookie() : []);
+    expect(await saved.text()).toBe("");
+  }
 
   const headers = { Cookie: cookie + "; karte_theme=hc", Origin: origin };
   const logout = await request("/auth/logout", { method: "POST", headers });
   const failed = await request("/auth/callback", { headers: { Cookie: "karte_theme=dark" } });
   const unavailable = await request("/", { headers }, { ...env, DB: {} as D1Database });
   expect(unavailable.status).toBe(500);
-  expect(await unavailable.text()).toContain('data-theme="hc"');
+  const errorHtml = await unavailable.text();
+  expect(errorHtml).toContain('data-theme="hc"');
+  expect(errorHtml).toContain('href="/">共有 Karte</a>');
+  expect(errorHtml).toContain('action="/auth/logout"');
   expect(failed.status).toBe(403);
-  expect(await failed.text()).toContain('data-theme="dark"');
-  expect(await logout.text()).toContain('data-theme="hc"');
+  for (const [response, theme] of [[failed, "dark"], [logout, "hc"]] as const) {
+    const html = await response.text();
+    expect(html).toContain(`data-theme="${theme}"`);
+    expect(html).toContain('href="/guide">接続ガイド</a>');
+    expect(html).toContain('href="/auth/login">ログイン</a>');
+    expect(html).toContain('<script src="/assets/theme.js" defer></script>');
+    expect(html).not.toContain('action="/auth/logout"');
+  }
   expect(logout.headers.getSetCookie().every(value => !value.startsWith("karte_theme="))).toBe(true);
+});
+
+test("saves the latest theme before navigation even when the responses arrive out of order", async () => {
+  const script = await (await request("/assets/theme.js")).text();
+  const calls: { finish: () => Promise<Response> }[] = [];
+  const status = { textContent: "" };
+  const document = {
+    cookie: "",
+    documentElement: { dataset: { theme: "light" } },
+    getElementById: (id: string) => id === "theme" ? select : status,
+  };
+  const form = { action: "/theme", addEventListener: vi.fn() };
+  let change!: () => Promise<void>;
+  const select = {
+    value: "light", form,
+    addEventListener: (_type: string, listener: () => Promise<void>) => { change = listener; },
+  };
+  const themeHeader = () => `${document.cookie.split(";", 1)[0]}; karte_theme=light`;
+  const fetch = (path: string, init: RequestInit) => {
+    expect(init.keepalive).toBe(true);
+    const headers = new Headers(init.headers);
+    headers.set("Cookie", themeHeader());
+    headers.set("Origin", origin);
+    const response = request(path, { ...init, headers });
+    return new Promise<Response>(resolve => calls.push({ finish: async () => {
+      const result = await response;
+      resolve(result);
+      return result;
+    } }));
+  };
+  new Function("document", "fetch", script)(document, fetch);
+
+  select.value = "dark";
+  const first = change();
+  select.value = "hc";
+  const second = change();
+  expect(calls).toHaveLength(2);
+  expect(document.documentElement.dataset.theme).toBe("hc");
+  expect(document.cookie).toBe(`${themeChoice}=hc; Max-Age=31536000; Path=/; Secure; SameSite=Lax`);
+  const visit = async () => expect(await (await request("/guide", { headers: { Cookie: themeHeader() } })).text())
+    .toContain('data-theme="hc"');
+  await visit();
+
+  for (const call of [calls[1], calls[0]]) {
+    const result = await call.finish();
+    expect(result.status).toBe(204);
+    expect(result.headers.getSetCookie()).toEqual([]);
+    await visit();
+  }
+  await Promise.all([first, second]);
+  expect(status.textContent).toBe("");
+});
+
+test("confirms browser theme changes and lets the form replace a prior choice", async () => {
+  for (const [source, choice, status] of [[origin, "dark", 204], [origin, "hc", 409], ["https://other.test", "dark", 403]] as const) {
+    const result = await request("/theme", {
+      method: "POST", headers: { Origin: source, Cookie: `${themeChoice}=${choice}`, Accept: "application/json" },
+      body: new URLSearchParams({ theme: "dark", source: "browser" }),
+    });
+    expect(result.status).toBe(status);
+    expect(result.headers.getSetCookie()).toEqual([]);
+  }
+  const result = await request("/theme", {
+    method: "POST", headers: { Origin: origin, Cookie: `${themeChoice}=dark` },
+    body: new URLSearchParams({ theme: "hc", next: "/guide" }),
+  });
+  expect(result.status).toBe(303);
+  expect(result.headers.get("Location")).toBe("/guide");
+  expect(result.headers.getSetCookie()).toEqual([
+    "karte_theme=hc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax",
+    `${themeChoice}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax`,
+  ]);
+  const page = await request("/guide", { headers: { Cookie: `karte_theme=hc; ${themeChoice}=invalid` } });
+  expect(await page.text()).toContain('data-theme="hc"');
+});
+
+test("keeps API responses separate from the generic browser 404", async () => {
+  const headers = { Accept: "text/html" };
+  for (const path of ["/oauth/missing", "/.well-known/missing", "/api/missing", "/mcp/missing", "/healthz", "/missing"]) {
+    const accept = path === "/missing" ? { Accept: "application/json" } : headers;
+    const result = await request(path, { headers: accept });
+    expect(result.status).toBe(404);
+    expect(await result.text()).toBe("404 page not found\n");
+  }
+  expect((await request("/mcp", { headers })).status).toBe(405);
+  expect((await request("/@missing/mcp", { headers })).status).toBe(405);
+});
+
+test("keeps the plain response for the assets path without a trailing slash", async () => {
+  const result = await request("/assets", { headers: { Accept: "text/html" } });
+  expect(result.status).toBe(404);
+  expect(result.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+  expect(result.headers.get("Cache-Control")).toBe("no-store");
+  expect(await result.text()).toBe("404 page not found\n");
 });
 
 test("hides indexed inbox messages from the web list, search and read", async () => {
@@ -856,7 +983,7 @@ test("shows a sync notice above the signed-in workspace only when needed", async
 
   await env.DB.prepare("UPDATE config SET value = json_set(value, '$.lastSyncAt', ?) WHERE key = 'sync_health'")
     .bind(new Date(Date.now() - 31 * 60 * 1000).toISOString()).run();
-  const old = await (await request("/doc/missing", signedIn)).text();
+  const old = await (await request("/", signedIn)).text();
   expect(old).toContain(`role="status">${stale}</p><div class="workspace">`);
 
   await env.DB.prepare("UPDATE sync_state SET failures = 1, last_error = 'synthetic-private-detail'").run();

@@ -3,7 +3,7 @@ import { sha256, type Env } from "../src/shared";
 import { validateHandle } from "../src/personal";
 import { assertSecurity, complete, db, email, env, origin, request } from "./web-fixtures";
 
-const setupNotice = "ID を登録したら，個人 Karte の「AI とつなぐ」を開くと，自分の URL が入った案内を見られます．";
+const setupNotice = "ID を登録したら，個人 Karte の「接続ガイド」を開くと，自分の URL が入った案内を見られます．";
 const other = "other@example.test";
 const personal = { ...env, WEB_ALLOWED_DOMAINS: "", PERSONAL_ALLOWED_EMAILS: ` ${email.toUpperCase()} , ${other} ` };
 const sharedEmail = { ...env, WEB_ALLOWED_DOMAINS: "", WEB_ALLOWED_EMAILS: email };
@@ -137,7 +137,10 @@ test.each([
   expect(await form.text()).toContain(origin + "/@&lt;id&gt;");
   const invalid = await reader.post("/onboarding", { handle: 'a"<b' });
   expect(invalid.status).toBe(400);
-  expect(await invalid.text()).toContain('value="a&quot;&lt;b"');
+  const invalidHtml = await invalid.text();
+  expect(invalidHtml).toContain('value="a&quot;&lt;b"');
+  expect(invalidHtml).toContain('<p role="alert" id="handle-error">');
+  expect(invalidHtml).toMatch(/<input id="handle"[^>]*aria-describedby="handle-error" aria-invalid="true">/);
   const duplicate = await reader.post("/onboarding", { handle: "AdMiN" });
   expect(duplicate.status).toBe(400);
   expect(await duplicate.text()).toContain("予約されています");
@@ -149,7 +152,7 @@ test.each([
   expect(home.status).toBe(200);
   const html = await home.text();
   expect(html).toContain("新しいノート");
-  expect(html).toContain('href="/guide">AI とつなぐ');
+  expect(html).toContain('href="/guide">接続ガイド');
   const guide = await (await reader.get("/guide")).text();
   expect(guide).not.toContain(setupNotice);
   expect(guide).not.toContain("claude-tools.webp");
@@ -199,7 +202,7 @@ test("scopes notes and mutations to their owner", async () => {
   expect(conflictForm).toContain("この ID はすでに使われています．");
   expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
   const secondNote = await second.post("/@second/new", { title: "Second secret", body: "match" });
-  const secondDoc = secondNote.headers.get("Location")!;
+  const secondDoc = new URL(secondNote.headers.get("Location")!, origin).pathname;
   expect(secondNote.status).toBe(303);
 
   const fresh = await reader.get("/@first/new");
@@ -210,9 +213,15 @@ test("scopes notes and mutations to their owner", async () => {
   expect((await reader.post("/@first/new", { title: "x", body: "x".repeat(200001) })).status).toBe(400);
   const body = "## Note\n\n<script>secret</script>\n\n[bad](javascript:alert%281%29)\n\nMATCH 100%\n\n| Heading |\n| ---: |\n| Cell |";
   const created = await reader.post("/@first/new", { title: "First <note>", body });
-  const doc = created.headers.get("Location")!;
+  const doc = new URL(created.headers.get("Location")!, origin).pathname;
   expect(doc).toMatch(new RegExp(`^/@first/doc/${uuid.source}$`));
-  expectRedirect(created, doc, 303);
+  expectRedirect(created, doc + "?saved=1", 303);
+  const next = doc + "?saved=0&q=one%20two&q=again&flag&?saved=1";
+  const saved = await (await reader.get(doc + "?saved=0&saved=1&q=one%20two&%73aved=%31&q=again&flag&?saved=1")).text();
+  expect(saved).toContain('<p class="save-notice" role="status">保存しました．</p>');
+  const nextField = saved.match(/name="next" value="([^"]*)"/)?.[1].replaceAll("&amp;", "&");
+  expect(nextField).toBe(next);
+  expectRedirect(await reader.post("/theme", { next: nextField!, theme: "dark" }), next, 303);
   const id = doc.split("/").at(-1)!;
   await sharedNote(id, "Shared secret");
   const shared = browser((await complete({}, env)).cookie, env);
@@ -225,8 +234,10 @@ test("scopes notes and mutations to their owner", async () => {
   assertSecurity(view);
   expect(view.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
   const html = await view.text();
+  expect(html).not.toContain('class="save-notice"');
   for (const item of ["<h1>First &lt;note&gt;</h1>", "<h2>Note</h2>", "&lt;script&gt;secret", "/assets/print.js",
-    'id="print"', `href="${doc}/edit"`, `action="${doc}/delete"`]) expect(html).toContain(item);
+    'id="print" class="button secondary"', `class="button primary" href="${doc}/edit"`,
+    `action="${doc}/delete" method="post"><button class="button danger">削除`]) expect(html).toContain(item);
   expect(html).toContain('<th class="align-right">Heading</th>');
   expect(html).not.toMatch(/<script>|href="javascript:| style=|Second secret|Shared secret/);
   const search = await (await reader.get("/@first?q=match")).text();
@@ -239,13 +250,18 @@ test("scopes notes and mutations to their owner", async () => {
   expect(escapedQuery).not.toContain("<script>");
   expectRedirect(await reader.post("/theme", { next: doc + "?q=match", theme: "dark" }), doc + "?q=match", 303);
 
+  const missing = await reader.get("/no-such-page");
+  const missingHtml = await missing.text();
+  expect(missing.status).toBe(404);
+  expect(missingHtml).toContain("<h1>ページが見つかりません</h1>");
+  expect(missingHtml).toContain('href="/@first">自分の Karte');
   for (const handle of ["second", "missing", "SECOND", "%73econd", "FIRST", "%66irst"]) {
     const home = "/@" + handle;
     const otherDoc = home + secondDoc.slice("/@second".length);
     for (const path of [home, home + "/new", otherDoc, otherDoc + "/edit", otherDoc + "/delete"]) {
       const denied = await reader.get(path);
       expect(denied.status).toBe(404);
-      expect(await denied.text()).toBe("404");
+      expect(await denied.text()).toBe(missingHtml);
     }
     for (const path of [home + "/new", otherDoc, otherDoc + "/delete"]) {
       expect((await reader.post(path, { title: "Try" })).status).toBe(404);
@@ -253,7 +269,9 @@ test("scopes notes and mutations to their owner", async () => {
   }
   const foreignId = secondDoc.split("/").at(-1)!;
   for (const path of [`/@first/doc/${foreignId}`, `/@first/doc/${foreignId}/edit`]) {
-    expect((await reader.get(path)).status).toBe(404);
+    const denied = await reader.get(path + "?q=private");
+    expect(denied.status).toBe(404);
+    expect(await denied.text()).toBe(missingHtml);
   }
   for (const path of [`/@first/doc/${foreignId}`, `/@first/doc/${foreignId}/delete`]) {
     expect((await reader.post(path, { title: "Try" })).status).toBe(404);
@@ -269,8 +287,15 @@ test("scopes notes and mutations to their owner", async () => {
   const edit = await (await reader.get(doc + "/edit")).text();
   expect(edit).toContain('value="First &lt;note&gt;"');
   expect(edit).toContain("&lt;script&gt;secret");
-  expect((await reader.post(doc, { title: " ", body: "bad" })).status).toBe(400);
-  expectRedirect(await reader.post(doc, { title: "Revised", body: "NEW body" }), doc, 303);
+  const invalidEdit = await reader.post(doc, { title: " ", body: "bad" });
+  expect(invalidEdit.status).toBe(400);
+  const editError = await invalidEdit.text();
+  expect(editError).toContain('<p role="alert" id="note-error">');
+  expect(editError).toMatch(/<input id="title"[^>]*aria-describedby="note-error" aria-invalid="true">/);
+  expect(editError).not.toMatch(/<textarea id="body"[^>]*aria-invalid/);
+  expectRedirect(await reader.post(doc, { title: "Revised", body: "NEW body" }), doc + "?saved=1", 303);
+  expect(await (await reader.get(doc + "?saved=1")).text()).toContain('<p class="save-notice" role="status">保存しました．</p>');
+  expect(await (await reader.get(doc + "/edit?saved=1")).text()).not.toContain('class="save-notice"');
   expect(await (await reader.get("/@first?q=match")).text()).not.toContain("Revised");
   expect(await (await reader.get("/@first?q=new+body")).text()).toContain("Revised");
   expect(await (await reader.get(doc)).text()).toContain("NEW body");
@@ -426,8 +451,8 @@ test("offers an AI choice and puts the corresponding copy button first", async (
     const html = await response.text();
     const buttons = [...html.matchAll(/<button type="button" class="([^"]+)" data-copy="ai-key"([^>]*) hidden>([^<]+)<\/button>/g)];
     expect(buttons.map(([, style, , label]) => [style, label]), ai).toEqual(ai === "grok" || ai === undefined
-      ? [["button primary", grok], ["secondary", raw]]
-      : [["button primary", raw], ["secondary", grok]]);
+      ? [["button primary", grok], ["button secondary", raw]]
+      : [["button primary", raw], ["button secondary", grok]]);
     for (const [, , attributes, label] of buttons) {
       expect(attributes.includes(" data-grok")).toBe(label === grok);
       expect(attributes).toContain(label === grok
@@ -446,7 +471,9 @@ test("rejects unknown and repeated AI choices without issuing a key", async () =
     expect(response.status, choice).toBe(400);
     assertSecurity(response);
     const html = await response.text();
-    expect(html).toContain('<p role="alert">使う AI を選び直してください．</p>');
+    expect(html).toContain('<p role="alert" id="issue-error">使う AI を選び直してください．</p>');
+    expect(html).toMatch(/<select id="key-app"[^>]*aria-describedby="issue-error" aria-invalid="true">/);
+    expect(html).not.toMatch(/<input id="label"[^>]*aria-invalid/);
     expect(selectedApps(html)).toEqual([""]);
     expect(html).not.toMatch(/AI 接続キーを発行しました|<bad>|&lt;bad&gt;/);
   }
@@ -470,7 +497,8 @@ test("keeps a valid AI choice when the issue form has other errors", async () =>
     expect(response.status, typeof body === "string" ? body : "invalid UTF-8").toBe(400);
     assertSecurity(response);
     const html = await response.text();
-    expect(html).toContain(`<p role="alert">${error}</p>`);
+    expect(html).toContain(`<p role="alert" id="issue-error">${error}</p>`);
+    expect(html).toMatch(/<input id="label"[^>]*aria-describedby="issue-error" aria-invalid="true">/);
     expect(selectedApps(html)).toEqual([ai]);
     expect(html).not.toContain('id="ai-key"');
   }
@@ -783,7 +811,7 @@ test("lets a verified guest use only their own personal workspace", async () => 
   const edit = await reader.get(mcpDoc + "/edit");
   expect(edit.status).toBe(200);
   expect(await edit.text()).toContain(`action="${mcpDoc}"`);
-  expectRedirect(await reader.post(mcpDoc, { title: "Edited note", body: "edited in Web" }), mcpDoc, 303);
+  expectRedirect(await reader.post(mcpDoc, { title: "Edited note", body: "edited in Web" }), mcpDoc + "?saved=1", 303);
   expect(await (await reader.get(mcpDoc)).text()).toContain("edited in Web");
   expectRedirect(await reader.post(mcpDoc + "/delete"), "/@my-notes", 303);
   expect((await reader.get(mcpDoc)).status).toBe(404);
