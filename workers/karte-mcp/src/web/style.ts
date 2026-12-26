@@ -114,6 +114,11 @@ button:hover { background: var(--bg); }
 .guide-hint, .guide [role="status"] { color: var(--muted); font-size: .95rem; }
 .guide textarea { flex: 1; min-width: 0; field-sizing: content; resize: vertical; }
 .guide .search { align-items: start; }
+.key-copy button { white-space: normal; text-align: start; }
+.key-copy button[hidden] { display: none; }
+.key-copy label { display: block; margin-top: .75rem; }
+.key-copy textarea { display: block; width: 100%; }
+.key-copy .guide-hint { margin: .5rem 0 0; }
 .guide-shot { display: block; margin: .8rem auto 0; border-radius: 7px; cursor: zoom-in; }
 .guide-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: inherit; }
 .guide-shot:hover { outline: 2px solid var(--accent); }

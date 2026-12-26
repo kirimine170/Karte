@@ -1,6 +1,6 @@
 import { activeKeys, issueKey, keyLimit, revokeKey } from "../personal-keys";
 import { personalPath } from "../personal";
-import { copy } from "./guide";
+import { copy, grokCopyLabel } from "./guide";
 import { escape, guidePath, page, redirect, response, type Theme } from "./layout";
 import { readForm } from "./personal";
 
@@ -8,16 +8,35 @@ const dateFormat = new Intl.DateTimeFormat("ja-JP", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tokyo",
 });
 const labelLimit = 80;
+const keyApps = [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]] as const;
+type KeyApp = (typeof keyApps)[number][0];
 
 function time(date: string) {
   return `<time datetime="${escape(date)}">${dateFormat.format(new Date(date))}</time>`;
+}
+
+function issuedKey(key: string, app?: KeyApp) {
+  const preferGrok = app === "grok" || app === undefined;
+  const grok = `<button type="button" class="${preferGrok ? "button primary" : "secondary"}" data-copy="ai-key" data-grok
+data-copy-status="Bearer 付きの値をコピーしました．" hidden>${grokCopyLabel}</button>`;
+  const raw = `<button type="button" class="${preferGrok ? "secondary" : "button primary"}" data-copy="ai-key"
+data-copy-status="キー本体をコピーしました（Bearer なし）．" hidden>キー本体のみコピー（Muse / Codex など）</button>`;
+  return `<section class="paper"><h2>AI 接続キーを発行しました</h2>
+<p>キー全体を表示するのはこの画面だけです．今すぐコピーしてください．</p>
+<div class="copy key-copy">
+<div class="actions">${preferGrok ? grok + raw : raw + grok}</div>
+<div role="status"></div>
+<label for="ai-key">AI 接続キー（Bearer なし）</label>
+<textarea id="ai-key" rows="2" readonly>${escape(key)}</textarea>
+<p class="guide-hint">Grok Bot の「Value」にキー本体を貼る場合は，先頭に「Bearer」と半角スペースを付けます．</p>
+</div></section>`;
 }
 
 export async function personalConnect(request: Request, db: D1Database, url: URL, handle: string, user: { email: string; hosted: boolean },
   theme: Theme, navigation: string) {
   const home = personalPath(handle);
   const path = home + "/connect";
-  const render = async (status = 200, error?: string, key?: string) => {
+  const render = async (status = 200, error?: string, issued?: { key: string; app?: KeyApp }) => {
     const keys = await activeKeys(db, handle);
     const items = keys.map(row => `<li>
 <strong>${escape(row.label)}</strong> <code>${escape(row.token_prefix)}…</code>
@@ -26,11 +45,7 @@ export async function personalConnect(request: Request, db: D1Database, url: URL
 <form action="${path}" method="post"><input type="hidden" name="action" value="revoke">
 <input type="hidden" name="id" value="${escape(row.id)}">
 <button class="secondary">無効にする</button></form></li>`).join("");
-    const issued = key ? `<section class="paper"><h2>AI 接続キーを発行しました</h2>
-<p>キー全体を表示するのはこの画面だけです．今すぐコピーしてください．</p>
-${copy("ai-key", "AI 接続キー", key, 2, true)}
-<p>Grok Bot の「HTTP headers」には「Grok Bot 用にコピー」でコピーした値を使います．</p></section>` : "";
-    return page("AI 接続キー | Karte", `<main class="guide">${issued}
+    return page("AI 接続キー | Karte", `<main class="guide">${issued ? issuedKey(issued.key, issued.app) : ""}
 <section class="paper"><h1>AI 接続キー</h1>
 <p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
 ${copy("personal-url", "接続先 URL", url.origin + home + "/mcp")}
@@ -40,6 +55,9 @@ ${copy("personal-url", "接続先 URL", url.origin + home + "/mcp")}
 <p>使う AI ごとにキーを作れます．使えるキーは ${keyLimit} 個までです．</p>
 ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 <form class="editor" action="${path}" method="post"><input type="hidden" name="action" value="issue">
+<label for="key-app">使う AI</label><select id="key-app" name="ai" required>
+<option value="" selected disabled>選んでください</option>
+${keyApps.map(([value, name]) => `<option value="${value}">${name}</option>`).join("\n")}</select>
 <label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="Grok Bot / Muse">
 <div><button>AI 接続キーを発行する</button></div></form>
 <h3>使えるキー（${keys.length} / ${keyLimit}）</h3>
@@ -57,6 +75,11 @@ ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません�
   }
   const action = form.get("action");
   if (action === "issue") {
+    const input = form.get("ai");
+    const app = keyApps.find(([value]) => value === input)?.[0];
+    if (form.getAll("ai").length > 1 || (input !== null && app === undefined)) {
+      return render(400, "使う AI を選び直してください．");
+    }
     const rawLabel = form.get("label") ?? "";
     if (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(rawLabel)) {
       return render(400, "名前に使えない文字が入っています．");
@@ -64,7 +87,7 @@ ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません�
     const label = rawLabel.trim();
     if (label.length > labelLimit) return render(400, "名前は80文字までです．");
     const key = await issueKey(db, handle, user.email, user.hosted, label || "名前なし");
-    return key ? render(200, undefined, key) : render(409, "使えるキーは5個までです．使わないキーを無効にしてから発行してください．");
+    return key ? render(200, undefined, { key, app }) : render(409, "使えるキーは5個までです．使わないキーを無効にしてから発行してください．");
   }
   if (action === "revoke") {
     const id = form.get("id");

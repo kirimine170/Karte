@@ -307,6 +307,8 @@ async function registered(config = personal) {
 async function issuedKey(response: Response) {
   expect(response.status).toBe(200);
   assertSecurity(response);
+  expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
+  expect(response.headers.has("Location")).toBe(false);
   const html = await response.text();
   expect(html).toContain("キー全体を表示するのはこの画面だけ");
   const key = /id="ai-key" rows="2" readonly>(kp_[\w-]{43})<\/textarea>/.exec(html)?.[1];
@@ -396,6 +398,47 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   expectRedirect(await reader.post(connect, { action: "revoke", id: row!.id }), connect, 303);
   expect((await personalRpc(key, "ping")).status).toBe(401);
   expect(await issuedKey(await reader.post(connect, { action: "issue", label: "Muse" }))).not.toBe(key);
+});
+
+test("offers an AI choice and puts the corresponding copy button first", async () => {
+  const { reader } = await registered();
+  const form = await (await reader.get(connect)).text();
+  expect(form).toContain('<label for="key-app">使う AI</label><select id="key-app" name="ai" required>');
+  for (const [value, name] of [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]]) {
+    expect(form).toContain(`<option value="${value}">${name}</option>`);
+  }
+  const grok = "Grok Bot 用にコピー（HTTP headers 形式）";
+  const raw = "キー本体のみコピー（Muse / Codex など）";
+  for (const ai of ["grok", "muse", "codex", "other", undefined]) {
+    const response = await reader.post(connect, ai === undefined ? { action: "issue" } : { action: "issue", ai });
+    await issuedKey(response.clone());
+    const html = await response.text();
+    const buttons = [...html.matchAll(/<button type="button" class="([^"]+)" data-copy="ai-key"([^>]*) hidden>([^<]+)<\/button>/g)];
+    expect(buttons.map(([, style, , label]) => [style, label]), ai).toEqual(ai === "grok" || ai === undefined
+      ? [["button primary", grok], ["secondary", raw]]
+      : [["button primary", raw], ["secondary", grok]]);
+    for (const [, , attributes, label] of buttons) {
+      expect(attributes.includes(" data-grok")).toBe(label === grok);
+      expect(attributes).toContain(label === grok
+        ? 'data-copy-status="Bearer 付きの値をコピーしました．"'
+        : 'data-copy-status="キー本体をコピーしました（Bearer なし）．"');
+    }
+    expect(html).toContain('<label for="ai-key">AI 接続キー（Bearer なし）</label>');
+  }
+});
+
+test("rejects unknown and repeated AI choices without issuing a key", async () => {
+  const { cookie } = await registered();
+  const headers = { Cookie: cookie, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" };
+  for (const choice of ["ai=", "ai=Grok", "ai=grok&ai=muse", "ai=grok&ai=grok", "ai=%3Cbad%3E"]) {
+    const response = await request(connect, { method: "POST", headers, body: "action=issue&" + choice }, personal);
+    expect(response.status, choice).toBe(400);
+    assertSecurity(response);
+    const html = await response.text();
+    expect(html).toContain('<p role="alert">使う AI を選び直してください．</p>');
+    expect(html).not.toMatch(/AI 接続キーを発行しました|<bad>|&lt;bad&gt;/);
+  }
+  expect(await db.DB.prepare("SELECT count(*) AS n FROM personal_mcp_tokens").first("n")).toBe(0);
 });
 
 test("protects the connection page and shows personal URLs only to signed-in users with an ID", async () => {
@@ -587,28 +630,32 @@ test("keeps the result of a saved note when audit recording fails", async () => 
   expect(log).toHaveBeenCalledWith("Could not record personal MCP audit event");
 });
 
-test("copies a connection key on a page without AI tabs", async () => {
+test.each([
+  { copy: "ai-key", grok: true, value: "synthetic-key", expected: "Bearer synthetic-key", status: "Bearer 付きの値をコピーしました．" },
+  { copy: "ai-key", grok: false, value: "synthetic-key", expected: "synthetic-key", status: "キー本体をコピーしました（Bearer なし）．" },
+  { copy: "personal-url", grok: false, value: origin + mcpPath, expected: origin + mcpPath, status: undefined },
+])("copies $expected on a page without AI tabs", async ({ copy, grok, value, expected, status: copyStatus }) => {
   const script = await (await request("/assets/guide.js", undefined, personal)).text();
   const writeText = vi.fn(async (_text: string) => {});
   const status = { textContent: "" };
   let click: (() => Promise<void>) | undefined;
   const button = {
-    hidden: true, dataset: { copy: "ai-key" },
+    hidden: true, dataset: { copy, copyStatus },
     addEventListener: (_type: string, handler: () => Promise<void>) => { click = handler; },
     closest: () => ({ querySelector: () => status }),
-    hasAttribute: (name: string) => name === "data-grok",
+    hasAttribute: (name: string) => grok && name === "data-grok",
   };
   const document = {
     querySelector: () => ({ querySelectorAll: (selector: string) => selector === "[data-copy]" ? [button] : [] }),
-    getElementById: () => ({ value: "synthetic-key" }),
+    getElementById: (id: string) => id === copy ? { value } : null,
   };
   const window = { addEventListener: vi.fn() };
   new Function("document", "window", "navigator", script)(document, window, { clipboard: { writeText } });
   expect(window.addEventListener).not.toHaveBeenCalled();
   expect(button.hidden).toBe(false);
   await click!();
-  expect(writeText).toHaveBeenCalledWith("Bearer synthetic-key");
-  expect(status.textContent).toBe("コピーしました．");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
+  expect(status.textContent).toBe(copyStatus ?? "コピーしました．");
 });
 
 const openSignup = {

@@ -11,11 +11,12 @@ function screenshot(name: string, width: number, height: number, alt: string) {
 <img src="${src}" width="${width}" height="${height}" alt="${escape(alt)}" loading="lazy" decoding="async"></a>`;
 }
 
-export function copy(key: string, label: string, value: string, rows = 2, grok = false) {
+export const grokCopyLabel = "Grok Bot 用にコピー（HTTP headers 形式）";
+
+export function copy(key: string, label: string, value: string, rows = 2) {
   return `<div class="copy"><label for="${key}">${label}</label>
 <div class="search"><textarea id="${key}" rows="${rows}" readonly>${escape(value)}</textarea>
 <button type="button" data-copy="${key}" aria-label="${label}をコピー" hidden>コピー</button></div>
-${grok ? `<button type="button" data-copy="${key}" data-grok hidden>Grok Bot 用にコピー</button>` : ""}
 <span role="status"></span></div>`;
 }
 
@@ -50,7 +51,7 @@ ${screenshot("claude-after", 1667, 143, "Claude で Karte が Connected にな�
 <p>デスクトップ版の「Connect apps」から <strong>Add a custom connector</strong> を選びます．「Name」は Karte，「Type」は Remote HTTPS にし，「Server URL」に①の URL を貼り付けます．</p>
 ${screenshot("grok", 1755, 1012, "Grok Bot の接続設定と，HTTP headers の左右の入力欄")}
 <h4>接続キーを入力して保存する</h4>
-<p>「HTTP headers」の左に <strong>Authorization</strong> と入力します．接続キーの画面で「Grok Bot 用にコピー」を押し，右の「Value」に貼り付けます．「Client ID」は空欄です．</p>
+<p>「HTTP headers」の左に <strong>Authorization</strong> と入力します．接続キーの画面で「${grokCopyLabel}」を押し，右の「Value」に貼り付けます．「Client ID」は空欄です．</p>
 <p>接続キーは URL やチャットに書かないでください．「Add plugin」で保存し，使う Bot で Karte を選びます．</p>`,
 
     muse: `<h4>Muse のチャットで登録を依頼する</h4>
@@ -97,7 +98,7 @@ for (const button of guide.querySelectorAll("[data-copy]")) {
     const grok = button.hasAttribute("data-grok");
     try {
       await navigator.clipboard.writeText(grok ? "Bearer " + source.value : source.value);
-      status.textContent = "コピーしました．";
+      status.textContent = button.dataset.copyStatus ?? "コピーしました．";
     } catch {
       if (!grok) source.select();
       status.textContent = grok ? "コピーできませんでした．ブラウザーでコピーを許可してください．" : "選んだ文字をコピーしてください．";
