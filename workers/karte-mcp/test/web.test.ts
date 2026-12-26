@@ -577,7 +577,10 @@ test.each([claudeUri, grokUri])("connects %s to shared MCP through dynamic regis
   expect(response.status).toBe(200);
   const issued = await response.json<{ access_token: string; scope: string }>();
   expect(issued.scope).toBe("karte.read");
-  expect((await oauthMcp(issued.access_token)).status).toBe(200);
+  const mcp = await oauthMcp(issued.access_token);
+  expect(mcp.status).toBe(200);
+  const listed = await mcp.json<{ result: { tools: { name: string }[] } }>();
+  expect(listed.result.tools.map(tool => tool.name).sort()).toEqual(["karte_history", "karte_read", "karte_search"]);
 });
 
 test.each([
