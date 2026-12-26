@@ -1,5 +1,5 @@
 import { now, sha256, type Env } from "./shared";
-import { emailDomain, list, random } from "./web/auth";
+import { personalAllowed, random } from "./web/auth";
 
 export const keyLimit = 5;
 
@@ -37,9 +37,7 @@ export async function authenticateKey(env: Env, handle: string, authorization: s
     .first<{ id: string; email: string; hosted: number }>();
   if (!row) return false;
   const { email, hosted } = row;
-  if (env.PERSONAL_OPEN_SIGNUP !== "on" &&
-      !list(env.WEB_ALLOWED_EMAILS).has(email) && !list(env.PERSONAL_ALLOWED_EMAILS).has(email) &&
-      !(hosted && list(env.WEB_ALLOWED_DOMAINS).has(emailDomain(email)))) return false;
+  if (!personalAllowed(env, email, Boolean(hosted))) return false;
 
   const result = await env.DB.prepare(`UPDATE personal_mcp_tokens SET last_used_at = max(coalesce(last_used_at, ''), ?)
     WHERE id = ? AND token_hash = ? AND owner_handle = ? AND owner_email = ? AND hosted = ? AND revoked_at IS NULL

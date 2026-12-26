@@ -34,7 +34,8 @@ ${copy("ai-key", "AI 接続キー", key, 2, true)}
 <section class="paper"><h1>AI 接続キー</h1>
 <p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
 ${copy("personal-url", "接続先 URL", url.origin + home + "/mcp")}
-<p><a href="/guide?ai=grok">Grok Bot の設定</a> · <a href="/guide?ai=muse">Muse の設定</a></p>
+<p>ChatGPT と Claude は，この URL と Google ログインだけでつながります．AI 接続キーの発行は不要です．</p>
+<p><a href="/guide?ai=chatgpt">ChatGPT の設定</a> · <a href="/guide?ai=claude">Claude の設定</a> · <a href="/guide?ai=grok">Grok Bot の設定</a> · <a href="/guide?ai=muse">Muse の設定</a></p>
 <h3>新しいキーを発行する</h3>
 <p>使う AI ごとにキーを作れます．使えるキーは ${keyLimit} 個までです．</p>
 ${error ? `<p role="alert">${escape(error)}</p>` : ""}

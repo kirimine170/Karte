@@ -32,7 +32,7 @@ ${screenshot("chatgpt-add", 1256, 389, "ChatGPT の Add メニューの一番下
 <p>接続先と注意事項を確認し，同意する場合は「I understand and want to continue」にチェックを入れ，<strong>Create as a plugin</strong> を押します．</p>
 </div>${screenshot("chatgpt-new", 1166, 1505, "ChatGPT の名前と接続先の入力例と，画面下部の確認欄")}</div>
 <h4>Google でログインする</h4>
-<p>ChatGPT に読み取りを許可する画面で「Google でログイン」を押し，招待を受けたアカウントを選びます．新しいチャットで Karte を選択します．</p>
+<p>「Google でログイン」を押し，${personal ? "自分の Karte に登録したアカウント" : "招待を受けたアカウント"}を選びます．新しいチャットで Karte を選択します．</p>
 ${screenshot("chatgpt-login", 700, 98, "ChatGPT に Karte の読み取りを許可する画面")}`,
 
     claude: `<h4>Claude に Karte を追加する</h4>
@@ -40,12 +40,12 @@ ${screenshot("chatgpt-login", 700, 98, "ChatGPT に Karte の読み取りを許�
 <p>「Add」で追加し，Karte の右端にある <strong>Connect</strong> を押します．</p>
 ${screenshot("claude-before", 1669, 89, "Claude の接続前の Karte と右端の Connect ボタン")}
 <h4>Google でログインする</h4>
-<p>Claude に読み取りを許可する画面で，戻り先が claude.ai であることを確認します．「Google でログイン」を押し，招待を受けたアカウントを選びます．</p>
+<p>戻り先が claude.ai であることを確認します．「Google でログイン」を押し，${personal ? "自分の Karte に登録したアカウント" : "招待を受けたアカウント"}を選びます．</p>
 ${screenshot("claude-login", 1340, 262, "Claude の読み取り許可とログイン後の戻り先")}
 <h4>接続できたことを確認する</h4>
 <p>Claude に戻り，Karte の右側に <strong>Connected</strong> と表示されたら，「Show details」で検索（karte_search）と読み取り（karte_read）を確認します．</p>
 ${screenshot("claude-after", 1667, 143, "Claude で Karte が Connected になった状態")}
-${screenshot("claude-tools", 1667, 85, "Karte の読み取り専用ツール一覧")}`,
+${personal ? "" : screenshot("claude-tools", 1667, 85, "Karte の読み取り専用ツール一覧")}`,
 
     grok: `<h4>Grok Bot に接続先を追加する</h4>
 <p>デスクトップ版の「Connect apps」から <strong>Add a custom connector</strong> を選びます．「Name」は Karte，「Type」は Remote HTTPS にし，「Server URL」に①の URL を貼り付けます．</p>
@@ -70,11 +70,6 @@ export const guideScript = `
 const guide = document.querySelector(".guide");
 const links = Array.from(guide.querySelectorAll("[data-ai]"));
 function show(ai) {
-  const personal = guide.querySelector("[data-personal-url]");
-  if (personal) {
-    personal.hidden = ai !== "grok" && ai !== "muse";
-    guide.querySelector("[data-shared-url]").hidden = !personal.hidden;
-  }
   for (const link of links) {
     const active = link.dataset.ai === ai;
     const panel = document.getElementById("ai-" + link.dataset.ai);
@@ -121,21 +116,19 @@ export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle
     (user.shared ? '<a class="button" href="/">共有 Karte を開く</a>' : "") : login;
   const endpoint = url.origin + "/mcp";
   const personalEndpoint = home ? url.origin + home + "/mcp" : undefined;
-  const personal = Boolean(personalEndpoint && (selected === "grok" || selected === "muse"));
   const panels = instructions(personalEndpoint ?? endpoint, Boolean(home));
 
   return page("Karte | AI 接続ガイド", `<main class="guide">
 <section class="paper"><h1>Karte</h1>
 <p>Karte はメモや資料をまとめて管理し，普段使う AI から探したり記録したりできるノートです．</p>
-<p>${home ? "Grok Bot と Muse は自分のノートに接続できます．ChatGPT と Claude は共有 Karte に接続します．" :
+<p>${home ? "ChatGPT と Claude は Google ログインだけで自分のノートにつながります．AI 接続キーは不要です．Grok Bot と Muse でつなぐときは接続キーを使います．" :
     "このページの接続先では，共有 Karte の資料を使えます．"}</p>
 <div class="actions">${cta}</div></section>
 <section class="paper"><h2>AI とつなぐ</h2>
 <nav class="actions" aria-label="使う AI を選ぶ">${apps.map(([key, name]) =>
     `<a class="button" data-ai="${key}" href="?ai=${key}"${key === selected ? ' aria-current="true"' : ""}>${name}</a>`).join("")}</nav>
 <h3>① 接続先をコピー</h3>
-${personalEndpoint ? `<div data-shared-url${personal ? " hidden" : ""}>${copy("mcp-url", "接続先 URL", endpoint)}</div>
-<div data-personal-url${personal ? "" : " hidden"}>${copy("personal-url", "接続先 URL", personalEndpoint)}</div>` : copy("mcp-url", "接続先 URL", endpoint)}
+${copy("mcp-url", "接続先 URL", personalEndpoint ?? endpoint)}
 <h3>② AI の設定画面でつなぐ</h3>
 <p class="guide-hint">画像内の URL は例です．①の URL を使ってください．画像は別タブで拡大できます．</p>
 ${apps.map(([key]) => `<div id="ai-${key}"${key === selected ? "" : " hidden"}>${panels[key]}</div>`).join("")}

@@ -11,6 +11,12 @@ export const seconds = () => Math.floor(Date.now() / 1000);
 export const random = () => base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
 export const list = (value?: string) => new Set((value ?? "").split(",").map(item => item.trim().toLowerCase()).filter(Boolean));
 
+export function personalAllowed(env: Env, email: string, hosted: boolean) {
+  return env.PERSONAL_OPEN_SIGNUP === "on" ||
+    list(env.WEB_ALLOWED_EMAILS).has(email) || list(env.PERSONAL_ALLOWED_EMAILS).has(email) ||
+    (hosted && list(env.WEB_ALLOWED_DOMAINS).has(emailDomain(email)));
+}
+
 export function googleConfig(env: Env, request: Request, url: URL) {
   const { WEB_HOST: host, GOOGLE_OAUTH_CLIENT_ID: clientId, GOOGLE_OAUTH_CLIENT_SECRET: clientSecret,
     WEB_SESSION_SECRET: secret } = env;

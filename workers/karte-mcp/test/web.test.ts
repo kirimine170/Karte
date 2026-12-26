@@ -311,7 +311,7 @@ const geminiUri = "https://oauth-redirect.googleusercontent.com/r/user_bound_cus
 const verifier = "a".repeat(43);
 const clientState = "synthetic+state";
 
-function oauthRequest(path: string, init?: RequestInit, config = oauthEnv) {
+function oauthRequest(path: string, init?: RequestInit, config: Env = oauthEnv) {
   return request(path, init, config);
 }
 
@@ -334,40 +334,47 @@ async function authParams(uri = redirectUri, redirects?: string[]) {
   };
 }
 
-function authorize(params: Record<string, string>) {
-  return oauthRequest("/oauth/authorize?" + new URLSearchParams(params));
+function authorize(params: Record<string, string>, config = oauthEnv) {
+  return oauthRequest("/oauth/authorize?" + new URLSearchParams(params), undefined, config);
 }
 
 const startPath = "/oauth/authorize/start";
 
-async function confirmation(params: Record<string, string>) {
-  const response = await authorize(params);
+async function confirmation(params: Record<string, string>, config = oauthEnv) {
+  const response = await authorize(params, config);
   expect(response.status).toBe(200);
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   const html = await response.text();
-  const clientName = params.redirect_uri === geminiUri ? "Gemini" : params.redirect_uri === claudeUri ? "Claude" : "ChatGPT";
-  expect(html).toContain(`${clientName} に Karte の読み取り`);
+  const clientName = params.redirect_uri === geminiUri ? "Gemini" : params.redirect_uri === claudeUri ? "Claude" :
+    new URL(params.redirect_uri).host === "chatgpt.com" ? "ChatGPT" : new URL(params.redirect_uri).host;
+  if (params.resource?.startsWith(origin + "/@")) {
+    const handle = new URL(params.resource).pathname.split("/")[1];
+    expect(html).toContain(`${clientName} に，自分の Karte（${handle}）のノートを読んだり書いたりすることを許可します`);
+    expect(html).toContain("Google でログインしてください");
+  } else {
+    expect(html).toContain(`${clientName} に Karte の読み取り`);
+    expect(html).toContain(params.scope?.includes("karte.write")
+      ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
+      : "読み取りを許可します");
+  }
   if (params.redirect_uri === claudeUri) expect(html).toContain("ログイン後は claude.ai に戻ります");
-  expect(html).toContain(params.scope?.includes("karte.write")
-    ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
-    : "読み取りを許可します");
   expect(html).toContain(`method="post" action="${startPath}"`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
   return { confirm: confirm!, signed: getCookie(response, mcpCookie) };
 }
 
-function submitConfirmation(confirm: string, signed: string, from = origin) {
+function submitConfirmation(confirm: string, signed: string, from = origin, config = oauthEnv) {
   return oauthRequest(startPath, {
     method: "POST", headers: { Cookie: signed, Origin: from }, body: new URLSearchParams({ confirm }),
-  });
+  }, config);
 }
 
-async function startOAuth(params: Record<string, string>) {
-  const { confirm, signed } = await confirmation(params);
-  const response = await submitConfirmation(confirm, signed);
+async function startOAuth(params: Record<string, string>, config = oauthEnv) {
+  const { confirm, signed } = await confirmation(params, config);
+  const response = await submitConfirmation(confirm, signed, origin, config);
   expect(response.status).toBe(302);
   const google = new URL(response.headers.get("Location")!);
   expect(google.origin).toBe("https://accounts.google.com");
@@ -377,10 +384,11 @@ async function startOAuth(params: Record<string, string>) {
   return { google, signed: getCookie(response, mcpCookie) };
 }
 
-async function finishOAuth(flow: Awaited<ReturnType<typeof startOAuth>>, overrides: JWTPayload = {}) {
+async function finishOAuth(flow: Awaited<ReturnType<typeof startOAuth>>, overrides: JWTPayload = {}, config = oauthEnv, resourceHint?: string) {
   const outbound = await mockGoogle(flow.google, overrides);
   const params = new URLSearchParams({ code: "synthetic-code", state: flow.google.searchParams.get("state")! });
-  const response = await oauthRequest("/auth/callback?" + params, { headers: { Cookie: flow.signed } });
+  if (resourceHint !== undefined) params.set("resource", resourceHint);
+  const response = await oauthRequest("/auth/callback?" + params, { headers: { Cookie: flow.signed } }, config);
   expect(outbound.mock.calls.some(([url]) => url === "https://oauth2.googleapis.com/token")).toBe(true);
   expect(response.status).toBe(302);
   expect(getCookie(response, sessionCookie)).toBe("");
@@ -390,9 +398,9 @@ async function finishOAuth(flow: Awaited<ReturnType<typeof startOAuth>>, overrid
   return target;
 }
 
-function exchange(params: Record<string, string>, authorization?: string) {
+function exchange(params: Record<string, string>, authorization?: string, config = oauthEnv) {
   const headers = authorization ? { Authorization: authorization } : undefined;
-  return oauthRequest("/oauth/token", { method: "POST", headers, body: new URLSearchParams(params) });
+  return oauthRequest("/oauth/token", { method: "POST", headers, body: new URLSearchParams(params) }, config);
 }
 
 function oauthMcp(token: string, method = "tools/list", params?: object, config = oauthEnv) {
@@ -428,7 +436,7 @@ test("publishes OAuth discovery only on the configured HTTPS host when enabled",
     expect((await oauthRequest("/mcp", { method, headers: { Authorization: "Bearer synthetic" } })).status).toBe(405);
   }
   for (const override of [
-    { MCP_OAUTH: "off" }, { MCP_OAUTH_ALLOWED_EMAILS: " , " }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
+    { MCP_OAUTH: "off" }, { GOOGLE_OAUTH_CLIENT_SECRET: "" },
     { WEB_HOST: "other.example.test" },
   ]) {
     const config = { ...oauthEnv, ...override };
@@ -587,6 +595,8 @@ test("links a dedicated Gemini account with an exact redirect, client secret, an
     expect(denied.status).toBe(400);
     expect(denied.headers.get("Location")).toBeNull();
   }
+  const personal = await authorize({ ...params, resource: origin + "/@my-notes/mcp" });
+  expect(new URL(personal.headers.get("Location")!).searchParams.get("error")).toBe("invalid_target");
   const other = await finishOAuth(await startOAuth(params), { email: "other@example.test" });
   expect(other.searchParams.get("error")).toBe("access_denied");
   const linked = await finishOAuth(await startOAuth(params));
@@ -724,9 +734,7 @@ test("exchanges a code once, rotates refresh tokens and enforces the MCP read gr
   for (const path of ["/", "/auth/login", "/auth/callback"]) {
     expect((await request(path, undefined, closed)).status).toBe(404);
   }
-  for (const [path, method] of oauthRoutes) {
-    expect((await oauthRequest(path, { method }, closed)).status).toBe(404);
-  }
+  expect((await oauthRequest(serverMetadata, undefined, closed)).status).toBe(200);
   expect((await oauthMcp(access, undefined, undefined, closed)).status).toBe(401);
   expect((await oauthMcp(issued.refresh_token)).status).toBe(401);
 
@@ -935,4 +943,176 @@ test("renders CSV imports only in readable notes and outside Markdown code", asy
   expect(await wrongRoot.text()).not.toContain("<table class=\"csv\">");
   const list = await (await request("/?q=りんご", { headers }, config)).text();
   expect(list).toContain("文書が見つかりませんでした．");
+});
+
+const personalMcpPath = "/@my-notes/mcp";
+const personalResource = origin + personalMcpPath;
+const openSignup = { ...oauthEnv, MCP_OAUTH_ALLOWED_EMAILS: "", PERSONAL_OPEN_SIGNUP: "on" };
+const closedSignup = { ...openSignup, PERSONAL_OPEN_SIGNUP: "off" };
+
+function addHandle(handle: string, owner = email) {
+  return db.DB.prepare("INSERT INTO personal_users VALUES (?, ?, datetime('now'), datetime('now'))")
+    .bind(owner, handle).run();
+}
+
+function personalRequest(token: string, config: Env = openSignup, path = personalMcpPath, tool?: string, args?: object) {
+  return oauthRequest(path, {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: tool ? "tools/call" : "ping",
+      params: tool ? { name: tool, arguments: args } : undefined,
+    }),
+  }, config);
+}
+
+test("discovers personal OAuth without looking up whether a handle exists", async () => {
+  await addHandle("my-notes");
+  for (const path of [personalMcpPath, "/@unknown/mcp"]) {
+    const response = await oauthRequest(metadata + path, undefined, openSignup);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      resource: origin + path, authorization_servers: [origin],
+      scopes_supported: ["karte.read"], bearer_methods_supported: ["header"],
+    });
+    const unauthorized = await personalRequest("invalid", openSignup, path);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("WWW-Authenticate"))
+      .toBe(`Bearer resource_metadata="${origin}${metadata}${path}", scope="karte.read"`);
+  }
+  for (const path of ["/@My-notes/mcp", "/@admin/mcp", "/@a--b/mcp", "/@%6Dine/mcp"]) {
+    expect((await oauthRequest(metadata + path, undefined, openSignup)).status).toBe(404);
+    const unauthorized = await personalRequest("invalid", openSignup, path);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("WWW-Authenticate")).toBe("Bearer");
+  }
+  const wrongMethod = await oauthRequest(metadata + personalMcpPath, { method: "POST" }, openSignup);
+  expect(wrongMethod.status).toBe(405);
+  expect(wrongMethod.headers.get("Allow")).toBe("GET");
+  const disabled = { ...openSignup, MCP_OAUTH: "off" };
+  expect((await oauthRequest(metadata + personalMcpPath, undefined, disabled)).status).toBe(404);
+  expect((await oauthRequest(metadata + personalMcpPath, { method: "POST" }, disabled)).status).toBe(404);
+  expect((await personalRequest("invalid", disabled)).headers.get("WWW-Authenticate")).toBe("Bearer");
+});
+
+test.each([redirectUri, claudeUri])("connects %s to personal notes with Google", async uri => {
+  await addHandle("my-notes");
+  await addHandle("someone", "someone@example.test");
+  await db.DB.prepare(`INSERT INTO personal_docs VALUES
+    ('someone', 'other-note', 'Personal note', 'Private body', 'personal note', 'private body', datetime('now'), datetime('now'))`).run();
+  const scope = uri === claudeUri ? "karte.read karte.write" : "karte.read";
+  const params = { ...await authParams(uri, [uri]), resource: personalResource, scope };
+  const flow = await startOAuth(params, openSignup);
+  const disabled = { ...openSignup, MCP_OAUTH: "off" };
+  const callback = new URLSearchParams({ state: flow.google.searchParams.get("state")!, code: "synthetic-code" });
+  const inactive = await oauthRequest("/auth/callback?" + callback, { headers: { Cookie: flow.signed } }, disabled);
+  expect(inactive.status).toBe(403);
+  expect(inactive.headers.get("Location")).toBeNull();
+  const target = await finishOAuth(flow, { hd: undefined }, openSignup, uri === claudeUri ? resource : undefined);
+  const code = target.searchParams.get("code");
+  expect(code).toBeTruthy();
+  const grant = {
+    grant_type: "authorization_code", code: code!, client_id: params.client_id,
+    redirect_uri: uri, code_verifier: verifier,
+  };
+  expect((await exchange(grant, undefined, disabled)).status).toBe(404);
+  for (const [resource, error] of [
+    ["", "invalid_target"], [origin + "/@admin/mcp", "invalid_target"],
+    [origin + "/@My-notes/mcp", "invalid_target"], [origin + "/mcp", "invalid_grant"],
+    [origin + "/@someone/mcp", "invalid_grant"],
+  ]) {
+    expect(await (await exchange({ ...grant, resource }, undefined, openSignup)).json()).toEqual({ error });
+  }
+  const response = await exchange(uri === claudeUri ? { ...grant, resource: personalResource, scope } : grant, undefined, openSignup);
+  expect(response.status).toBe(200);
+  const tokens = await response.json<{ access_token: string; refresh_token: string; scope: string }>();
+  expect(tokens.scope).toBe(scope);
+  expect(await db.DB.prepare("SELECT resource, write_member FROM oauth_grants").first())
+    .toEqual({ resource: personalResource, write_member: null });
+  const call = async (name: string, args: object) => {
+    const response = await personalRequest(tokens.access_token, openSignup, personalMcpPath, name, args);
+    expect(response.status).toBe(200);
+    const rpc = await response.json<{ result: { content: { text: string }[] } }>();
+    return JSON.parse(rpc.result.content[0].text);
+  };
+  const { doc_id } = await call("karte_write_note", { title: "Personal note", body: "Original" });
+  expect(await call("karte_search", { query: "Personal" })).toEqual({ status: "ok", results: [{ doc_id, title: "Personal note" }] });
+  expect(await call("karte_read", { id: "other-note" })).toMatchObject({ status: "not_found" });
+  expect(await call("karte_edit", { id: "other-note", title: "Updated", body: "Revised" })).toMatchObject({ status: "not_found" });
+  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { body: "Original" } });
+  expect(await call("karte_edit", { doc_id, title: "Updated", body: "Revised" })).toMatchObject({ status: "ok" });
+  expect(await call("karte_read", { doc_id })).toMatchObject({ document: { body: "Revised" } });
+  expect((await db.DB.prepare("SELECT owner_handle FROM personal_docs WHERE doc_id = ?").bind(doc_id).all()).results)
+    .toEqual([{ owner_handle: "my-notes" }]);
+  expect((await oauthMcp(tokens.access_token, undefined, undefined, openSignup)).status).toBe(401);
+  expect((await personalRequest(tokens.access_token, openSignup, "/@someone/mcp")).status).toBe(401);
+
+  expect((await personalRequest(tokens.access_token, openSignup, "/@admin/mcp")).status).toBe(401);
+  expect((await personalRequest(tokens.access_token, disabled)).status).toBe(401);
+
+  const shared = await finishOAuth(await startOAuth({ ...params, resource, scope: "karte.read" }));
+  const sharedResponse = await exchange({ ...grant, code: shared.searchParams.get("code")! });
+  expect(sharedResponse.status).toBe(200);
+  const sharedTokens = await sharedResponse.json<{ access_token: string }>();
+  expect((await personalRequest(sharedTokens.access_token, oauthEnv)).status).toBe(401);
+
+  const refresh = { grant_type: "refresh_token", client_id: params.client_id, refresh_token: tokens.refresh_token };
+  expect(await (await exchange({ ...refresh, resource }, undefined, openSignup)).json()).toEqual({ error: "invalid_grant" });
+  const rotated = await exchange({ ...refresh, scope }, undefined, openSignup);
+  expect(rotated.status).toBe(200);
+  const fresh = await rotated.json<typeof tokens>();
+  expect(fresh.scope).toBe(scope);
+  expect(fresh.refresh_token).not.toBe(tokens.refresh_token);
+  expect((await personalRequest(tokens.access_token)).status).toBe(401);
+  expect((await personalRequest(fresh.access_token)).status).toBe(200);
+  expect((await personalRequest(fresh.access_token, closedSignup)).status).toBe(401);
+  const refreshAgain = { ...refresh, refresh_token: fresh.refresh_token, resource: personalResource };
+  expect(await (await exchange(refreshAgain, undefined, closedSignup)).json()).toEqual({ error: "invalid_grant" });
+  await db.DB.prepare("UPDATE personal_users SET email = ? WHERE handle = ?")
+    .bind("new@example.test", "my-notes").run();
+  expect((await personalRequest(fresh.access_token)).status).toBe(401);
+  expect(await (await exchange(refreshAgain, undefined, openSignup)).json()).toEqual({ error: "invalid_grant" });
+});
+
+test("requires personal workspace ownership, permission and a verified Google email", async () => {
+  await addHandle("my-notes");
+  await addHandle("someone", "someone@example.test");
+  const params = await authParams();
+  for (const [path, identity, config] of [
+    ["/@someone/mcp", {}, openSignup],
+    ["/@unknown/mcp", {}, openSignup],
+    [personalMcpPath, { email_verified: false }, openSignup],
+    [personalMcpPath, { hd: undefined }, { ...closedSignup, WEB_ALLOWED_DOMAINS: "example.test" }],
+    [personalMcpPath, {}, { ...closedSignup, WEB_ALLOWED_DOMAINS: "" }],
+  ] as const) {
+    const target = await finishOAuth(await startOAuth({ ...params, resource: origin + path }, config), identity, config);
+    expect(target.searchParams.get("error")).toBe("access_denied");
+    expect(target.searchParams.has("code")).toBe(false);
+  }
+  expect(await db.DB.prepare("SELECT count(*) AS count FROM oauth_grants").first("count")).toBe(0);
+
+  const domain = { ...closedSignup, WEB_ALLOWED_DOMAINS: "example.test" };
+  const target = await finishOAuth(await startOAuth({ ...params, resource: personalResource }, domain), {}, domain);
+  const response = await exchange({
+    grant_type: "authorization_code", code: target.searchParams.get("code")!,
+    client_id: params.client_id, redirect_uri: redirectUri, code_verifier: verifier,
+  }, undefined, domain);
+  expect(response.status).toBe(200);
+  const tokens = await response.json<{ access_token: string }>();
+  expect((await personalRequest(tokens.access_token, domain)).status).toBe(200);
+  expect((await personalRequest(tokens.access_token, { ...domain, WEB_ALLOWED_DOMAINS: "" })).status).toBe(401);
+});
+
+test("rejects personal OAuth redirects outside the configured client patterns", async () => {
+  await addHandle("my-notes");
+  const params = { ...await authParams(), resource: personalResource };
+  for (const uri of ["https://client.example.test/mcp/callback", redirectUri + "\n", claudeUri + "\n"]) {
+    expect((await registerClient([uri])).status).toBe(400);
+    await db.DB.prepare("UPDATE oauth_clients SET redirect_uris = ? WHERE client_id = ?")
+      .bind(JSON.stringify([uri]), params.client_id).run();
+    const response = await authorize({ ...params, redirect_uri: uri }, openSignup);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Location")).toBeNull();
+  }
 });

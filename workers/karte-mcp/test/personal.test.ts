@@ -399,7 +399,8 @@ test("protects the connection page and shows personal URLs only to signed-in use
     expect(ownGuide).toContain(origin + mcpPath);
     expect(ownGuide).toContain(`href="${connect}">AI 接続キーを発行・管理する`);
     expect(ownGuide).not.toMatch(/OAuth|Bearer|トークン|ハッシュ/i);
-    expect(ownGuide).toContain(ai === "grok" || ai === "muse" ? "<div data-shared-url hidden>" : "<div data-personal-url hidden>");
+    expect(ownGuide).not.toContain(origin + "/mcp");
+    expect(ownGuide).toContain("Google ログインだけで自分のノートにつながります");
   }
 });
 
