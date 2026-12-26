@@ -17,6 +17,7 @@ const template = `{
     { "binding": "AUDIT", "database_name": "karte-audit", "database_id": "REPLACE_WITH_AUDIT_ID", "migrations_dir": "migrations-audit" }
   ],
   "vars": {
+    "PERSONAL_OPEN_SIGNUP": "on",
     "DRIVE_ID": "REPLACE_WITH_DRIVE_ID",
     "DRIVE_ROOT_FOLDER_ID": "REPLACE_WITH_M1_TEST_FOLDER_ID"
   }
@@ -51,6 +52,7 @@ test("replaces the D1 and Drive placeholders", (t) => {
   assert.equal(config.vars.MCP_OAUTH, "off");
   assert.equal(config.vars.MCP_OAUTH_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(config.vars.PERSONAL_OPEN_SIGNUP, "on");
   assert.equal(config.vars.PERSONAL_ALLOWED_EMAILS, "");
   assert.equal(config.vars.WEB_ALLOWED_DOMAINS, "");
   assert.equal(config.vars.DRIVE_ID, ids.KARTE_DRIVE_ID);
@@ -154,5 +156,17 @@ test("rejects an invalid Drive auth mode", (t) => {
   const { result, output } = generate(t, template, { ...ids, KARTE_DRIVE_AUTH: " user_oauth" });
   assert.equal(result.status, 1);
   assert.equal(result.stderr.trim(), "Invalid KARTE_DRIVE_AUTH");
+  assert.equal(existsSync(output), false);
+});
+
+test("validates the personal signup override", (t) => {
+  for (const value of ["", "on", "off"]) {
+    const { result, output } = generate(t, template, { ...ids, KARTE_PERSONAL_OPEN_SIGNUP: value });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(readFileSync(output, "utf8")).vars.PERSONAL_OPEN_SIGNUP, value || "on");
+  }
+  const { result, output } = generate(t, template, { ...ids, KARTE_PERSONAL_OPEN_SIGNUP: "ON" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Invalid KARTE_PERSONAL_OPEN_SIGNUP/);
   assert.equal(existsSync(output), false);
 });

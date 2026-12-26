@@ -147,6 +147,7 @@ function config(team) {
       BETA_HOST: host,
       WEB_HOST: host,
       WEB_ALLOWED_EMAILS: emails,
+      PERSONAL_OPEN_SIGNUP: "off",
       PERSONAL_ALLOWED_EMAILS: allowList(target.personalEmails, validEmail),
       WEB_ALLOWED_DOMAINS: allowList(target.allowedDomains, validHostname),
       MCP_OAUTH: emails ? "on" : "off",

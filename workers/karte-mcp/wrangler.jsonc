@@ -20,6 +20,7 @@
     "WEB_HOST": "",
     "WEB_ALLOWED_EMAILS": "",
     "WEB_ALLOWED_DOMAINS": "",
+    "PERSONAL_OPEN_SIGNUP": "on",
     "PERSONAL_ALLOWED_EMAILS": ""
   }
 }

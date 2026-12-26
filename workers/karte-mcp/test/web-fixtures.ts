@@ -15,6 +15,7 @@ export const clientSecret = "synthetic-client-secret";
 export const env: Env = {
   ...db, WEB_HOST: host, GOOGLE_OAUTH_CLIENT_ID: clientId, GOOGLE_OAUTH_CLIENT_SECRET: clientSecret,
   WEB_SESSION_SECRET: "synthetic-session-secret", WEB_ALLOWED_DOMAINS: " EXAMPLE.TEST ",
+  PERSONAL_OPEN_SIGNUP: undefined,
 };
 
 let keys: Awaited<ReturnType<typeof generateKeyPair>>;

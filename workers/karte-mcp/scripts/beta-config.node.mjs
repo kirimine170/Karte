@@ -62,6 +62,7 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
   assert.equal(a.output.vars.MCP_OAUTH, "on");
   assert.equal(a.output.vars.MCP_OAUTH_ALLOWED_EMAILS, "reader@example.com");
   assert.equal(b.output.vars.WEB_ALLOWED_EMAILS, "");
+  assert.equal(b.output.vars.PERSONAL_OPEN_SIGNUP, "off");
   assert.equal(b.output.vars.PERSONAL_ALLOWED_EMAILS, "solo@example.com");
   assert.equal(b.output.vars.WEB_ALLOWED_DOMAINS, "");
   assert.equal(b.output.vars.MCP_OAUTH, "off");

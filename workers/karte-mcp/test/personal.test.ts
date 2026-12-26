@@ -583,3 +583,66 @@ test("copies a connection key on a page without AI tabs", async () => {
   expect(writeText).toHaveBeenCalledWith("Bearer synthetic-key");
   expect(status.textContent).toBe("コピーしました．");
 });
+
+const openSignup = {
+  ...env, PERSONAL_OPEN_SIGNUP: "on", PERSONAL_ALLOWED_EMAILS: "", WEB_ALLOWED_EMAILS: "", WEB_ALLOWED_DOMAINS: "",
+};
+const guest = { email: "guest@makemirai.com", hd: undefined };
+
+test("lets a verified guest use only their own personal workspace", async () => {
+  const { response, cookie } = await complete(guest, openSignup);
+  expectRedirect(response, "/onboarding");
+  const reader = browser(cookie, openSignup);
+  expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
+
+  const second = browser((await complete({ email: other }, openSignup)).cookie, openSignup);
+  expectRedirect(await second.post("/onboarding", { handle: "second" }), "/@second", 303);
+
+  const created = await reader.post("/@my-notes/new", { title: "Guest note", body: "personal body" });
+  const doc = created.headers.get("Location")!;
+  expectRedirect(created, doc, 303);
+  expect(doc).toMatch(/^\/@my-notes\/doc\//);
+  expect(await (await reader.get("/@my-notes?q=Guest")).text()).toContain("Guest note");
+  expect(await (await reader.get(doc)).text()).toContain("personal body");
+
+  await sharedNote("shared", "Shared secret");
+  for (const path of ["/", "/doc/shared"]) expectRedirect(await reader.get(path), "/@my-notes");
+  for (const path of ["/@second", "/@second/connect"]) expect((await reader.get(path)).status).toBe(404);
+
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  const call = async (name: string, args: object) => {
+    const reply = await personalRpc(key, "tools/call", { name, arguments: args }, mcpPath, openSignup);
+    expect(reply.status).toBe(200);
+    const { result } = await reply.json<{ result: { isError?: boolean; content: { text: string }[] } }>();
+    expect(result.isError).not.toBe(true);
+    return JSON.parse(result.content[0].text);
+  };
+  expect(await call("karte_search", { query: "Guest" })).toMatchObject({ results: [{ title: "Guest note" }] });
+  const written = await call("karte_write_note", { title: "MCP note", body: "written by MCP" });
+  expect(written).toMatchObject({ status: "ok", doc_id: expect.any(String) });
+  expect(await (await reader.get("/@my-notes/doc/" + written.doc_id)).text()).toContain("written by MCP");
+
+  for (const path of ["/@second/mcp", "/mcp"]) {
+    expect((await personalRpc(key, "ping", undefined, path, openSignup)).status).toBe(401);
+  }
+});
+
+test("rejects an unverified guest even with open signup", async () => {
+  const { response, cookie } = await complete({ ...guest, email_verified: false }, openSignup);
+  expect(response.status).toBe(403);
+  expect(cookie).toBe("");
+});
+
+test.each(["off", undefined, "ON"])("denies unlisted accounts when signup is %s", async (setting) => {
+  const closed = { ...openSignup, WEB_ALLOWED_DOMAINS: env.WEB_ALLOWED_DOMAINS, PERSONAL_OPEN_SIGNUP: setting };
+  const rejected = await complete(guest, closed);
+  expect(rejected.response.status).toBe(403);
+  expect(rejected.cookie).toBe("");
+
+  const { cookie } = await complete(guest, openSignup);
+  const reader = browser(cookie, openSignup);
+  expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
+  const key = await issuedKey(await reader.post(connect, { action: "issue" }));
+  expectRedirect(await browser(cookie, closed).get("/@my-notes"), "/auth/login?next=%2F%40my-notes");
+  expect((await personalRpc(key, "ping", undefined, mcpPath, closed)).status).toBe(401);
+});
