@@ -317,6 +317,11 @@ async function issuedKey(response: Response) {
   return key!;
 }
 
+function selectedApps(html: string) {
+  const options = html.match(/<select id="key-app"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+  return [...options.matchAll(/<option value="([^"]*)" selected\b/g)].map(([, app]) => app);
+}
+
 function personalRpc(key: string, method: string, params?: object, path = mcpPath, config: Env = personal) {
   return request(path, {
     method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
@@ -383,11 +388,15 @@ test("issues private keys, limits concurrent issuance, and frees a slot on revok
   expect(list).toContain(key.slice(0, 10));
   expect(list).toContain("日本時間");
   expect(list).toContain("未使用");
-  const responses = await Promise.all(Array.from({ length: 6 }, () => reader.post(connect, { action: "issue" })));
+  const responses = await Promise.all(Array.from({ length: 6 }, () => reader.post(connect, { action: "issue", ai: "codex" })));
   expect(responses.map(response => response.status).sort()).toEqual([200, 200, 200, 200, 409, 409]);
   for (const response of responses) {
-    if (response.status === 409) expect(await response.text()).toContain("使えるキーは5個までです");
-    else expect(await response.text()).toContain("名前なし");
+    const html = await response.text();
+    if (response.status === 409) {
+      expect(html).toContain("使えるキーは5個までです");
+      expect(selectedApps(html)).toEqual(["codex"]);
+      expect(html).not.toContain('id="ai-key"');
+    } else expect(html).toContain("名前なし");
   }
   expect((await reader.post(connect, { action: "revoke", id: row!.id }, "https://foreign.test")).status).toBe(403);
   expect((await personalRpc(key, "ping")).status).toBe(200);
@@ -404,6 +413,7 @@ test("offers an AI choice and puts the corresponding copy button first", async (
   const { reader } = await registered();
   const form = await (await reader.get(connect)).text();
   expect(form).toContain('<label for="key-app">使う AI</label><select id="key-app" name="ai" required>');
+  expect(selectedApps(form)).toEqual([""]);
   for (const [value, name] of [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]]) {
     expect(form).toContain(`<option value="${value}">${name}</option>`);
   }
@@ -436,7 +446,32 @@ test("rejects unknown and repeated AI choices without issuing a key", async () =
     assertSecurity(response);
     const html = await response.text();
     expect(html).toContain('<p role="alert">使う AI を選び直してください．</p>');
+    expect(selectedApps(html)).toEqual([""]);
     expect(html).not.toMatch(/AI 接続キーを発行しました|<bad>|&lt;bad&gt;/);
+  }
+  expect(await db.DB.prepare("SELECT count(*) AS n FROM personal_mcp_tokens").first("n")).toBe(0);
+});
+
+test("keeps a valid AI choice when the issue form has other errors", async () => {
+  const { cookie } = await registered();
+  const headers = { Cookie: cookie, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" };
+  const unreadable = "入力を読み取れませんでした．";
+  const invalidUtf8 = new Uint8Array([...new TextEncoder().encode("action=issue&ai=muse&label="), 0xff]);
+  for (const [body, ai, error] of [
+    ["action=issue&ai=muse&label=Mu%00se", "muse", "名前に使えない文字が入っています．"],
+    ["action=issue&ai=other&label=" + "a".repeat(81), "other", "名前は80文字までです．"],
+    ["action=issue&ai=codex&label=a&label=b", "codex", unreadable],
+    ["action=issue&ai=grok&label=%FF", "grok", unreadable],
+    [invalidUtf8, "muse", unreadable],
+    ["action=issue&ai=muse&%61i=muse&label=%FF", "", unreadable],
+  ] as const) {
+    const response = await request(connect, { method: "POST", headers, body }, personal);
+    expect(response.status, typeof body === "string" ? body : "invalid UTF-8").toBe(400);
+    assertSecurity(response);
+    const html = await response.text();
+    expect(html).toContain(`<p role="alert">${error}</p>`);
+    expect(selectedApps(html)).toEqual([ai]);
+    expect(html).not.toContain('id="ai-key"');
   }
   expect(await db.DB.prepare("SELECT count(*) AS n FROM personal_mcp_tokens").first("n")).toBe(0);
 });
@@ -637,6 +672,7 @@ test.each([
 ])("copies $expected on a page without AI tabs", async ({ copy, grok, value, expected, status: copyStatus }) => {
   const script = await (await request("/assets/guide.js", undefined, personal)).text();
   const writeText = vi.fn(async (_text: string) => {});
+  const select = vi.fn();
   const status = { textContent: "" };
   let click: (() => Promise<void>) | undefined;
   const button = {
@@ -647,7 +683,7 @@ test.each([
   };
   const document = {
     querySelector: () => ({ querySelectorAll: (selector: string) => selector === "[data-copy]" ? [button] : [] }),
-    getElementById: (id: string) => id === copy ? { value } : null,
+    getElementById: (id: string) => id === copy ? { value, select } : null,
   };
   const window = { addEventListener: vi.fn() };
   new Function("document", "window", "navigator", script)(document, window, { clipboard: { writeText } });
@@ -656,6 +692,14 @@ test.each([
   await click!();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
   expect(status.textContent).toBe(copyStatus ?? "コピーしました．");
+  expect(select).not.toHaveBeenCalled();
+
+  writeText.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+  await click!();
+  expect(status.textContent).toBe(grok
+    ? "コピーできませんでした．下のキーをコピーし，先頭に「Bearer」と半角スペースを付けて Grok Bot の「Value」に貼り付けてください．"
+    : "選んだ文字をコピーしてください．");
+  expect(select).toHaveBeenCalledTimes(grok ? 0 : 1);
 });
 
 const openSignup = {

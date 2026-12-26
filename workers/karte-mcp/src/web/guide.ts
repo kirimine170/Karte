@@ -101,7 +101,9 @@ for (const button of guide.querySelectorAll("[data-copy]")) {
       status.textContent = button.dataset.copyStatus ?? "コピーしました．";
     } catch {
       if (!grok) source.select();
-      status.textContent = grok ? "コピーできませんでした．ブラウザーでコピーを許可してください．" : "選んだ文字をコピーしてください．";
+      status.textContent = grok
+        ? "コピーできませんでした．下のキーをコピーし，先頭に「Bearer」と半角スペースを付けて Grok Bot の「Value」に貼り付けてください．"
+        : "選んだ文字をコピーしてください．";
     }
   });
 }

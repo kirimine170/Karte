@@ -2,12 +2,13 @@ import { activeKeys, issueKey, keyLimit, revokeKey } from "../personal-keys";
 import { personalPath } from "../personal";
 import { copy, grokCopyLabel } from "./guide";
 import { escape, guidePath, page, redirect, response, type Theme } from "./layout";
-import { readForm } from "./personal";
+import { readFormInput } from "./personal";
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tokyo",
 });
 const labelLimit = 80;
+const unreadable = "入力を読み取れませんでした．";
 const keyApps = [["grok", "Grok Bot"], ["muse", "Muse"], ["codex", "Codex"], ["other", "その他"]] as const;
 type KeyApp = (typeof keyApps)[number][0];
 
@@ -36,7 +37,8 @@ export async function personalConnect(request: Request, db: D1Database, url: URL
   theme: Theme, navigation: string) {
   const home = personalPath(handle);
   const path = home + "/connect";
-  const render = async (status = 200, error?: string, issued?: { key: string; app?: KeyApp }) => {
+  const render = async (status = 200, { error, app, key }: { error?: string; app?: KeyApp; key?: string } = {}) => {
+    const selected = error ? app : undefined;
     const keys = await activeKeys(db, handle);
     const items = keys.map(row => `<li>
 <strong>${escape(row.label)}</strong> <code>${escape(row.token_prefix)}…</code>
@@ -45,7 +47,7 @@ export async function personalConnect(request: Request, db: D1Database, url: URL
 <form action="${path}" method="post"><input type="hidden" name="action" value="revoke">
 <input type="hidden" name="id" value="${escape(row.id)}">
 <button class="secondary">無効にする</button></form></li>`).join("");
-    return page("AI 接続キー | Karte", `<main class="guide">${issued ? issuedKey(issued.key, issued.app) : ""}
+    return page("AI 接続キー | Karte", `<main class="guide">${key ? issuedKey(key, app) : ""}
 <section class="paper"><h1>AI 接続キー</h1>
 <p>AI に自分のノートを読んだり書いたりしてもらうための設定です．</p>
 ${copy("personal-url", "接続先 URL", url.origin + home + "/mcp")}
@@ -56,8 +58,8 @@ ${copy("personal-url", "接続先 URL", url.origin + home + "/mcp")}
 ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 <form class="editor" action="${path}" method="post"><input type="hidden" name="action" value="issue">
 <label for="key-app">使う AI</label><select id="key-app" name="ai" required>
-<option value="" selected disabled>選んでください</option>
-${keyApps.map(([value, name]) => `<option value="${value}">${name}</option>`).join("\n")}</select>
+<option value=""${selected === undefined ? " selected" : ""} disabled>選んでください</option>
+${keyApps.map(([value, name]) => `<option value="${value}"${value === selected ? " selected" : ""}>${name}</option>`).join("\n")}</select>
 <label for="label">名前（任意）</label><input id="label" name="label" maxlength="${labelLimit}" placeholder="Grok Bot / Muse">
 <div><button>AI 接続キーを発行する</button></div></form>
 <h3>使えるキー（${keys.length} / ${keyLimit}）</h3>
@@ -68,34 +70,37 @@ ${items ? `<ul class="keys">${items}</ul>` : "<p>まだキーはありません�
 
   if (request.method === "GET") return render();
   if (request.method !== "POST") return response(null, 405, { Allow: "GET, POST" });
-  const form = await readForm(request, 4096);
-  if (!form || form.getAll("action").length !== 1 ||
+  const input = await readFormInput(request, 4096);
+  if (!input) return render(400, { error: unreadable });
+  const { form, valid } = input;
+  const choices = form.getAll("ai");
+  const app = choices.length === 1 ? keyApps.find(([value]) => value === choices[0])?.[0] : undefined;
+  if (!valid || form.getAll("action").length !== 1 ||
       form.getAll("id").length > 1 || form.getAll("label").length > 1) {
-    return render(400, "入力を読み取れませんでした．");
+    return render(400, { error: unreadable, app });
   }
   const action = form.get("action");
   if (action === "issue") {
-    const input = form.get("ai");
-    const app = keyApps.find(([value]) => value === input)?.[0];
-    if (form.getAll("ai").length > 1 || (input !== null && app === undefined)) {
-      return render(400, "使う AI を選び直してください．");
+    if (choices.length && app === undefined) {
+      return render(400, { error: "使う AI を選び直してください．" });
     }
     const rawLabel = form.get("label") ?? "";
     if (/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(rawLabel)) {
-      return render(400, "名前に使えない文字が入っています．");
+      return render(400, { error: "名前に使えない文字が入っています．", app });
     }
     const label = rawLabel.trim();
-    if (label.length > labelLimit) return render(400, "名前は80文字までです．");
+    if (label.length > labelLimit) return render(400, { error: "名前は80文字までです．", app });
     const key = await issueKey(db, handle, user.email, user.hosted, label || "名前なし");
-    return key ? render(200, undefined, { key, app }) : render(409, "使えるキーは5個までです．使わないキーを無効にしてから発行してください．");
+    return key ? render(200, { key, app })
+      : render(409, { error: "使えるキーは5個までです．使わないキーを無効にしてから発行してください．", app });
   }
   if (action === "revoke") {
     const id = form.get("id");
     if (id) {
       const result = await revokeKey(db, handle, id);
       if (result.meta.changes) return redirect(path, [], 303);
-      return render(404, "キーが見つかりません．");
+      return render(404, { error: "キーが見つかりません．" });
     }
   }
-  return render(400, "入力を読み取れませんでした．");
+  return render(400, { error: unreadable, app });
 }
