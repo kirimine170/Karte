@@ -25,7 +25,10 @@ export function webConfig(env: Env, request: Request, url: URL) {
   const emails = list(env.WEB_ALLOWED_EMAILS);
   const domains = list(env.WEB_ALLOWED_DOMAINS);
   const personal = list(env.PERSONAL_ALLOWED_EMAILS);
-  if (config && (emails.size || domains.size || personal.size)) return { ...config, emails, domains, personal };
+  const openSignup = env.PERSONAL_OPEN_SIGNUP === "on";
+  if (config && (emails.size || domains.size || personal.size || openSignup)) {
+    return { ...config, emails, domains, personal, openSignup };
+  }
 }
 
 type Config = NonNullable<ReturnType<typeof googleConfig>>;
@@ -85,7 +88,7 @@ export async function session(request: Request, config: WebConfig) {
   const email = verified.claims.email.toLowerCase();
   const hosted = verified.purpose === "domain";
   const shared = config.emails.has(email) || (hosted && config.domains.has(emailDomain(email)));
-  if (shared || config.personal.has(email)) return { email, shared, hosted };
+  if (shared || config.openSignup || config.personal.has(email)) return { email, shared, hosted };
 }
 
 export function isSameOrigin(request: Request, origin: string) {
@@ -156,7 +159,7 @@ export async function callback(request: Request, url: URL, config: WebConfig) {
   if (!identity) return;
   const { email, domain, hosted } = identity;
   const shared = config.emails.has(email) || (hosted && config.domains.has(domain));
-  if (!shared && !config.personal.has(email)) return;
+  if (!shared && !config.openSignup && !config.personal.has(email)) return;
   // The signature records whether Google verified the domain. The payload stays the same.
   const value = await seal(config, hosted ? "domain" : "email", { email, exp: seconds() + sessionAge });
   return { email, shared, next: safeNext(pending?.next), cookie: cookie(sessionCookie, value, sessionAge) };

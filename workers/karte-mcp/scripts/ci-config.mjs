@@ -54,6 +54,11 @@ function generateConfig() {
     generated.vars.DRIVE_AUTH = driveAuth;
   }
   generated.vars.WEB_HOST = domain ?? "";
+  const openSignup = process.env.KARTE_PERSONAL_OPEN_SIGNUP;
+  if (openSignup) {
+    if (openSignup !== "on" && openSignup !== "off") throw new Error("Invalid KARTE_PERSONAL_OPEN_SIGNUP");
+    generated.vars.PERSONAL_OPEN_SIGNUP = openSignup;
+  }
   generated.vars.PERSONAL_ALLOWED_EMAILS = allowedList("KARTE_PERSONAL_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_EMAILS = allowedList("KARTE_WEB_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_DOMAINS = allowedList("KARTE_WEB_ALLOWED_DOMAINS", validHostname);
