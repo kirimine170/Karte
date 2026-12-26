@@ -129,6 +129,7 @@ function config(team) {
     name,
     account_id: targets.accountId,
     main: template.main,
+    assets: template.assets,
     compatibility_date: template.compatibility_date,
     compatibility_flags: template.compatibility_flags,
     workers_dev: false,

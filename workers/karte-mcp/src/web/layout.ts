@@ -2,6 +2,7 @@ import MarkdownIt from "markdown-it";
 import { personalPath } from "../personal";
 
 export const escape = MarkdownIt().utils.escapeHtml;
+export const guidePath = "/assets/guide.js";
 export const printPath = "/assets/print.js";
 export const printScript = `document.getElementById("print").addEventListener("click", () => window.print());`;
 const security = {
@@ -12,13 +13,14 @@ const security = {
   "Cache-Control": "private, no-store",
 };
 
-export function response(body: string | null, status: number, headers: HeadersInit = {}, withScript = false) {
+export function response(body: string | null, status: number, headers: HeadersInit = {}, script?: string) {
   const result = new Headers(headers);
   for (const [name, value] of Object.entries(security)) {
     if (name !== "Referrer-Policy" || !result.has(name)) result.set(name, value);
   }
-  if (withScript) {
-    result.set("Content-Security-Policy", security["Content-Security-Policy"] + "; script-src 'self'");
+  if (script) {
+    const images = script === guidePath ? "; img-src 'self'" : "";
+    result.set("Content-Security-Policy", security["Content-Security-Policy"] + "; script-src 'self'" + images);
   }
   return new Response(body, { status, headers: result });
 }
@@ -58,7 +60,7 @@ ${navigation === undefined ? '<a href="/auth/login">ログイン</a>' :
 <html lang="ja" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)}</title><link rel="stylesheet" href="/assets/app.css">${script ? `<script src="${script}" defer></script>` : ""}</head>
 <body><header class="topbar"><nav aria-label="上のメニュー"><a class="brand" href="/">Karte</a>${controls}</nav></header>
-${body}</body></html>`, status, headers, !!script);
+${body}</body></html>`, status, headers, script);
 }
 
 export function message(title: string, body: string, theme: Theme, status: number, headers?: Headers) {

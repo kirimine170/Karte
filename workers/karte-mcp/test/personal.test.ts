@@ -44,6 +44,7 @@ test("serves the public guide without any document data", async () => {
     expect(response.status).toBe(200);
     assertSecurity(response);
     expect(response.headers.get("Content-Security-Policy")).toContain("script-src 'self'");
+    expect(response.headers.get("Content-Security-Policy")).toContain("img-src 'self'");
     const html = await response.text();
     for (const item of ["ChatGPT", "Claude", "Grok Bot", "Muse", origin + "/mcp", "Google でログインしてはじめる",
       "① 接続先をコピー", "② AI の設定画面でつなぐ", "③ 接続テストをする", "コピー",
@@ -54,6 +55,9 @@ test("serves the public guide without any document data", async () => {
     const html = await (await request("/guide?ai=" + ai)).text();
     expect(html).toContain(`id="ai-${ai}">`);
     expect(html.match(/id="ai-[a-z]+" hidden/g)).toHaveLength(3);
+    const panel = html.split(`id="ai-${ai}">`)[1].split(/<div id="ai-|<h3>/)[0];
+    expect(panel).toContain(`<img src="/assets/guide/${ai}`);
+    expect(panel).toContain('target="_blank" rel="noopener noreferrer"');
   }
   const script = await request("/assets/guide.js", undefined, personal);
   expect(script.status).toBe(200);
@@ -66,6 +70,25 @@ test("serves the public guide without any document data", async () => {
   const wrongHost = await request("/guide", undefined, { ...personal, BETA_HOST: "beta.example.test" });
   expect(wrongHost.status).toBe(404);
   assertSecurity(wrongHost);
+});
+
+test("serves only local guide screenshots through the same web host checks", async () => {
+  const html = await (await request("/guide")).text();
+  const paths = [...html.matchAll(/<img src="([^"]+)"/g)].map(match => match[1]);
+  expect(new Set(paths).size).toBe(10);
+  for (const path of paths) {
+    expect(path).toMatch(/^\/assets\/guide\/[a-z-]+\.webp$/);
+    const asset = await request(path);
+    expect(asset.status, path).toBe(200);
+    expect(asset.headers.get("Content-Type")).toBe("image/webp");
+    const bytes = new Uint8Array(await asset.arrayBuffer());
+    expect(new TextDecoder().decode(bytes.slice(8, 12))).toBe("WEBP");
+  }
+  expect((await request(paths[0], undefined, { ...env, WEB_HOST: "" })).status).toBe(404);
+  expect((await request(paths[0], undefined, { ...env, BETA_HOST: "other.example.test" })).status).toBe(404);
+  expect((await request("/assets/guide/missing.webp")).status).toBe(404);
+  const { cookie } = await complete({}, personal);
+  expect((await browser(cookie).get("/onboarding")).headers.get("Content-Security-Policy")).not.toContain("img-src");
 });
 
 test("validates and normalizes IDs", () => {

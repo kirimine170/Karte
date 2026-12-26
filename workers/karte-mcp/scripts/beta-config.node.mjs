@@ -50,6 +50,8 @@ test("generates separate Worker, D1, host and Drive configuration for two invite
     assert.equal(config.vars.WEB_HOST, config.vars.BETA_HOST);
     assert.equal(config.workers_dev, false);
     assert.equal(config.preview_urls, false);
+    assert.equal(config.assets.binding, "ASSETS");
+    assert.equal(config.assets.run_worker_first, true);
     assert.deepEqual(config.d1_databases.map(({ binding, database_name, database_id }) => [binding, database_name, database_id]), [
       ["DB", `karte-mcp-beta-${team}-docs`, inventory().teams[team].docsDatabaseId],
       ["AUDIT", `karte-mcp-beta-${team}-audit`, inventory().teams[team].auditDatabaseId],

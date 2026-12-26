@@ -1,13 +1,68 @@
-import { escape, page, personalLink, type Theme } from "./layout";
+import { escape, guidePath, page, personalLink, type Theme } from "./layout";
 
 const apps = [
-  ["chatgpt", "ChatGPT", "設定の「アプリ」で開発者モードを開き，アプリを作成します．名前に Karte，接続先にコピーした URL を入力し，Google でログインします．"],
-  ["claude", "Claude", "「カスタマイズ」から「コネクタ」を開き，カスタムコネクタを追加します．名前に Karte，接続先にコピーした URL を入力し，「接続」を押して Google でログインします．"],
-  ["grok", "Grok Bot", "Grok Bot の設定で Karte の接続先にコピーした URL を貼り付けます．管理者から案内された接続キーを入力し，保存します．"],
-  ["muse", "Muse", "Muse の設定で Karte の接続を追加します．コピーした URL と，管理者から案内された接続キーを入力し，保存します．"],
+  ["chatgpt", "ChatGPT"], ["claude", "Claude"], ["grok", "Grok Bot"], ["muse", "Muse"],
 ] as const;
 
-export const guidePath = "/assets/guide.js";
+function screenshot(name: string, width: number, height: number, alt: string) {
+  const src = `/assets/guide/${name}.webp`;
+  return `<a class="guide-shot" href="${src}" target="_blank" rel="noopener noreferrer" aria-label="${escape(alt)}を別タブで拡大">
+<img src="${src}" width="${width}" height="${height}" alt="${escape(alt)}" loading="lazy" decoding="async"></a>`;
+}
+
+function copy(key: string, label: string, value: string, rows = 2) {
+  return `<div class="copy"><label for="${key}">${label}</label>
+<div class="search"><textarea id="${key}" rows="${rows}" readonly>${escape(value)}</textarea>
+<button type="button" data-copy="${key}" aria-label="${label}をコピー" hidden>コピー</button></div>
+<span role="status"></span></div>`;
+}
+
+function instructions(endpoint: string) {
+  return {
+    chatgpt: `<h4>ChatGPT で追加メニューを開く</h4>
+<p>「Plugins」右上の「Add」か「＋」を押し，<strong>Add custom MCP server</strong> を選びます．</p>
+${screenshot("chatgpt-add", 1256, 389, "ChatGPT の Add メニューの一番下にある Add custom MCP server")}
+<div class="guide-form"><div>
+<h4>Karte を登録する</h4>
+<dl><dt>Name</dt><dd>Karte</dd>
+<dt>Server URL</dt><dd>①でコピーした URL</dd>
+<dt>Authentication</dt><dd>画像と同じ設定を選びます．</dd></dl>
+<p>接続先と注意事項を確認し，同意する場合は「I understand and want to continue」にチェックを入れ，<strong>Create as a plugin</strong> を押します．</p>
+</div>${screenshot("chatgpt-new", 1166, 1505, "ChatGPT の名前と接続先の入力例と，画面下部の確認欄")}</div>
+<h4>Google でログインする</h4>
+<p>ChatGPT に読み取りを許可する画面で「Google でログイン」を押し，招待を受けたアカウントを選びます．新しいチャットで Karte を選択します．</p>
+${screenshot("chatgpt-login", 700, 98, "ChatGPT に Karte の読み取りを許可する画面")}`,
+
+    claude: `<h4>Claude に Karte を追加する</h4>
+<p>「Plugins」→「Add」→「Add custom connector」を選びます．「Server URL」に①の URL を貼り付け，「Continue」を押します．名前は <strong>Karte</strong>，登録方法は「Automatic registration」を選びます．</p>
+<p>「Add」で追加し，Karte の右端にある <strong>Connect</strong> を押します．</p>
+${screenshot("claude-before", 1669, 89, "Claude の接続前の Karte と右端の Connect ボタン")}
+<h4>Google でログインする</h4>
+<p>Claude に読み取りを許可する画面で，戻り先が claude.ai であることを確認します．「Google でログイン」を押し，招待を受けたアカウントを選びます．</p>
+${screenshot("claude-login", 1340, 262, "Claude の読み取り許可とログイン後の戻り先")}
+<h4>接続できたことを確認する</h4>
+<p>Claude に戻り，Karte の右側に <strong>Connected</strong> と表示されたら，「Show details」で検索（karte_search）と読み取り（karte_read）を確認します．</p>
+${screenshot("claude-after", 1667, 143, "Claude で Karte が Connected になった状態")}
+${screenshot("claude-tools", 1667, 85, "Karte の読み取り専用ツール一覧")}`,
+
+    grok: `<h4>Grok Bot に接続先を追加する</h4>
+<p>デスクトップ版の「Connect apps」から <strong>Add a custom connector</strong> を選びます．「Name」は Karte，「Type」は Remote HTTPS にし，「Server URL」に①の URL を貼り付けます．</p>
+${screenshot("grok", 1755, 1012, "Grok Bot の接続設定と，HTTP headers の左右の入力欄")}
+<h4>接続キーを入力して保存する</h4>
+<p>「HTTP headers」の左に <strong>Authorization</strong> と入力します．右の「Value」には管理者から受け取った Grok Bot 用の認証値を，先頭の英字と半角スペースを含めて貼り付けます．「Client ID」は空欄です．</p>
+<p>接続キーは URL やチャットに書かないでください．「Add plugin」で保存し，使う Bot で Karte を選びます．</p>`,
+
+    muse: `<h4>Muse のチャットで登録を依頼する</h4>
+<p>下の依頼文には①の URL が入っています．このままコピーして Muse に送ります．<strong>チャットに接続キーは書かないでください．</strong></p>
+${copy("muse-prompt", "Muse に送る依頼文", `Karte というカスタムコネクターを作ってください．接続先は ${endpoint} です．リモート MCP で，検索と読み取りだけに使います．接続キーをチャットに書かずに済むよう，認証情報の専用入力欄を表示してください．`, 6)}
+${screenshot("muse-new", 1577, 235, "Muse にコネクターの作成を依頼する送信前の入力例")}
+<h4>専用の入力欄で接続する</h4>
+<p>接続先を確認し，専用の入力欄に Muse 用の接続キーを入れます．入力欄が出ない場合は，そこで止めて管理者に相談してください．</p>
+<p>「Settings」→「Connectors」→「Connected」に <strong>Karte</strong> が表示されたら，接続テストに進みます．</p>
+${screenshot("muse", 1512, 478, "Muse の Connected 一覧に表示された Karte")}`,
+  };
+}
+
 export const guideScript = `
 const guide = document.querySelector(".guide");
 const links = Array.from(guide.querySelectorAll("[data-ai]"));
@@ -36,7 +91,7 @@ for (const button of guide.querySelectorAll("[data-copy]")) {
   button.hidden = false;
   button.addEventListener("click", async () => {
     const source = document.getElementById(button.dataset.copy);
-    const status = document.getElementById("copy-status");
+    const status = button.closest(".copy").querySelector('[role="status"]');
     try {
       await navigator.clipboard.writeText(source.value);
       status.textContent = "コピーしました．";
@@ -52,9 +107,8 @@ export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle
   const selected = apps.find(([key]) => key === url.searchParams.get("ai"))?.[0] ?? "chatgpt";
   const login = '<a class="button primary" href="/auth/login">Google でログインしてはじめる</a>';
   const cta = user ? personalLink(handle, true) + (user.shared ? '<a class="button" href="/">共有 Karte を開く</a>' : "") : login;
-  const copy = (key: string, label: string, value: string) => `<div class="copy"><label for="${key}">${label}</label>
-<div class="search"><input id="${key}" readonly value="${escape(value)}">
-<button type="button" data-copy="${key}" aria-label="${label}をコピー" hidden>コピー</button></div></div>`;
+  const endpoint = url.origin + "/mcp";
+  const panels = instructions(endpoint);
 
   return page("Karte | AI 接続ガイド", `<main class="guide">
 <section class="paper"><h1>Karte</h1>
@@ -65,12 +119,12 @@ export function guide(url: URL, theme: Theme, user?: { shared: boolean }, handle
 <nav class="actions" aria-label="使う AI を選ぶ">${apps.map(([key, name]) =>
     `<a class="button" data-ai="${key}" href="?ai=${key}"${key === selected ? ' aria-current="true"' : ""}>${name}</a>`).join("")}</nav>
 <h3>① 接続先をコピー</h3>
-${copy("mcp-url", "接続先 URL", url.origin + "/mcp")}
-${copy("test-prompt", "試すときの質問", "Karte で最近の資料を検索して，タイトルを3件教えてください．")}
-<p id="copy-status" role="status"></p>
+${copy("mcp-url", "接続先 URL", endpoint)}
 <h3>② AI の設定画面でつなぐ</h3>
-${apps.map(([key, name, instructions]) => `<p id="ai-${key}"${key === selected ? "" : " hidden"}><strong>${name}</strong>　${instructions}</p>`).join("")}
+<p class="guide-hint">画像内の URL は例です．①の URL を使ってください．画像は別タブで拡大できます．</p>
+${apps.map(([key]) => `<div id="ai-${key}"${key === selected ? "" : " hidden"}>${panels[key]}</div>`).join("")}
 <h3>③ 接続テストをする</h3>
-<p>上の質問を AI のチャットに貼り付けて送ります．Karte の資料をもとに答えが返れば，接続できています．</p>
+${copy("test-prompt", "試すときの質問", "Karte で最近の資料を検索して，タイトルを3件教えてください．")}
+<p>この質問を AI のチャットに貼り付けて送ります．Karte の資料をもとに答えが返れば，接続できています．</p>
 </section></main>`, theme, 200, url, undefined, guidePath, user ? personalLink(handle) + (user.shared ? '<a href="/">共有 Karte</a>' : "") : undefined);
 }
