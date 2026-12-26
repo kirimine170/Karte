@@ -7,12 +7,15 @@ import { errorReason } from "./sync/errors";
 import { sync } from "./sync/sync";
 import { syncHealth } from "./sync/health";
 import { web } from "./web";
+import { response as webResponse } from "./web/layout";
 
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    const webPath = ["/", "/guide", "/connect", "/onboarding", "/register", "/theme"].includes(url.pathname) ||
+      ["/doc/", "/auth/", "/assets/", "/@"].some(prefix => url.pathname.startsWith(prefix));
     if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {
-      return new Response(null, { status: 404 });
+      return webPath ? webResponse(null, 404) : new Response(null, { status: 404 });
     }
     if (env.BETA_HOST !== undefined && request.method === "GET" && url.pathname === "/healthz") {
       const headers = { "Cache-Control": "no-store" };
@@ -22,12 +25,10 @@ export default {
     const response = await oauth(request, env, url);
     if (response) return response;
     if (url.pathname === "/auth/callback") {
-      const callback = await oauthCallback(request, env, url);
+      const callback = await oauthCallback(request, env, url).catch(() => webResponse(null, 500));
       if (callback) return callback;
     }
-    if (url.pathname === "/" || ["/doc/", "/auth/", "/assets/"].some(prefix => url.pathname.startsWith(prefix))) {
-      return web(request, env, url);
-    }
+    if (webPath) return web(request, env, url);
     return mcp(request, env);
   },
   async scheduled(_event, env) {

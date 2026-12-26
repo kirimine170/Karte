@@ -24,7 +24,8 @@ export function webConfig(env: Env, request: Request, url: URL) {
   const config = googleConfig(env, request, url);
   const emails = list(env.WEB_ALLOWED_EMAILS);
   const domains = list(env.WEB_ALLOWED_DOMAINS);
-  if (config && (emails.size || domains.size)) return { ...config, emails, domains };
+  const personal = list(env.PERSONAL_ALLOWED_EMAILS);
+  if (config && (emails.size || domains.size || personal.size)) return { ...config, emails, domains, personal };
 }
 
 type Config = NonNullable<ReturnType<typeof googleConfig>>;
@@ -82,10 +83,30 @@ export async function session(request: Request, config: WebConfig) {
   const verified = await unseal(request, sessionCookie, config, ["domain", "email"]);
   const email = verified?.claims.email;
   if (typeof email !== "string") return;
-  if (config.emails.has(email) || (verified?.purpose === "domain" && config.domains.has(emailDomain(email)))) return email;
+  const shared = config.emails.has(email) || (verified?.purpose === "domain" && config.domains.has(emailDomain(email)));
+  if (shared || config.personal.has(email)) return { email, shared };
 }
 
-export async function login(config: Config, pending?: object) {
+export function isSameOrigin(request: Request, origin: string) {
+  const source = request.headers.get("Origin");
+  return source === origin ||
+    ((source === null || source === "null") && request.headers.get("Sec-Fetch-Site") === "same-origin");
+}
+
+export function safeNext(value: unknown, limit = 512) {
+  if (typeof value !== "string" || value.length > limit || !value.startsWith("/") ||
+      value.startsWith("//") || /[\\\u0000-\u001f\u007f-\u009f]/u.test(value)) return;
+  const target = new URL(value, "https://karte.invalid");
+  const path = target.pathname;
+  if (target.origin !== "https://karte.invalid" || /%(?:25)*(?:2f|5c)/i.test(path) ||
+      /%(?:25)*(?:[01][0-9a-f]|7f|c2%(?:25)*(?:8|9)[0-9a-f])/i.test(value)) return;
+  if (path !== "/" && !["/guide", "/connect", "/onboarding", "/register"].includes(path) &&
+      !path.startsWith("/doc/") && !path.startsWith("/@")) return;
+  const next = path + target.search + target.hash;
+  if (next.length <= limit) return next;
+}
+
+export async function login(config: Config, pending?: object, next?: string | null) {
   const state = random();
   const nonce = random();
   const verifier = random();
@@ -96,7 +117,7 @@ export async function login(config: Config, pending?: object) {
     state, nonce, code_challenge: base64url.encode(new Uint8Array(challenge)), code_challenge_method: "S256",
   }).toString();
   if (pending) authorize.searchParams.set("prompt", "select_account consent");
-  const value = await seal(config, pending ? "mcp" : "login", { pending, state, nonce, verifier, exp: seconds() + loginAge });
+  const value = await seal(config, pending ? "mcp" : "login", { pending, next: pending ? undefined : safeNext(next), state, nonce, verifier, exp: seconds() + loginAge });
   return { location: authorize.href, cookie: cookie(pending ? mcpCookie : loginCookie, value, loginAge) };
 }
 
@@ -133,8 +154,9 @@ export async function callback(request: Request, url: URL, config: WebConfig) {
   const identity = await googleIdentity(url, config, pending);
   if (!identity) return;
   const { email, domain, hosted } = identity;
-  if (!config.emails.has(email) && !(hosted && config.domains.has(domain))) return;
+  const shared = config.emails.has(email) || (hosted && config.domains.has(domain));
+  if (!shared && !config.personal.has(email)) return;
   // The signature records whether Google verified the domain. The payload stays the same.
   const value = await seal(config, hosted ? "domain" : "email", { email, exp: seconds() + sessionAge });
-  return cookie(sessionCookie, value, sessionAge);
+  return { email, shared, next: safeNext(pending?.next), cookie: cookie(sessionCookie, value, sessionAge) };
 }

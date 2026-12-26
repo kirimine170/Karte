@@ -39,13 +39,14 @@ function allowList(value, validate) {
 
 function registerTarget(value, used, team = false) {
   if (!object(value)) throw new Error("Invalid target in beta deployment registry");
-  const { allowedEmails, allowedDomains, ...resources } = value;
-  if ((!team && (Object.hasOwn(value, "allowedEmails") || Object.hasOwn(value, "allowedDomains"))) ||
+  const { allowedEmails, allowedDomains, personalEmails, ...resources } = value;
+  if ((!team && (Object.hasOwn(value, "allowedEmails") || Object.hasOwn(value, "allowedDomains") || Object.hasOwn(value, "personalEmails"))) ||
       !fields(resources, ["docsDatabaseId", "auditDatabaseId", "drive"]) ||
       !matches(value.docsDatabaseId, databaseId) || !matches(value.auditDatabaseId, databaseId)) {
     throw new Error("Missing or invalid database configuration in beta deployment registry");
   }
   allowList(allowedEmails, validEmail);
+  allowList(personalEmails, validEmail);
   allowList(allowedDomains, validHostname);
   const drive = value.drive;
   if (!object(drive) || !matches(drive.rootFolderId, driveId) ||
@@ -145,6 +146,7 @@ function config(team) {
       BETA_HOST: host,
       WEB_HOST: host,
       WEB_ALLOWED_EMAILS: emails,
+      PERSONAL_ALLOWED_EMAILS: allowList(target.personalEmails, validEmail),
       WEB_ALLOWED_DOMAINS: allowList(target.allowedDomains, validHostname),
       MCP_OAUTH: emails ? "on" : "off",
       MCP_OAUTH_ALLOWED_EMAILS: emails,

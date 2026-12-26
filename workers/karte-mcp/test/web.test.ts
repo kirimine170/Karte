@@ -1,98 +1,10 @@
-import { applyD1Migrations, type D1Migration, reset } from "cloudflare:test";
+import { applyD1Migrations } from "cloudflare:test";
 import { env as bindings } from "cloudflare:workers";
-import { base64url, exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import worker from "../src/index";
+import { base64url, type JWTPayload } from "jose";
+import { expect, test, vi } from "vitest";
 import { decode, encode, sha256, type Env } from "../src/shared";
 import { loginCookie, mcpCookie, sessionCookie } from "../src/web/auth";
-
-const db = bindings as Env & { DOC_MIGRATIONS: D1Migration[]; AUDIT_MIGRATIONS: D1Migration[] };
-const host = "karte.example.test";
-const origin = "https://" + host;
-const email = "reader@example.test";
-const clientId = "synthetic-client";
-const clientSecret = "synthetic-client-secret";
-const env: Env = {
-  ...db, WEB_HOST: host, GOOGLE_OAUTH_CLIENT_ID: clientId, GOOGLE_OAUTH_CLIENT_SECRET: clientSecret,
-  WEB_SESSION_SECRET: "synthetic-session-secret", WEB_ALLOWED_DOMAINS: " EXAMPLE.TEST ",
-};
-
-let keys: Awaited<ReturnType<typeof generateKeyPair>>;
-let jwk: Awaited<ReturnType<typeof exportJWK>>;
-
-beforeAll(async () => {
-  keys = await generateKeyPair("RS256", { extractable: true });
-  jwk = { ...await exportJWK(keys.publicKey), kid: "synthetic", alg: "RS256" };
-});
-
-beforeEach(async () => {
-  await reset();
-  await applyD1Migrations(db.DB, db.DOC_MIGRATIONS);
-  await applyD1Migrations(db.AUDIT, db.AUDIT_MIGRATIONS);
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-function request(path: string, init?: RequestInit, config = env) {
-  return worker.fetch(new Request(new URL(path, origin), init), config);
-}
-
-function getCookie(response: Response, name: string) {
-  return response.headers.getSetCookie().find(value => value.startsWith(name + "="))?.split(";")[0] ?? "";
-}
-
-async function start() {
-  const response = await request("/auth/login");
-  expect(response.status).toBe(302);
-  return { response, login: getCookie(response, loginCookie), google: new URL(response.headers.get("Location")!) };
-}
-
-async function complete(overrides: JWTPayload = {}, config = env, state?: string, badSignature = false) {
-  const flow = await start();
-  const outbound = await mockGoogle(flow.google, overrides, badSignature);
-  const query = new URLSearchParams({ code: "synthetic-code", state: state ?? flow.google.searchParams.get("state")! });
-  const response = await request("/auth/callback?" + query, { headers: { Cookie: flow.login } }, config);
-  if (state === undefined) expect(outbound.mock.calls.some(([url]) => url === "https://oauth2.googleapis.com/token")).toBe(true);
-  else expect(outbound).not.toHaveBeenCalled();
-  return { response, cookie: getCookie(response, sessionCookie) };
-}
-
-async function mockGoogle(google: URL, overrides: JWTPayload = {}, badSignature = false) {
-  const signingKey = badSignature ? (await generateKeyPair("RS256")).privateKey : keys.privateKey;
-  const idToken = await new SignJWT({
-    iss: "https://accounts.google.com", aud: clientId, exp: Math.floor(Date.now() / 1000) + 3600,
-    nonce: google.searchParams.get("nonce"), email, email_verified: true, hd: "example.test", ...overrides,
-  }).setProtectedHeader({ alg: "RS256", kid: "synthetic" }).sign(signingKey);
-  const outbound = vi.fn(async (url: string, init?: RequestInit) => {
-    if (String(url) === "https://www.googleapis.com/oauth2/v3/certs") return Response.json({ keys: [jwk] });
-    expect(url).toBe("https://oauth2.googleapis.com/token");
-    const exchange = new Request(url, init);
-    expect(exchange.method).toBe("POST");
-    expect(exchange.redirect).toBe("manual");
-    const params = new URLSearchParams(decode(await exchange.arrayBuffer()));
-    expect(Object.fromEntries(params)).toMatchObject({
-      grant_type: "authorization_code", client_id: clientId, client_secret: clientSecret,
-      redirect_uri: origin + "/auth/callback", code: "synthetic-code",
-    });
-    const challenge = await crypto.subtle.digest("SHA-256", encode(params.get("code_verifier")!));
-    expect(base64url.encode(new Uint8Array(challenge))).toBe(google.searchParams.get("code_challenge"));
-    return Response.json({ id_token: idToken });
-  });
-  vi.stubGlobal("fetch", outbound);
-  return outbound;
-}
-
-function assertSecurity(response: Response) {
-  expect(response.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
-  expect(response.headers.get("Content-Security-Policy")).not.toContain("unsafe-inline");
-  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
-  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
-  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
-}
+import { assertSecurity, clientId, db, email, env, getCookie, host, mockGoogle, origin, request, start, complete } from "./web-fixtures";
 
 test("disables all web routes until the settings are present and keeps MCP separate", async () => {
   for (const overrides of [
@@ -128,13 +40,15 @@ test("checks the host before serving web routes and sends visitors to Google thr
   expect((await request("https://worker.example.test/")).status).toBe(404);
   expect((await request("/", { headers: { Host: "worker.example.test" } })).status).toBe(404);
   expect((await request("http://" + host + "/")).status).toBe(404);
-  for (const path of ["/?q=synthetic", "/?theme=dark", "/doc/x"]) {
-    const response = await request(path);
-    expect(response.status).toBe(302);
-    expect(response.headers.get("Location")).toBe("/auth/login");
-    expect(await response.text()).toBe("");
-    assertSecurity(response);
-  }
+  const publicHome = await request("/?q=synthetic");
+  expect(publicHome.status).toBe(200);
+  expect(await publicHome.text()).toContain("Google でログインしてはじめる");
+  assertSecurity(publicHome);
+  const doc = await request("/doc/x");
+  expect(doc.status).toBe(302);
+  expect(doc.headers.get("Location")).toBe("/auth/login");
+  expect(await doc.text()).toBe("");
+  assertSecurity(doc);
   const flow = await start();
   assertSecurity(flow.response);
   expect(flow.google.searchParams.has("prompt")).toBe(false);
@@ -191,8 +105,8 @@ test("signs an eight hour session and checks expiry, integrity, permission and l
   expect(claims).toEqual({ email, exp: expect.any(Number) });
   const headers = { Cookie: cookie };
   expect((await request("/", { headers })).status).toBe(200);
-  expect((await request("/", { headers: { Cookie: cookie + "x" } })).headers.get("Location")).toBe("/auth/login");
-  expect((await request("/", { headers }, { ...env, WEB_ALLOWED_DOMAINS: "other.example.test" })).status).toBe(302);
+  expect((await request("/doc/x", { headers: { Cookie: cookie + "x" } })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers }, { ...env, WEB_ALLOWED_DOMAINS: "other.example.test" })).status).toBe(302);
   expect((await request("/", { headers }, { ...env, BETA_HOST: host, WEB_ALLOWED_DOMAINS: "" })).status).toBe(404);
   expect((await request("/auth/logout", { headers })).status).toBe(405);
   expect((await request("/auth/logout", { method: "POST", headers: { ...headers, Origin: "https://other.example.test" } })).status).toBe(403);
@@ -200,7 +114,7 @@ test("signs an eight hour session and checks expiry, integrity, permission and l
   expect(logout.status).toBe(200);
   expect(logout.headers.getSetCookie()).toContainEqual(expect.stringContaining(sessionCookie + "=; Max-Age=0"));
   vi.spyOn(Date, "now").mockReturnValue(claims.exp * 1000);
-  expect((await request("/", { headers })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers })).headers.get("Location")).toBe("/auth/login");
 });
 
 test("accepts explicitly allowed addresses without granting domain access", async () => {
@@ -208,7 +122,7 @@ test("accepts explicitly allowed addresses without granting domain access", asyn
   const { response, cookie } = await complete({ hd: undefined }, config);
   expect(response.status).toBe(302);
   expect((await request("/", { headers: { Cookie: cookie } }, config)).status).toBe(200);
-  expect((await request("/", { headers: { Cookie: cookie } })).headers.get("Location")).toBe("/auth/login");
+  expect((await request("/doc/x", { headers: { Cookie: cookie } })).headers.get("Location")).toBe("/auth/login");
 });
 
 test("reuses the index and audit, hides sensitive documents and renders safe Markdown", async () => {
@@ -324,6 +238,7 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
     const response = await request("/", { headers: { Cookie: cookie + "; karte_theme=" + preference } });
     assertSecurity(response);
     const html = await response.text();
+    expect(response.headers.get("Referrer-Policy")).toBe("same-origin");
     expect(html).toContain(`data-theme="${expected}"`);
     const labels = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
     for (const [value, label] of Object.entries(labels)) {
@@ -332,8 +247,15 @@ test("uses the theme cookie and applies the preference without JavaScript", asyn
     expect(html).not.toContain("<script");
   }
 
-  const changed = await request("/doc/?id=..&q=synthetic&theme=hc", { headers: { Cookie: cookie } });
-  expect(changed.status).toBe(302);
+  const unchanged = await request("/doc/?id=..&q=synthetic&theme=hc", { headers: { Cookie: cookie } });
+  expect(unchanged.headers.getSetCookie()).toEqual([]);
+  const form = () => new URLSearchParams({ next: "/doc/?id=..&q=synthetic", theme: "hc" });
+  const blocked = await request("/theme", { method: "POST", body: form() });
+  expect(blocked.status).toBe(403);
+  assertSecurity(blocked);
+  const changed = await request("/theme", { method: "POST", headers: { Origin: origin }, body: form() });
+  expect(changed.status).toBe(303);
+  assertSecurity(changed);
   expect(changed.headers.get("Location")).toBe("/doc/?id=..&q=synthetic");
   expect(changed.headers.getSetCookie()).toEqual([
     "karte_theme=hc; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax",
@@ -445,7 +367,7 @@ function submitConfirmation(confirm: string, signed: string, from = origin) {
 
 async function startOAuth(params: Record<string, string>) {
   const { confirm, signed } = await confirmation(params);
-  const response = await submitConfirmation(confirm, signed, "null");
+  const response = await submitConfirmation(confirm, signed);
   expect(response.status).toBe(302);
   const google = new URL(response.headers.get("Location")!);
   expect(google.origin).toBe("https://accounts.google.com");
@@ -714,6 +636,7 @@ test("accepts the default resource and supported scopes, and binds confirmation 
     await submitConfirmation(first.confirm, first.signed + "x"),
     await submitConfirmation(first.confirm, second.signed),
     await submitConfirmation(first.confirm, first.signed, "https://other.example.test"),
+    await submitConfirmation(first.confirm, first.signed, "null"),
   ]) {
     expect(response.status).toBe(403);
     expect(response.headers.get("Location")).toBeNull();
@@ -902,7 +825,7 @@ test("shows a sync notice above the signed-in workspace only when needed", async
   expect(failed).not.toContain(stale);
   expect(failed).not.toContain("synthetic-private-detail");
   const anonymous = await request("/", undefined, beta);
-  expect(anonymous.status).toBe(302);
+  expect(anonymous.status).toBe(200);
   expect(await anonymous.text()).not.toContain(relogin);
 });
 

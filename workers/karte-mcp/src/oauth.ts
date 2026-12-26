@@ -1,7 +1,7 @@
 import { base64url } from "jose";
 import { geminiRedirectPattern } from "./policy-schema.mjs";
 import { encode, object, requestText, sha256, strings, type Env } from "./shared";
-import { cookie, googleConfig, googleIdentity, list, login, mcpCookie, random, seal, seconds, unseal } from "./web/auth";
+import { cookie, googleConfig, googleIdentity, isSameOrigin, list, login, mcpCookie, random, seal, seconds, unseal } from "./web/auth";
 
 const resourcePath = "/.well-known/oauth-protected-resource";
 const serverPath = "/.well-known/oauth-authorization-server";
@@ -22,7 +22,13 @@ const confirmAge = 300;
 const accessAge = 3600;
 const refreshAge = 30 * 86400;
 const noStore = { "Cache-Control": "no-store" };
-const browserHeaders = { ...noStore, "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
+const browserHeaders = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+};
 
 export function oauthConfig(env: Env, request: Request, url = new URL(request.url)) {
   if (env.MCP_OAUTH !== "on" || /(?:^|\.)workers\.dev\.?$/.test(url.hostname)) return;
@@ -203,7 +209,7 @@ async function authorize(url: URL, db: D1Database, config: Config) {
 </main>
 </html>`, {
     headers: {
-      ...browserHeaders, "Content-Type": "text/html; charset=utf-8",
+      ...browserHeaders, "Content-Type": "text/html; charset=utf-8", "Referrer-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com",
       "Set-Cookie": cookie(mcpCookie, value, confirmAge),
     },
@@ -211,9 +217,7 @@ async function authorize(url: URL, db: D1Database, config: Config) {
 }
 
 async function authorizeStart(request: Request, config: Config) {
-  const origin = request.headers.get("Origin");
-  // A no-referrer form can send an opaque origin. The signed cookie and form value still have to match.
-  if (origin !== null && origin !== "null" && origin !== config.issuer) return browserError(403);
+  if (!isSameOrigin(request, config.issuer)) return browserError(403);
   const params = await form(request);
   const signed = (await unseal(request, mcpCookie, config.google, ["confirm"]))?.claims;
   if (!signed || params?.get("confirm") !== signed.confirm) return browserError(403);
@@ -367,7 +371,10 @@ export async function oauth(request: Request, env: Env, url: URL) {
   const config = oauthConfig(env, request, url);
   if (!config) return;
   const method = get ? "GET" : "POST";
-  if (request.method !== method) return new Response(null, { status: 405, headers: { ...noStore, Allow: method } });
+  if (request.method !== method) {
+    const headers = path === authorizePath || path === startPath ? browserHeaders : noStore;
+    return new Response(null, { status: 405, headers: { ...headers, Allow: method } });
+  }
   try {
     if (path === authorizePath) return await authorize(url, env.DB, config);
     if (path === startPath) return await authorizeStart(request, config);

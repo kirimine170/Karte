@@ -4,12 +4,25 @@ import { audit } from "../mcp";
 import { webScope } from "../policy";
 import type { Env } from "../shared";
 import { syncNotice } from "../sync/health";
-import { callback, cookie, cookieValue, login, loginCookie, session, sessionCookie, webConfig } from "./auth";
+import { callback, cookie, cookieValue, isSameOrigin, login, loginCookie, safeNext, session, sessionCookie, webConfig } from "./auth";
 import { renderNote, useCsv } from "./csv";
+import { personalHandle, personalPath } from "../personal";
+import { escape, guideLink, message, page, personalLink, printPath, printScript, redirect, response, themeCookie,
+  validTheme, type Theme } from "./layout";
+import { guide, guidePath, guideScript } from "./guide";
+import { onboarding, personalWorkspace, readForm } from "./personal";
 import { css } from "./style";
 
 const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
+markdown.core.ruler.after("block", "table_alignment", state => {
+  for (const token of state.tokens) {
+    if (token.type !== "th_open" && token.type !== "td_open") continue;
+    const style = token.attrGet("style");
+    const align = typeof style === "string" ? /^text-align:(left|center|right)$/.exec(style)?.[1] : undefined;
+    if (align) token.attrs = [["class", "align-" + align]];
+  }
+});
 useCsv(markdown);
 markdown.validateLink = href => {
   try {
@@ -19,69 +32,6 @@ markdown.validateLink = href => {
     return false;
   }
 };
-
-const escape = markdown.utils.escapeHtml;
-const printPath = "/assets/print.js";
-const printScript = `document.getElementById("print").addEventListener("click", () => window.print());`;
-const security = {
-  "Content-Security-Policy": "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "X-Frame-Options": "DENY",
-  "Cache-Control": "private, no-store",
-};
-
-function response(body: string | null, status: number, headers: HeadersInit = {}, printable = false) {
-  const result = new Headers(headers);
-  for (const [name, value] of Object.entries(security)) result.set(name, value);
-  if (printable) {
-    result.set("Content-Security-Policy", security["Content-Security-Policy"] + "; script-src 'self'");
-  }
-  return new Response(body, { status, headers: result });
-}
-
-function redirect(location: string, cookies: string[] = []) {
-  const headers = new Headers({ Location: location });
-  for (const value of cookies) headers.append("Set-Cookie", value);
-  return response(null, 302, headers);
-}
-
-const themes = { light: "明るい", dark: "暗い", hc: "コントラスト強" };
-const themeCookie = "karte_theme";
-type Theme = keyof typeof themes;
-
-function validTheme(value: string | null | undefined): Theme {
-  return value === "dark" || value === "hc" ? value : "light";
-}
-
-function hidden(name: string, value: string) {
-  return `<input type="hidden" name="${name}" value="${escape(value)}">`;
-}
-
-function page(title: string, body: string, theme: Theme, status = 200, location?: URL, headers = new Headers(), printable = false) {
-  const controls = location ? `<div class="controls">
-<form action="${escape(location.pathname)}" method="get">
-${["id", "q"].map(key => {
-  const value = location.searchParams.get(key);
-  return value === null ? "" : hidden(key, value);
-}).join("")}
-<label for="theme">配色</label><select id="theme" name="theme">
-${Object.entries(themes).map(([value, label]) =>
-  `<option value="${value}"${value === theme ? " selected" : ""}>${label}</option>`).join("")}
-</select><button class="secondary">適用</button></form>
-<form action="/auth/logout" method="post"><button class="secondary">ログアウト</button></form>
-</div>` : "";
-  headers.set("Content-Type", "text/html; charset=utf-8");
-  return response(`<!doctype html>
-<html lang="ja" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title><link rel="stylesheet" href="/assets/app.css">${printable ? `<script src="${printPath}" defer></script>` : ""}</head>
-<body><header class="topbar"><nav aria-label="上のメニュー"><a class="brand" href="/">Karte</a>${controls}</nav></header>
-${body}</body></html>`, status, headers, printable);
-}
-
-function message(title: string, body: string, theme: Theme, status: number, headers?: Headers) {
-  return page(title, `<main class="message">${body}</main>`, theme, status, undefined, headers);
-}
 
 const sensitivityLabels = new Map([
   ["internal", "内部向け"], ["public", "公開"], ["confidential", "機密"], ["restricted", "閲覧制限あり"],
@@ -111,7 +61,7 @@ function documentHref(id: string) {
   return id === "." || id === ".." ? "/doc/?id=" + id : "/doc/" + encodeURIComponent(id);
 }
 
-async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
+async function workspace(env: Env, actor: string, url: URL, theme: Theme, handle?: string) {
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 500);
   const { status, results } = await listDocuments(env.DB, webScope("search"), query);
   if (query) await audit(env.AUDIT, actor, "search", status, results.length, null);
@@ -162,7 +112,7 @@ async function workspace(env: Env, actor: string, url: URL, theme: Theme) {
 <div class="list">${list}</div></aside>
 <main class="preview"><div class="paper"><h1>${escape(title)}</h1>
 ${printable ? '<button id="print" class="secondary" type="button">印刷</button>' : ""}${preview}</div></main>
-</div>`, theme, code, url, undefined, printable);
+</div>`, theme, code, url, undefined, printable ? printPath : undefined, guideLink + personalLink(handle));
 }
 
 export async function web(request: Request, env: Env, url: URL) {
@@ -170,41 +120,67 @@ export async function web(request: Request, env: Env, url: URL) {
   if (!config) return response("404", 404);
   const path = url.pathname;
   const theme = validTheme(cookieValue(request, themeCookie));
+  const post = request.method === "POST";
+  const personal = path.startsWith("/@");
+  if (post && !isSameOrigin(request, url.origin)) return response(null, 403);
+  if (path === "/theme") {
+    if (!post) return response(null, 405, { Allow: "POST" });
+    const form = await readForm(request, 24576);
+    if (!form) return response(null, 400);
+    const target = safeNext(form.get("next"), 8192) ?? "/";
+    return redirect(target, [cookie(themeCookie, validTheme(form.get("theme")), 365 * 24 * 60 * 60)], 303);
+  }
   if (path === "/auth/logout") {
-    if (request.method !== "POST") return response(null, 405, { Allow: "POST" });
-    const origin = request.headers.get("Origin");
-    const sameOrigin = origin === url.origin ||
-      ((!origin || origin === "null") && request.headers.get("Sec-Fetch-Site") === "same-origin");
-    if (!sameOrigin) return response(null, 403);
+    if (!post) return response(null, 405, { Allow: "POST" });
     const headers = new Headers();
     headers.append("Set-Cookie", cookie(sessionCookie));
     headers.append("Set-Cookie", cookie(loginCookie));
     return message("ログアウト | Karte", '<h1>ログアウトしました．</h1><p><a href="/auth/login">ログイン</a></p>', theme, 200, headers);
   }
-  if (request.method !== "GET") return response(null, 405, { Allow: "GET" });
+  const allowPost = path === "/onboarding" || personal;
+  if (request.method !== "GET" && !(post && allowPost)) {
+    return response(null, 405, { Allow: allowPost ? "GET, POST" : "GET" });
+  }
   if (path === "/assets/app.css") return response(css, 200, { "Content-Type": "text/css; charset=utf-8" });
-  if (path === printPath) return response(printScript, 200, { "Content-Type": "text/javascript; charset=utf-8" });
+  if (path === printPath || path === guidePath) {
+    return response(path === printPath ? printScript : guideScript, 200, { "Content-Type": "text/javascript; charset=utf-8" });
+  }
   try {
     if (path === "/auth/login") {
-      const start = await login(config);
+      const start = await login(config, undefined, url.searchParams.get("next"));
       return redirect(start.location, [start.cookie]);
     }
     if (path === "/auth/callback") {
       const signed = await callback(request, url, config).catch(() => undefined);
-      if (signed) return redirect("/", [signed, cookie(loginCookie)]);
+      if (signed) {
+        const target = signed.next ?? (signed.shared ? "/" : personalPath(await personalHandle(env.DB, signed.email)));
+        return redirect(target, [signed.cookie, cookie(loginCookie)]);
+      }
       return message("ログインできません | Karte", '<h1>ログインできませんでした．</h1><p><a href="/auth/login">もう一度試す</a></p>',
         theme, 403, new Headers({ "Set-Cookie": cookie(loginCookie) }));
     }
-    if (path !== "/" && !path.startsWith("/doc/")) return response("404", 404);
-    const email = await session(request, config);
-    if (!email) return redirect("/auth/login");
-    if (url.searchParams.has("theme")) {
-      const selected = validTheme(url.searchParams.get("theme"));
-      url.searchParams.delete("theme");
-      // Set the preference and return to the current document or search.
-      return redirect(path + url.search, [cookie(themeCookie, selected, 365 * 24 * 60 * 60)]);
+
+    const sharedPage = path === "/" || path.startsWith("/doc/");
+    const personalPage = allowPost || path === "/register";
+    const guidePage = path === "/guide" || path === "/connect";
+    if (!sharedPage && !personalPage && !guidePage) return response("404", 404);
+
+    const user = await session(request, config);
+    if (!user && personalPage) return redirect("/auth/login?next=" + encodeURIComponent(path + url.search));
+    if (!user && sharedPage && path !== "/") return redirect("/auth/login");
+    if (path === "/register") return redirect("/onboarding");
+
+    const handle = user && await personalHandle(env.DB, user.email);
+    if (user && !user.shared && sharedPage) return redirect(personalPath(handle));
+    const match = personal ? /^\/@([^/]+)(?:\/(.*))?$/.exec(path) : null;
+    if (personal && (!handle || match?.[1] !== handle)) return response("404", 404);
+    if (guidePage || !user) return guide(url, theme, user, handle);
+    const navigation = guideLink + (user.shared ? '<a href="/">共有 Karte</a>' : "");
+    if (path === "/onboarding") return await onboarding(request, env.DB, url, user.email, handle, theme, navigation);
+    if (match && handle) {
+      return await personalWorkspace(request, env.DB, url, handle, match[2] ?? "", theme, navigation, body => markdown.render(body));
     }
-    return await workspace(env, "web:" + email, url, theme);
+    return await workspace(env, "web:" + user.email, url, theme, handle);
   } catch {
     return message("表示できません | Karte", "<h1>画面を表示できませんでした．</h1>", theme, 500);
   }

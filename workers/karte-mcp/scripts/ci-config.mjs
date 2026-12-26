@@ -54,6 +54,7 @@ function generateConfig() {
     generated.vars.DRIVE_AUTH = driveAuth;
   }
   generated.vars.WEB_HOST = domain ?? "";
+  generated.vars.PERSONAL_ALLOWED_EMAILS = allowedList("KARTE_PERSONAL_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_EMAILS = allowedList("KARTE_WEB_ALLOWED_EMAILS", validEmail);
   generated.vars.WEB_ALLOWED_DOMAINS = allowedList("KARTE_WEB_ALLOWED_DOMAINS", validHostname);
   const oauth = process.env.KARTE_MCP_OAUTH || "off";
