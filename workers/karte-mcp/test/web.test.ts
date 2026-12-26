@@ -320,6 +320,7 @@ const oauthRoutes = [
 const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 const callbackUri = "https://chatgpt.com/connector/oauth/synthetic-id";
 const claudeUri = "https://claude.ai/api/mcp/auth_callback";
+const grokUri = "http://localhost:8787/callback";
 const geminiUri = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-synthetic";
 const verifier = "a".repeat(43);
 const clientState = "synthetic+state";
@@ -339,7 +340,7 @@ async function authParams(uri = redirectUri, redirects?: string[]) {
   const registered = await registerClient(redirects);
   expect(registered.status).toBe(201);
   const { client_id, client_name } = await registered.json<{ client_id: string; client_name: string }>();
-  expect(client_name).toBe(uri === claudeUri ? "Claude" : "Synthetic client");
+  expect(client_name).toBe(uri === claudeUri ? "Claude" : uri === grokUri ? "Grok Bot" : "Synthetic client");
   const challenge = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(verifier))));
   return {
     client_id, redirect_uri: uri, response_type: "code", resource, state: clientState,
@@ -360,8 +361,10 @@ async function confirmation(params: Record<string, string>, config = oauthEnv) {
   expect(response.headers.getSetCookie()[0]).toContain("Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
   const html = await response.text();
-  const clientName = params.redirect_uri === geminiUri ? "Gemini" : params.redirect_uri === claudeUri ? "Claude" :
-    new URL(params.redirect_uri).host === "chatgpt.com" ? "ChatGPT" : new URL(params.redirect_uri).host;
+  const uri = params.redirect_uri;
+  const redirectHost = new URL(uri).host;
+  const clientName = uri === geminiUri ? "Gemini" : uri === claudeUri ? "Claude" : uri === grokUri ? "Grok Bot" :
+    redirectHost === "chatgpt.com" ? "ChatGPT" : redirectHost;
   if (params.resource?.startsWith(origin + "/@")) {
     const handle = new URL(params.resource).pathname.split("/")[1];
     expect(html).toContain(`${clientName} に，自分の Karte（${handle}）のノートを読んだり書いたりすることを許可します`);
@@ -372,7 +375,8 @@ async function confirmation(params: Record<string, string>, config = oauthEnv) {
       ? "このGoogleアカウントに割り当てられたメンバーとして日報・メモを書く"
       : "読み取りを許可します");
   }
-  if (params.redirect_uri === claudeUri) expect(html).toContain("ログイン後は claude.ai に戻ります");
+  if (uri === claudeUri) expect(html).toContain("ログイン後は claude.ai に戻ります．");
+  if (uri === grokUri) expect(html).toContain("ログイン後は localhost:8787 に戻ります．");
   expect(html).toContain(`method="post" action="${startPath}"`);
   const confirm = /name="confirm" value="([\w-]{43})"/.exec(html)?.[1];
   expect(confirm).toBeTruthy();
@@ -543,24 +547,40 @@ test("limits registration and validates the registered redirect before authoriza
   await startOAuth(params);
 });
 
-test("connects Claude through dynamic registration and issues a token", async () => {
-  const params = await authParams(claudeUri, [claudeUri]);
+test("rejects Grok Bot redirect variants and mixed clients at registration", async () => {
+  for (const redirects of [
+    [grokUri + "?foo=bar"], [grokUri + "/"], [grokUri + "#x"], ["http://localhost:8787/other"],
+    ["http://localhost:8788/callback"], ["http://127.0.0.1:8787/callback"], ["https://localhost:8787/callback"],
+    ["http://localhost/callback"], [grokUri + "\n"], ["http://LOCALHOST:8787/callback"],
+    [grokUri, redirectUri], [claudeUri, grokUri],
+  ]) {
+    const response = await registerClient(redirects);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_redirect_uri" });
+  }
+});
+
+test.each([claudeUri, grokUri])("connects %s to shared MCP through dynamic registration", async uri => {
+  const params = await authParams(uri, [uri]);
   const rejected = await authorize({ ...params, redirect_uri: redirectUri });
   expect(rejected.status).toBe(400);
   expect(rejected.headers.get("Location")).toBeNull();
 
   const target = await finishOAuth(await startOAuth(params));
-  expect(target.origin + target.pathname).toBe(claudeUri);
+  expect(target.origin + target.pathname).toBe(uri);
   const code = target.searchParams.get("code");
   expect(code).toBeTruthy();
   const response = await exchange({
     grant_type: "authorization_code", code: code!, client_id: params.client_id,
-    redirect_uri: claudeUri, code_verifier: verifier,
+    redirect_uri: uri, code_verifier: verifier,
   });
   expect(response.status).toBe(200);
   const issued = await response.json<{ access_token: string; scope: string }>();
   expect(issued.scope).toBe("karte.read");
-  expect((await oauthMcp(issued.access_token)).status).toBe(200);
+  const mcp = await oauthMcp(issued.access_token);
+  expect(mcp.status).toBe(200);
+  const listed = await mcp.json<{ result: { tools: { name: string }[] } }>();
+  expect(listed.result.tools.map(tool => tool.name).sort()).toEqual(["karte_history", "karte_read", "karte_search"]);
 });
 
 test.each([
@@ -1009,7 +1029,7 @@ test("discovers personal OAuth without looking up whether a handle exists", asyn
   expect((await personalRequest("invalid", disabled)).headers.get("WWW-Authenticate")).toBe("Bearer");
 });
 
-test.each([redirectUri, claudeUri])("connects %s to personal notes with Google", async uri => {
+test.each([redirectUri, claudeUri, grokUri])("connects %s to personal notes with Google", async uri => {
   await addHandle("my-notes");
   await addHandle("someone", "someone@example.test");
   await db.DB.prepare(`INSERT INTO personal_docs VALUES
@@ -1023,6 +1043,7 @@ test.each([redirectUri, claudeUri])("connects %s to personal notes with Google",
   expect(inactive.status).toBe(403);
   expect(inactive.headers.get("Location")).toBeNull();
   const target = await finishOAuth(flow, { hd: undefined }, openSignup, uri === claudeUri ? resource : undefined);
+  expect(target.origin + target.pathname).toBe(uri);
   const code = target.searchParams.get("code");
   expect(code).toBeTruthy();
   const grant = {
@@ -1120,7 +1141,7 @@ test("requires personal workspace ownership, permission and a verified Google em
 test("rejects personal OAuth redirects outside the configured client patterns", async () => {
   await addHandle("my-notes");
   const params = { ...await authParams(), resource: personalResource };
-  for (const uri of ["https://client.example.test/mcp/callback", redirectUri + "\n", claudeUri + "\n"]) {
+  for (const uri of ["https://client.example.test/mcp/callback", redirectUri + "\n", claudeUri + "\n", grokUri + "\n"]) {
     expect((await registerClient([uri])).status).toBe(400);
     await db.DB.prepare("UPDATE oauth_clients SET redirect_uris = ? WHERE client_id = ?")
       .bind(JSON.stringify([uri]), params.client_id).run();
