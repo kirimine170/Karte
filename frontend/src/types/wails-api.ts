@@ -35,6 +35,24 @@ export interface GoogleFolderTarget {
     error?: string;
 }
 
+export interface PersonalStatus {
+    base: string;
+    handle?: string;
+    connected: boolean;
+    keySaved: boolean;
+    persistent: boolean;
+    error?: string;
+    last?: {
+        at: string;
+        pulled: number;
+        pushed: number;
+        localDeleted: number;
+        remoteDeleted: number;
+        conflicts: string[] | null;
+        error?: string;
+    };
+}
+
 export interface GoogleSyncTarget {
     hash: string;
     name: string;
@@ -388,6 +406,12 @@ export interface WailsAppAPI {
     SetGoogleFolderEnabled(name: string, enabled: boolean): Promise<void>;
     RemoveGoogleFolder(name: string): Promise<void>;
     SyncGoogleFolder(name: string): Promise<void>;
+    PersonalStatus(): Promise<PersonalStatus>;
+    TestPersonal(base: string, id: string, key: string): Promise<void>;
+    SavePersonal(base: string, id: string, key: string): Promise<PersonalStatus>;
+    DisconnectPersonal(): Promise<PersonalStatus>;
+    SyncPersonal(): Promise<PersonalStatus>;
+    OpenPersonalFolder(): Promise<void>;
     ImportDecisionSummary(sourceURL: string): Promise<DecisionImportResult | null>;
     WithdrawDecision(decisionID: string): Promise<void>;
     ListInbox(): Promise<InboxItem[]>;

@@ -180,6 +180,15 @@ export function createBrowserApi() {
             return false;
         },
 
+        async PersonalStatus() {
+            return { base: 'https://karte.hacksick.com', connected: false, keySaved: false, persistent: true };
+        },
+        async TestPersonal() {
+            throw new Error('Karte Personal への接続はデスクトップアプリで使えます．');
+        },
+        async SavePersonal() {
+            return this.TestPersonal();
+        },
         async GoogleAccountStatus() {
             return { connected: false, configured: false, clientSaved: false, clientStorage: false, showGuide: false };
         },

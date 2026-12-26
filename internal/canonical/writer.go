@@ -29,6 +29,11 @@ func WithWriter(dir string, fn func(*Writer) error) error {
 		return err
 	}
 	defer root.Close()
+	return WithRootWriter(root, fn)
+}
+
+// WithRootWriter locks an already opened workspace without taking ownership of its root.
+func WithRootWriter(root *os.Root, fn func(*Writer) error) error {
 	w := &Writer{root: root}
 	if err := w.MkdirAll(".mdsys", 0700); err != nil {
 		return err

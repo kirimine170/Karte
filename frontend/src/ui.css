@@ -323,12 +323,14 @@
   }
 
   .google-login,
+  .personal-sync,
   .more-controls {
     position: relative;
     flex-shrink: 0;
   }
 
   .google-login-panel,
+  .personal-panel,
   .more-panel {
     position: absolute;
     z-index: 20;
@@ -423,6 +425,37 @@
 
   .google-login-panel [hidden] {
     display: none;
+  }
+
+  .personal-panel {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .personal-panel form,
+  .personal-panel label {
+    display: grid;
+    gap: 6px;
+  }
+
+  .personal-panel input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 4px 6px;
+  }
+
+  .personal-panel p {
+    margin: 8px 0;
+  }
+
+  .personal-panel p:empty {
+    display: none;
+  }
+
+  .personal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .logo {

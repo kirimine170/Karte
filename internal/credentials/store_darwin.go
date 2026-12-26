@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package googlesync
+package credentials
 
 /*
 #cgo LDFLAGS: -framework Security -framework CoreFoundation
@@ -14,17 +14,17 @@ import (
 	"unsafe"
 )
 
-const credentialStorageAvailable = true
+const Available = true
 
 const keychainAccount = "Karte"
 
-func (s osCredentialStore) load() ([]byte, error) {
-	service, account := C.CString(s.key), C.CString(keychainAccount)
+func (s Store) Load() ([]byte, error) {
+	service, account := C.CString(s.Target), C.CString(keychainAccount)
 	defer C.free(unsafe.Pointer(service))
 	defer C.free(unsafe.Pointer(account))
 	var size C.UInt32
 	var data unsafe.Pointer
-	status := C.SecKeychainFindGenericPassword(0, C.UInt32(len(s.key)), service,
+	status := C.SecKeychainFindGenericPassword(0, C.UInt32(len(s.Target)), service,
 		C.UInt32(len(keychainAccount)), account, &size, &data, nil)
 	if err := keychainError(status); err != nil {
 		return nil, err
@@ -36,13 +36,13 @@ func (s osCredentialStore) load() ([]byte, error) {
 	return C.GoBytes(data, C.int(size)), nil
 }
 
-func (s osCredentialStore) save(data []byte) error {
-	service, account := C.CString(s.key), C.CString(keychainAccount)
+func (s Store) Save(data []byte) error {
+	service, account := C.CString(s.Target), C.CString(keychainAccount)
 	defer C.free(unsafe.Pointer(service))
 	defer C.free(unsafe.Pointer(account))
 	payload := C.CBytes(data)
 	defer C.free(payload)
-	status := C.SecKeychainAddGenericPassword(0, C.UInt32(len(s.key)), service,
+	status := C.SecKeychainAddGenericPassword(0, C.UInt32(len(s.Target)), service,
 		C.UInt32(len(keychainAccount)), account, C.UInt32(len(data)), payload, nil)
 	if status != C.errSecDuplicateItem {
 		return keychainError(status)
@@ -55,7 +55,7 @@ func (s osCredentialStore) save(data []byte) error {
 	return keychainError(C.SecKeychainItemModifyAttributesAndData(item, nil, C.UInt32(len(data)), payload))
 }
 
-func (s osCredentialStore) remove() error {
+func (s Store) Remove() error {
 	item, err := s.findItem()
 	if err != nil {
 		return err
@@ -64,13 +64,13 @@ func (s osCredentialStore) remove() error {
 	return keychainError(C.SecKeychainItemDelete(item))
 }
 
-func (s osCredentialStore) findItem() (C.SecKeychainItemRef, error) {
-	service, account := C.CString(s.key), C.CString(keychainAccount)
+func (s Store) findItem() (C.SecKeychainItemRef, error) {
+	service, account := C.CString(s.Target), C.CString(keychainAccount)
 	defer C.free(unsafe.Pointer(service))
 	defer C.free(unsafe.Pointer(account))
 	// Request the item reference without reading its password data.
 	var item C.SecKeychainItemRef
-	status := C.SecKeychainFindGenericPassword(0, C.UInt32(len(s.key)), service,
+	status := C.SecKeychainFindGenericPassword(0, C.UInt32(len(s.Target)), service,
 		C.UInt32(len(keychainAccount)), account, nil, nil, &item)
 	return item, keychainError(status)
 }
@@ -80,9 +80,9 @@ func keychainError(status C.OSStatus) error {
 	case C.errSecSuccess:
 		return nil
 	case C.errSecItemNotFound:
-		return errMissingCredential
+		return ErrMissing
 	case C.errSecUserCanceled, C.errSecAuthFailed:
-		return fmt.Errorf("%w (%d)", ErrKeychainDenied, int(status))
+		return fmt.Errorf("%w (%d)", ErrDenied, int(status))
 	default:
 		return fmt.Errorf("Keychain credential error (%d)", int(status))
 	}
