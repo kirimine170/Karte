@@ -138,6 +138,16 @@ export function formError(id: string, error?: string) {
   return error ? `<p role="alert" id="${id}">${escape(error)}</p>` : "";
 }
 
-export function invalidField(id: string, invalid?: boolean) {
-  return invalid ? ` aria-describedby="${id}" aria-invalid="true"` : "";
+export function invalidField(id: string, invalid?: boolean, hint?: string) {
+  const description = [hint, invalid ? id : undefined].filter(Boolean).join(" ");
+  return (description ? ` aria-describedby="${description}"` : "") + (invalid ? ' aria-invalid="true"' : "");
+}
+
+const tokyoFormat = new Intl.DateTimeFormat("ja-JP", {
+  dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Tokyo",
+});
+
+export function tokyoTime(value: string) {
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? `<time datetime="${escape(value)}">${tokyoFormat.format(date)}</time>` : "日時不明";
 }

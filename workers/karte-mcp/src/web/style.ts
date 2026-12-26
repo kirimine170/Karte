@@ -77,7 +77,10 @@ input, select, textarea {
 }
 .sidebar label { display: block; margin-bottom: .35rem; }
 .search input { flex: 1; width: 100%; min-width: 0; }
-.sidebar h2 { margin: 1.25rem 0 .5rem; font-size: .95rem; color: var(--ink); }
+.search-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; }
+.sidebar .search-summary { margin: 1.25rem 0 .5rem; font-size: .95rem; }
+.sidebar h2 { margin: 0; font-size: inherit; }
+.search-limit { margin: 0 0 .5rem; color: var(--muted); font-size: .9rem; }
 .list { min-height: 0; overflow: auto; overflow-wrap: anywhere; }
 .documents { list-style: none; margin: 0; padding: 3px; }
 .documents li + li { margin-top: .25rem; }
@@ -91,6 +94,7 @@ input, select, textarea {
 .doc-title, .doc-path { display: block; }
 .doc-title { font-weight: 700; }
 .doc-path { color: var(--muted); font: .85rem var(--font-mono); }
+.doc-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .65rem; color: var(--muted); font-size: .85rem; }
 .preview { padding: clamp(1rem, 3vw, 2.5rem); min-width: 0; overflow-wrap: anywhere; }
 .paper, .message {
   background: var(--panel); border: 1px solid var(--line);
@@ -111,12 +115,14 @@ input, select, textarea {
 .admin th, .admin td { border-bottom: 1px solid var(--line); padding: .55rem .75rem; white-space: nowrap; }
 .keys { list-style: none; padding: 0; }
 .keys li { padding: .75rem 0; border-top: 1px solid var(--line); }
-.keys form { margin-top: .5rem; }
+.keys .button { margin-top: .5rem; }
+.issue-options { margin: 1.25rem 0; }
+.issue-options summary { cursor: pointer; color: var(--accent); }
 .guide h2 { margin-top: 0; }
 .guide h3 { margin: 1.75rem 0 .75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .guide h4 { margin: 1.5rem 0 .4rem; font-size: 1.1rem; }
 .guide h4 + p, .guide-hint { margin-top: 0; }
-.guide-hint, .guide [role="status"] { color: var(--muted); font-size: .95rem; }
+.guide-hint, .guide .copy [role="status"] { color: var(--muted); font-size: .95rem; }
 .guide textarea { flex: 1; min-width: 0; field-sizing: content; resize: vertical; }
 .guide .search { align-items: start; }
 .key-copy button { white-space: normal; text-align: start; }
@@ -158,6 +164,7 @@ p[role="alert"] { margin: .5rem 0; color: var(--danger); background: var(--dange
 .save-notice { margin: 0 0 1rem; color: var(--ink); background: var(--accent-glow); border-color: var(--accent); }
 .editor { display: grid; gap: .5rem; }
 .editor textarea { width: 100%; resize: vertical; }
+.editor-hint { margin: 0; color: var(--muted); font-size: .9rem; }
 .message { width: min(100% - 2rem, 42rem); margin: 2rem auto; overflow-wrap: anywhere; }
 h1, article :is(h2, h3, h4, h5, h6) { color: var(--ink); line-height: 1.35; }
 h1 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 3vw, 2rem); }
@@ -185,7 +192,7 @@ th { background: var(--bg); }
   .preview { overflow: auto; }
 }
 @media screen and (max-width: 700px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: .85rem 1rem; }
   .list { max-height: 12rem; }
   .message { margin: 1rem auto; }

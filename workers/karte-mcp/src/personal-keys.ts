@@ -21,6 +21,11 @@ export async function activeKeys(db: D1Database, handle: string) {
   return results;
 }
 
+export function findKey(db: D1Database, handle: string, id: string) {
+  return db.prepare("SELECT label, token_prefix, revoked_at FROM personal_mcp_tokens WHERE owner_handle = ? AND id = ?")
+    .bind(handle, id).first<{ label: string; token_prefix: string; revoked_at: string | null }>();
+}
+
 export function revokeKey(db: D1Database, handle: string, id: string) {
   return db.prepare("UPDATE personal_mcp_tokens SET revoked_at = ? WHERE owner_handle = ? AND id = ? AND revoked_at IS NULL")
     .bind(now(), handle, id).run();

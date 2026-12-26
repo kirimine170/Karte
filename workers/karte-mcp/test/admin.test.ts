@@ -124,6 +124,7 @@ test("shows only counts and metadata to the owner and filters literal search ter
     expect(html).toContain(value);
   }
   expect(html.indexOf('scope="row">@second')).toBeLessThan(html.indexOf('scope="row">@owner'));
+  expect(html).not.toContain("検索をクリア");
   for (const secret of ["PrivateTitle", "PrivateBody", "PrivateHash", "PrivatePrefix", "PrivateSyncError"]) {
     expect(html).not.toContain(secret);
   }
@@ -144,7 +145,8 @@ test("shows only counts and metadata to the owner and filters literal search ter
 
   for (const q of ["%", "_", "!", "SECOND", "a%_!@"]) {
     const filtered = await (await browse(cookie, "/admin?" + new URLSearchParams({ q }))).text();
-    expect(filtered).toContain("1 件");
+    expect(filtered).toContain("検索結果 1 件");
+    expect(filtered).toContain('href="/admin">検索をクリア</a>');
     expect(filtered).toContain("@second");
     expect(filtered).not.toContain('scope="row">@ordinary');
     expect(filtered).not.toContain('scope="row">@owner');
@@ -154,7 +156,7 @@ test("shows only counts and metadata to the owner and filters literal search ter
   const empty = await (await browse(cookie, "/admin?" + new URLSearchParams({ q: payload }))).text();
   expect(empty).toContain("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;");
   expect(empty).not.toContain(payload);
-  expect(empty).toContain("0 件");
+  expect(empty).toContain("検索結果 0 件");
   expect(empty).toContain("該当するユーザーはいません．");
 });
 

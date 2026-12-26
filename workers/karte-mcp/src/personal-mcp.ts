@@ -62,7 +62,7 @@ async function runTool(db: D1Database, handle: string, name: ToolName, args: unk
   if (name === "karte_search") {
     const query = input.query === undefined ? "" : input.query;
     if (typeof query !== "string" || query.length > queryLimit) return invalid;
-    const results = await personalList(db, handle, query.trim());
+    const results = (await personalList(db, handle, query.trim())).map(({ doc_id, title }) => ({ doc_id, title }));
     return { payload: { status: "ok", results }, count: results.length, code: null };
   }
 

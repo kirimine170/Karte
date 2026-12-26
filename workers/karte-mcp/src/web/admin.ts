@@ -70,7 +70,7 @@ export async function admin(env: Env, context: PageContext) {
 <section class="paper" aria-labelledby="members-title"><h2 id="members-title">登録済みユーザー</h2>
 <form action="/admin" method="get" role="search"><label for="q">個人 ID またはメールアドレス</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="${queryLimit}" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
-<p>${members.results.length} 件</p>
+<p class="search-summary">${query ? "検索結果 " : ""}${members.results.length} 件${query ? ' <a href="/admin">検索をクリア</a>' : ""}</p>
 ${rows ? `<div class="table-scroll" tabindex="0" role="region" aria-label="登録済みユーザーの一覧"><table>
 <thead><tr><th scope="col">個人 ID</th><th scope="col">メールアドレス</th><th scope="col">登録日時（JST）</th>
 <th scope="col">個人ノート</th><th scope="col">有効なキー</th><th scope="col">キーの最終利用（JST）</th></tr></thead>

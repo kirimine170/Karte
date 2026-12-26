@@ -1,5 +1,5 @@
 import MarkdownIt from "markdown-it";
-import { listDocuments, read } from "../documents";
+import { listDocuments, read, webRecentLimit, webSearchLimit } from "../documents";
 import { audit } from "../mcp";
 import { webScope } from "../policy";
 import type { Env } from "../shared";
@@ -11,11 +11,13 @@ import { personalHandle, personalPath } from "../personal";
 import { escape, guidePath, message, missingPage, page, printPath, printScript, redirect, response, themeAge, themeChoice,
   themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
-import { onboarding, personalWorkspace, readForm } from "./personal";
-import { personalConnect } from "./personal-connect";
+import { onboarding, onboardingPath, onboardingScript, personalWorkspace, readForm } from "./personal";
+import { personalConnect, revokeConfirmation } from "./personal-connect";
 import { css } from "./style";
 
-const scripts = new Map([[printPath, printScript], [guidePath, guideScript], [themePath, themeScript]]);
+const scripts = new Map([
+  [printPath, printScript], [guidePath, guideScript], [themePath, themeScript], [onboardingPath, onboardingScript],
+]);
 const personalRoute = /^\/@([^/]+)(?:\/(.*))?$/;
 const markdown = new MarkdownIt({ html: false });
 markdown.disable("image");
@@ -73,7 +75,7 @@ async function workspace(env: Env, actor: string, context: PageContext) {
 
   let id: string | undefined;
   let title = "プレビュー";
-  let preview = "<p>左の一覧から文書を選ぶか，検索してください．</p>";
+  let preview = "<p>一覧から文書を選ぶか，検索してください．</p>";
   let printable = false;
   if (url.pathname !== "/") {
     const dot = url.searchParams.get("id");
@@ -101,14 +103,19 @@ async function workspace(env: Env, actor: string, context: PageContext) {
     return `<li><a href="${escape(href.pathname + href.search)}"${doc.doc_id === id ? ' aria-current="page"' : ""}>
 <span class="doc-title">${escape(doc.title)}</span><span class="doc-path">${escape(doc.path)}</span></a></li>`;
   }).join("");
-  const list = items ? `<ul class="documents">${items}</ul>` : "<p>文書が見つかりませんでした．</p>";
+  const empty = query ? `「${escape(query)}」に一致する文書はありません．` : "まだ文書はありません．";
+  const list = items ? `<ul class="documents">${items}</ul>` : `<p>${empty}</p>`;
+  const limit = query ? webSearchLimit : webRecentLimit;
+  const capped = results.length === limit ? `<p class="search-limit">上位 ${limit} 件を表示しています．</p>` : "";
   const notice = await syncNotice(env.DB).catch(() => undefined);
   const banner = notice ? `<p class="sync-notice" role="status">${escape(notice.message)}</p>` : "";
   return page(`${title} | Karte`, `${banner}<div class="workspace">
 <aside class="sidebar" aria-labelledby="list-title">
 <form action="/" method="get" role="search"><label for="q">検索する言葉</label>
 <div class="search"><input id="q" name="q" type="search" maxlength="500" value="${escape(query)}"><button class="button secondary">検索</button></div></form>
-<h2 id="list-title">${query ? "検索結果" : "最近の文書"}</h2>
+<div class="search-summary"><h2 id="list-title">${query ? `検索結果 ${results.length} 件` : "最近の文書"}</h2>
+${query ? '<a href="/">検索をクリア</a>' : ""}</div>
+${capped}
 <div class="list">${list}</div></aside>
 <main class="preview"><div class="paper"><h1>${escape(title)}</h1>
 ${printable ? '<button id="print" class="button secondary" type="button">印刷</button>' : ""}${preview}</div></main>
@@ -257,6 +264,8 @@ export async function web(request: Request, env: Env, url: URL) {
     if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);
     if (match && handle) {
       if (match[2] === "connect") return await personalConnect(request, env.DB, handle, user, context);
+      const revoke = !post && /^connect\/revoke\/([^/]+)$/.exec(match[2] ?? "");
+      if (revoke) return await revokeConfirmation(env.DB, handle, revoke[1], context);
       return await personalWorkspace(request, env.DB, handle, match[2] ?? "", context, body => markdown.render(body));
     }
     return await workspace(env, "web:" + user.email, context);

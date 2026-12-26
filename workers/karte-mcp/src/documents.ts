@@ -103,6 +103,8 @@ function ranking(scope: Scope, query: string, sender?: string, includeSuperseded
 
 type ListRow = Pick<Row, "doc_id" | "title" | "path" | "project" | "kind" | "sensitivity" | "updated_at">;
 const listFields = "d.doc_id, d.title, d.path, d.project, d.kind, d.sensitivity, d.updated_at";
+export const webSearchLimit = 20;
+export const webRecentLimit = 50;
 
 export async function listDocuments(db: D1Database, scope: Scope | undefined, query: string) {
   if (!scope) return { status: "denied", results: [] };
@@ -112,7 +114,7 @@ export async function listDocuments(db: D1Database, scope: Scope | undefined, qu
     const { ranked, params } = ranking(scope, query);
     const { results } = await db.prepare(`${ranked}
       SELECT ${listFields} FROM ranked JOIN docs d USING (drive_file_id)
-      WHERE score > 0 ORDER BY score DESC, d.doc_id LIMIT 20
+      WHERE score > 0 ORDER BY score DESC, d.doc_id LIMIT ${webSearchLimit}
     `).bind(...params).all<ListRow>();
     return { status: "ok", results };
   }
@@ -120,7 +122,7 @@ export async function listDocuments(db: D1Database, scope: Scope | undefined, qu
   const [where, params] = filter(scope);
   const { results } = await db.prepare(`
     SELECT ${listFields} FROM docs d WHERE ${where} AND ${uniqueID}
-    ORDER BY d.updated_at DESC, d.doc_id LIMIT 50
+    ORDER BY d.updated_at DESC, d.doc_id LIMIT ${webRecentLimit}
   `).bind(...params).all<ListRow>();
   return { status: "ok", results };
 }

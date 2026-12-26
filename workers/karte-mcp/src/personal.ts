@@ -8,7 +8,7 @@ signin signup static status support system team teams terms user users web well-
 export function validateHandle(input: string) {
   const trimmed = input.trim();
   const handle = trimmed.toLowerCase();
-  if (handle.length < 3 || handle.length > 32) return { error: "ID は3〜32文字で入力してください．" };
+  if (handle.length < 3 || handle.length > handleLimit) return { error: "ID は3〜32文字で入力してください．" };
   if (!/^[A-Za-z0-9-]+$/.test(trimmed)) return { error: "ID には半角の英字，数字，ハイフンが使えます．" };
   if (handle.startsWith("-") || handle.endsWith("-") || handle.includes("--")) {
     return { error: "ハイフンは先頭や末尾に置いたり，続けたりできません．" };
@@ -35,6 +35,7 @@ export function personalPath(handle?: string) {
   return handle ? "/@" + handle : "/onboarding";
 }
 
+export const handleLimit = 32;
 export const queryLimit = 500;
 export const titleLimit = 200;
 export const bodyLimit = 200000;
@@ -42,10 +43,10 @@ export const bodyLimit = 200000;
 export type PersonalNote = { title: string; body: string };
 
 export async function personalList(db: D1Database, handle: string, query: string) {
-  const { results } = await db.prepare(`SELECT doc_id, title FROM personal_docs WHERE owner_handle = ?1
-    AND (?2 = '' OR instr(title_lower, ?2) > 0 OR instr(body_lower, ?2) > 0)
+  const { results } = await db.prepare(`SELECT doc_id, title, updated_at FROM personal_docs WHERE owner_handle = ?1
+    AND (?2 = '' OR instr(title_lower, ?2) > 0 OR instr(body_lower, ?2) > 0 OR instr(lower(doc_id), ?2) > 0)
     ORDER BY updated_at DESC, doc_id ASC`).bind(handle, query.toLowerCase())
-    .all<{ doc_id: string; title: string }>();
+    .all<{ doc_id: string; title: string; updated_at: string }>();
   return results;
 }
 
