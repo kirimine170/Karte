@@ -1,5 +1,5 @@
 import { useDocStore, useUIStore } from '../stores/index';
-import { fileCaptions, fileTitle } from '../utils/file-label';
+import { fileCaptions, fileTitle, isPersonalNote } from '../utils/file-label';
 import { observeTabAvailability } from '../utils/tab-availability';
 
 const recentKey = 'karte.recentDocs';
@@ -143,7 +143,8 @@ export class Home {
         const { files, currentPath } = useDocStore.getState();
         const byPath = new Map(files.map((file) => [file.path, file]));
         const displayed = this.useSuggestions ? files.slice(0, recentLimit)
-            : this.recent.map((path) => byPath.get(path) ?? { path, title: '' });
+            : this.recent.filter(path => !isPersonalNote(path) || byPath.has(path))
+                .map((path) => byPath.get(path) ?? { path, title: '' });
         const captions = fileCaptions(displayed);
         const list = this.view.querySelector('#homeRecent')!;
         list.replaceChildren(...displayed.map((file) => {
@@ -151,8 +152,8 @@ export class Home {
             const button = document.createElement('button');
             button.type = 'button';
             button.dataset.path = file.path;
-            button.title = file.path;
-            button.setAttribute('aria-description', file.path);
+            button.title = isPersonalNote(file.path) ? `Karte Personal · ${fileTitle(file)}` : file.path;
+            button.setAttribute('aria-description', button.title);
             if (file.path === currentPath) button.setAttribute('aria-current', 'true');
             const title = document.createElement('span');
             title.textContent = fileTitle(file);

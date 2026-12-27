@@ -411,6 +411,7 @@ export interface WailsAppAPI {
     SavePersonal(base: string, id: string, key: string): Promise<PersonalStatus>;
     DisconnectPersonal(): Promise<PersonalStatus>;
     SyncPersonal(): Promise<PersonalStatus>;
+    SavePersonalNote(path: string, previous: string, body: string): Promise<void>;
     OpenPersonalFolder(): Promise<void>;
     ImportDecisionSummary(sourceURL: string): Promise<DecisionImportResult | null>;
     WithdrawDecision(decisionID: string): Promise<void>;

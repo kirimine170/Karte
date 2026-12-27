@@ -1,3 +1,4 @@
+import { saveDocument, saveErrorMessage } from './utils/save-document';
 // メインアプリケーション
 import { Topbar } from './components/topbar';
 import { Home } from './components/home';
@@ -134,11 +135,11 @@ export class App {
         this.components.topbar.init();
         const googleLogin = document.querySelector<HTMLDetailsElement>('#googleLogin');
         if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal, this.runtime!);
-        const personal = document.querySelector<HTMLDetailsElement>('#personalSync');
-        if (personal) bindPersonalSync(personal, this.api);
 
         this.components.sidebar = new Sidebar(this.api);
         this.components.sidebar.init();
+        const personal = document.querySelector<HTMLDetailsElement>('#personalSync');
+        if (personal) bindPersonalSync(personal, this.api, () => this.components.sidebar!.refreshPersonal());
 
         this.components.mainTabs = new MainTabs();
         this.components.mainTabs.init();
@@ -511,13 +512,12 @@ export class App {
         }
 
         try {
-            await this.api.SaveFile(docStore.currentPath, docStore.markdownContent);
-            docStore.clearUnsavedChanges();
-            useUIStore.getState().setStatusMessage('保存しました', 2000);
+            const message = await saveDocument(this.api);
+            useUIStore.getState().setStatusMessage(message, 3000);
             return true;
         } catch (error) {
             console.error('Save failed:', error);
-            useUIStore.getState().setStatusMessage('保存に失敗しました', 3000);
+            useUIStore.getState().setStatusMessage(saveErrorMessage(docStore.currentPath, error), 5000);
             return false;
         }
     }

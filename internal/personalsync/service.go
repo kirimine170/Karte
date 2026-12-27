@@ -40,8 +40,8 @@ func credentialTarget(dir string) string {
 
 func (s *Service) load(dir string) (connection, error) {
 	target := credentialTarget(dir)
-	if !credentials.Available {
-		return s.session[target], nil
+	if conn, ok := s.session[target]; ok || !credentials.Available {
+		return conn, nil
 	}
 	raw, err := (credentials.Store{Target: target}).Load()
 	if errors.Is(err, credentials.ErrMissing) {

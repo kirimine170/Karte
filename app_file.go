@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 
 	"karte/internal/files"
 	gitvcs "karte/internal/git"
+	"karte/internal/personalsync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -57,8 +59,21 @@ func decodeFileLinks(data []byte) ([]files.LinkEdge, error) {
 	return links, nil
 }
 
-// GetFileList returns Markdown and PDF files in the content directory.
+// GetFileList includes the connected Personal account only in the editor.
 func (a *App) GetFileList() []FileItem {
+	result := a.contentFiles()
+	notes, err := a.personal.EditorNotes(a.dataDir)
+	if err != nil {
+		a.logError("Personal note list unavailable")
+		return result
+	}
+	for _, note := range notes {
+		result = append(result, FileItem{Path: note.Path, Title: note.Title, SearchText: note.Body, ModTime: note.ModTime})
+	}
+	return result
+}
+
+func (a *App) contentFiles() []FileItem {
 	items := a.filesService().GetFileList()
 	if items == nil {
 		return nil
@@ -77,6 +92,9 @@ func (a *App) CreateNewFile(filename string) (bool, error) {
 
 // LoadFile loads a Markdown file or returns empty content for a PDF.
 func (a *App) LoadFile(path string) (string, error) {
+	if strings.HasPrefix(path, personalsync.EditorPrefix) {
+		return a.personal.LoadBody(a.dataDir, path)
+	}
 	return a.filesService().LoadFile(path)
 }
 

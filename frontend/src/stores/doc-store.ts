@@ -5,6 +5,7 @@ import type { FileItem } from '../types/wails-api';
 
 interface DocStore extends DocumentState {
     documentRevision: number;
+    lastSavedContent: string;
     previewRevision: number;
     boardPreview: boolean;
     // Actions
@@ -27,6 +28,7 @@ export const useDocStore = createStore<DocStore>()(subscribeWithSelector((set) =
     markdownContent: '',
     previewHtml: '',
     documentRevision: 0,
+    lastSavedContent: '',
     previewRevision: 0,
     boardPreview: false,
 
@@ -34,14 +36,16 @@ export const useDocStore = createStore<DocStore>()(subscribeWithSelector((set) =
     setCurrentPath: (path, boardPreview = false) => set((state) => path === state.currentPath && boardPreview === state.boardPreview ? state : {
         currentPath: path,
         boardPreview,
+        lastSavedContent: '',
         documentRevision: state.documentRevision + 1,
         previewHtml: '',
     }),
     setFiles: (files) => set({ files }),
     setSearchQuery: (query) => set({ searchQuery: query }),
     setHasUnsavedChanges: (hasChanges) => set({ hasUnsavedChanges: hasChanges }),
-    setMarkdownContent: (content) => set((state) => content === state.markdownContent ? state : {
+    setMarkdownContent: (content) => set((state) => content === state.markdownContent && content === state.lastSavedContent ? state : {
         markdownContent: content,
+        lastSavedContent: content,
         documentRevision: state.documentRevision + 1,
     }),
     editMarkdown: (content) => set((state) => {
@@ -58,6 +62,7 @@ export const useDocStore = createStore<DocStore>()(subscribeWithSelector((set) =
         previewRevision: state.previewRevision + 1,
         ...(content !== undefined && content !== state.markdownContent && {
             markdownContent: content,
+            lastSavedContent: content,
             documentRevision: state.documentRevision + 1,
         }),
     })),

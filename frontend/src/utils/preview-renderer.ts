@@ -3,6 +3,7 @@ import { useCustomCssStore, useDocStore, useUIStore } from '../stores/index';
 import { applyCustomCssToHtml } from './custom-css';
 import { convertTimestampsToLinks } from './preview-audio';
 import { prepareMarkdownForPreview } from './preview-content';
+import { isPersonalNote } from './file-label';
 
 async function renderPreparedPreview(prepared: string, api: WailsAppAPI, currentPath: string): Promise<string> {
     if (currentPath && api.PreviewMarkdownForPath) {
@@ -32,7 +33,7 @@ export async function updateDocumentPreview(
 
     const content = fromDisk ? await api.LoadFile(path) : source.markdownContent;
     if (!canCommit(useDocStore.getState())) return false;
-    const prepared = await prepareMarkdownForPreview(content, api);
+    const prepared = isPersonalNote(path) ? content : await prepareMarkdownForPreview(content, api);
     if (!canCommit(useDocStore.getState())) return false;
     const html = await renderPreparedPreview(prepared, api, path);
     const state = useDocStore.getState();

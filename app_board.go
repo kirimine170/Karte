@@ -92,7 +92,7 @@ func (a *App) CreateBoardForResource(path string) (*boardpkg.Document, error) {
 }
 
 func (a *App) GetBoardResourceCandidates(boardPath string) []FileItem {
-	files := a.GetFileList()
+	files := a.contentFiles()
 	result := make([]FileItem, 0, len(files))
 	for _, file := range files {
 		if file.Path == boardPath {

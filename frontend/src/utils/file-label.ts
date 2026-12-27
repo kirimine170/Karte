@@ -1,5 +1,11 @@
 import type { FileItem } from '../types/wails-api';
 
+const personalPrefix = 'karte-personal/';
+
+export function isPersonalNote(path: string): boolean {
+    return Boolean(path?.startsWith(personalPrefix));
+}
+
 export function shortPath(path: string, limit = 28): string {
     const parts = path.split('/');
     if (path.length <= limit || parts.length < 3) return path;
@@ -40,6 +46,10 @@ export function fileCaptions(files: readonly FileItem[]): Map<string, string> {
         const others = new Set(labelKeys(file).flatMap((key) => groups.get(key) ?? []));
         others.delete(file);
         if (!others.size) continue;
+        if (isPersonalNote(file.path)) {
+            captions.set(file.path, `Karte Personal · ${file.path.slice(personalPrefix.length, personalPrefix.length + 8)}`);
+            continue;
+        }
 
         const folders = parentFolders(file);
         const parents = [...others].map(parentFolders);
