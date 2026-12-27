@@ -87,7 +87,7 @@ func (a *App) resolveResearchResource(path string) (string, error) {
 // ListResearchResources uses the existing document visibility rules，including managed v2 records．
 func (a *App) ListResearchResources() []ResearchResource {
 	resources := []ResearchResource{}
-	for _, item := range a.GetFileList() {
+	for _, item := range a.contentFiles() {
 		kind := researchKind(item.Path)
 		if kind == "" {
 			continue
@@ -127,7 +127,7 @@ func (a *App) ListResearchResources() []ResearchResource {
 }
 
 func (a *App) researchTranscript(audioPath string) string {
-	for _, file := range a.GetFileList() {
+	for _, file := range a.contentFiles() {
 		if researchKind(file.Path) != "markdown" {
 			continue
 		}

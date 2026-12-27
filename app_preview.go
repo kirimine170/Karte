@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -10,7 +11,11 @@ import (
 	"strings"
 
 	fm "karte/internal/frontmatter"
+	"karte/internal/personalsync"
 	"karte/internal/preview"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 // PreviewMarkdown renders markdown content to HTML.
@@ -21,6 +26,15 @@ func (a *App) PreviewMarkdown(content string) (string, error) {
 // PreviewMarkdownForPath renders markdown content to HTML using currentPath as
 // the base for document-relative assets such as Web Clip images.
 func (a *App) PreviewMarkdownForPath(currentPath, content string) (string, error) {
+	if strings.HasPrefix(currentPath, personalsync.EditorPrefix) {
+		// Synced text must not resolve workspace imports, layouts or assets.
+		var html bytes.Buffer
+		md := goldmark.New(goldmark.WithExtensions(extension.GFM))
+		if err := md.Convert([]byte(content), &html); err != nil {
+			return "", err
+		}
+		return html.String(), nil
+	}
 	return a.previewService().Render(currentPath, content)
 }
 

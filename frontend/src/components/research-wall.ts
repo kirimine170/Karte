@@ -1,3 +1,4 @@
+import { saveDocument } from '../utils/save-document';
 import { useBoardStore, useDocStore, useUIStore, useModalStore } from '../stores/index';
 import type { BoardDocument, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 import { updateDocumentPreview } from '../utils/preview-renderer';
@@ -158,7 +159,7 @@ export class ResearchWall {
         const doc = useDocStore.getState();
         if (doc.hasUnsavedChanges && !doc.currentPath.endsWith('.board.md')) {
             // Save through the same canonical API before navigating from the existing editor．
-            await this.api.SaveFile(doc.currentPath, doc.markdownContent); doc.clearUnsavedChanges();
+            await saveDocument(this.api);
         }
         const editPath = await this.api.EditResearchResource(path);
         if (!editPath) throw new Error('この資料の編集先が見つかりません．');

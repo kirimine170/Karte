@@ -1,9 +1,11 @@
 import type { PersonalStatus, WailsAppAPI } from '../types/wails-api';
+import { useDocStore, useUIStore } from '../stores/index';
+import { isPersonalNote } from '../utils/file-label';
 
 type PersonalAPI = Pick<WailsAppAPI,
     'PersonalStatus' | 'TestPersonal' | 'SavePersonal' | 'DisconnectPersonal' | 'SyncPersonal' | 'OpenPersonalFolder'>;
 
-export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI): void {
+export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI, refresh: () => Promise<void>): void {
     const form = panel.querySelector('form')!;
     const base = form.querySelector<HTMLInputElement>('input[name="base"]')!;
     const id = form.querySelector<HTMLInputElement>('input[name="id"]')!;
@@ -12,6 +14,7 @@ export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI): v
     const disconnect = panel.querySelector<HTMLButtonElement>('[data-personal-disconnect]')!;
     const sync = panel.querySelector<HTMLButtonElement>('[data-personal-sync]')!;
     const folder = panel.querySelector<HTMLButtonElement>('[data-personal-folder]')!;
+    const show = panel.querySelector<HTMLButtonElement>('[data-personal-show]')!;
     const controls = [...panel.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')];
     const status = panel.querySelector<HTMLElement>('[data-personal-status]')!;
     const help = panel.querySelector<HTMLElement>('[data-personal-help]')!;
@@ -24,6 +27,7 @@ export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI): v
 
     const render = (value: PersonalStatus, updateForm = true) => {
         connected = value.connected;
+        show.hidden = !connected;
         help.hidden = !connected;
         if (updateForm) {
             base.value = value.connected ? value.base : '';
@@ -67,12 +71,24 @@ export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI): v
         }
     };
 
+    const update = (action: () => Promise<PersonalStatus>, pending = '', updateForm = true) => {
+        const doc = useDocStore.getState();
+        if (isPersonalNote(doc.currentPath) && doc.hasUnsavedChanges) {
+            error.textContent = '編集中の Personal ノートを保存してから操作してください．';
+            return;
+        }
+        void run(async () => {
+            render(await action(), updateForm);
+            await refresh();
+        }, pending);
+    };
+
     panel.addEventListener('toggle', () => {
         if (panel.open && !connected) void run(async () => render(await api.PersonalStatus()));
     });
     form.addEventListener('submit', (event) => {
         event.preventDefault();
-        void run(async () => render(await api.SavePersonal(base.value, id.value, key.value)), '接続を確認しています．');
+        update(() => api.SavePersonal(base.value, id.value, key.value), '接続を確認しています．');
     });
     test.addEventListener('click', () => {
         if (!form.reportValidity()) return;
@@ -82,10 +98,26 @@ export function bindPersonalSync(panel: HTMLDetailsElement, api: PersonalAPI): v
         }, '接続を確認しています．');
     });
     disconnect.addEventListener('click', () => {
-        void run(async () => render(await api.DisconnectPersonal()));
+        update(() => api.DisconnectPersonal());
     });
     sync.addEventListener('click', () => {
-        void run(async () => render(await api.SyncPersonal(), false), '同期しています．');
+        update(() => api.SyncPersonal(), '同期しています．', false);
+    });
+    show.addEventListener('click', () => {
+        const doc = useDocStore.getState();
+        if (!doc.files.some(file => isPersonalNote(file.path))) {
+            error.textContent = '同期済みのノートがありません．「今すぐ同期」を押してください．';
+            return;
+        }
+        doc.setSearchQuery('');
+        const ui = useUIStore.getState();
+        ui.setActiveTab('editor');
+        ui.setHomeVisible(false);
+        ui.setSidebarVisible(true);
+        panel.open = false;
+        const menu = panel.closest<HTMLDetailsElement>('.more-controls');
+        if (menu) menu.open = false;
+        document.querySelector<HTMLButtonElement>('#tree [data-path^="karte-personal/"]')?.focus();
     });
     folder.addEventListener('click', () => {
         void run(() => api.OpenPersonalFolder());

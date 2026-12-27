@@ -1,3 +1,5 @@
+import { saveDocument, saveErrorMessage } from '../utils/save-document';
+import { isPersonalNote } from '../utils/file-label';
 import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores/index';
@@ -434,7 +436,8 @@ export class EditorLayout extends BaseComponent {
                 }
                 if (state.activeTab !== previous.activeTab) this.previewFollow.cancel();
                 if (previewStatus && state.statusMessage !== previous.statusMessage) {
-                    previewStatus.textContent = state.statusMessage === missingDocumentMessage ? state.statusMessage : '';
+                    const personal = isPersonalNote(useDocStore.getState().currentPath);
+                    previewStatus.textContent = personal || state.statusMessage === missingDocumentMessage ? state.statusMessage : '';
                 }
             })
         );
@@ -446,6 +449,9 @@ export class EditorLayout extends BaseComponent {
                     ({ currentPath, markdownContent, previewHtml, previewRevision, files, boardPreview }),
                 (state) => {
                     if (state.currentPath !== this.lastPath) {
+                        if (!state.currentPath && this.preview && isPersonalNote(this.lastPath)) {
+                            this.preview.contentDocument?.body?.replaceChildren();
+                        }
                         this.lastPath = state.currentPath;
                         this.previewRequest++;
                         this.previewPending = false;
@@ -467,7 +473,7 @@ export class EditorLayout extends BaseComponent {
                     }
                     if (state.previewHtml && !state.currentPath.toLowerCase().endsWith('.pdf')) {
                         this.renderPreview(state);
-                        this.updateAudioPlayer(state.markdownContent);
+                        this.updateAudioPlayer(isPersonalNote(state.currentPath) ? '' : state.markdownContent);
                     } else if (!state.previewHtml) {
                         this.previewPath = undefined;
                         this.previewFollow.cancel();
@@ -596,7 +602,7 @@ export class EditorLayout extends BaseComponent {
         this.previewDrop?.abort();
         this.previewDropDoc = null;
         const { signal } = this.previewFrame;
-        const previewHtml = isInboxMessagePath(path)
+        const previewHtml = isInboxMessagePath(path) || isPersonalNote(path)
             ? injectCustomCSS(sanitizeUntrustedPreviewHtml(state.previewHtml), '', useUIStore.getState().theme)
             : state.previewHtml;
         writePreviewFrame(this.preview, previewHtml, signal);
@@ -1725,14 +1731,13 @@ export class EditorLayout extends BaseComponent {
 
         try {
             eventLogger.log('EditorLayout', 'save-start', { path: docStore.currentPath });
-            await this.api.SaveFile(docStore.currentPath, docStore.markdownContent);
-            docStore.clearUnsavedChanges();
+            const message = await saveDocument(this.api);
             eventLogger.log('EditorLayout', 'save-success', { path: docStore.currentPath });
-            useUIStore.getState().setStatusMessage('保存しました', 2000);
+            useUIStore.getState().setStatusMessage(message, 3000);
         } catch (error) {
             console.error('Save failed:', error);
             eventLogger.log('EditorLayout', 'save-error', { error: String(error) });
-            useUIStore.getState().setStatusMessage('保存に失敗しました', 3000);
+            useUIStore.getState().setStatusMessage(saveErrorMessage(docStore.currentPath, error), 5000);
         }
     }
 

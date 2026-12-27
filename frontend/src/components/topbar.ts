@@ -1,3 +1,4 @@
+import { saveDocument, saveErrorMessage } from '../utils/save-document';
 import { BaseComponent } from './component-base';
 import { useUIStore, useDocStore, useExportStore, useModalStore, useCustomCssStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
@@ -461,15 +462,14 @@ export class Topbar extends BaseComponent {
 
         try {
             eventLogger.log('Topbar', 'save-start', { path: docStore.currentPath });
-            await this.api.SaveFile(docStore.currentPath, docStore.markdownContent);
-            docStore.clearUnsavedChanges();
+            const message = await saveDocument(this.api);
             eventLogger.log('Topbar', 'save-success', { path: docStore.currentPath });
-            useUIStore.getState().setStatusMessage('保存しました', 2000);
+            useUIStore.getState().setStatusMessage(message, 3000);
             return true;
         } catch (error) {
             console.error('Save failed:', error);
             eventLogger.log('Topbar', 'save-error', { error: String(error) });
-            useUIStore.getState().setStatusMessage('保存に失敗しました', 3000);
+            useUIStore.getState().setStatusMessage(saveErrorMessage(docStore.currentPath, error), 5000);
             return false;
         }
     }

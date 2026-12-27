@@ -36,6 +36,11 @@ func (a *App) SyncPersonal() (personalsync.Status, error) {
 	return a.personal.Sync(a.personalContext(), a.dataDir)
 }
 
+// SavePersonalNote edits only the local mirror. SyncPersonal handles remote versions.
+func (a *App) SavePersonalNote(path, previous, body string) error {
+	return a.personal.SaveBody(a.dataDir, path, previous, body)
+}
+
 func (a *App) OpenPersonalFolder() error {
 	dir, err := a.personal.Folder(a.dataDir)
 	if err != nil {

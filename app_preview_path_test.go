@@ -16,6 +16,18 @@ import (
 	"karte/internal/webpchunk"
 )
 
+func TestPersonalPreviewIsSelfContained(t *testing.T) {
+	app := &App{dataDir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(app.dataDir, "local.md"), []byte("workspace only"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	html, err := app.PreviewMarkdownForPath("karte-personal/example.md", "# Note\n\n@import(local.md)\n\n<script>alert(1)</script>")
+	if err != nil || !strings.Contains(html, "<h1>Note</h1>") || !strings.Contains(html, "@import(local.md)") ||
+		strings.Contains(html, "workspace only") || strings.Contains(html, "<script") {
+		t.Fatalf("unexpected Personal preview: %s, %v", html, err)
+	}
+}
+
 func TestPreviewMarkdownForPathResolvesDocumentRelativeImages(t *testing.T) {
 	dataDir := t.TempDir()
 	imagePath := filepath.Join(dataDir, "content", "clips", "assets", "example", "image-001.png")

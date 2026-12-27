@@ -4,7 +4,7 @@ import { useUIStore, useDocStore, useBoardStore } from '../stores/index';
 import { filterFilesByQuery } from '../logic';
 import type { BoardDocument, FileItem, WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
-import { fileCaptions, fileTitle, inboxMonth, shortPath } from '../utils/file-label';
+import { fileCaptions, fileTitle, inboxMonth, isPersonalNote, shortPath } from '../utils/file-label';
 import { missingDocumentMessage } from '../utils/preview-links';
 import { updateDocumentPreview } from '../utils/preview-renderer';
 
@@ -153,6 +153,18 @@ export class Sidebar extends BaseComponent {
         this.tree?.setAttribute('aria-busy', String(refreshing));
     }
 
+    async refreshPersonal(): Promise<void> {
+        await this.refreshFileList();
+        const doc = useDocStore.getState();
+        if (!isPersonalNote(doc.currentPath) || doc.hasUnsavedChanges) return;
+        if (!doc.files.some(file => file.path === doc.currentPath)) {
+            doc.setCurrentPath('');
+            doc.setMarkdownContent('');
+            return;
+        }
+        await updateDocumentPreview(this.api, { reload: true });
+    }
+
     private setRefreshStatus(message: string, state: string): void {
         if (!this.refreshStatus) return;
         this.refreshStatus.textContent = message;
@@ -180,7 +192,9 @@ export class Sidebar extends BaseComponent {
         }
 
         for (const file of filtered) {
-            const folderPath = file.path.replace(/^content\//, '').split('/').slice(0, -1).join('/');
+            const personal = isPersonalNote(file.path);
+            // Local folder keys are relative to content/ and never start with a slash.
+            const folderPath = personal ? '/karte-personal' : file.path.replace(/^content\//, '').split('/').slice(0, -1).join('/');
             const month = inboxMonth(file.path);
             let group = folders.get(folderPath);
             if (!group) {
@@ -201,8 +215,8 @@ export class Sidebar extends BaseComponent {
                     section.append(group);
                 } else {
                     const heading = this.createElement('div', 'tree-heading');
-                    heading.textContent = folderPath ? shortPath(folderPath) : '文書';
-                    if (heading.textContent !== folderPath && folderPath) {
+                    heading.textContent = personal ? 'Karte Personal' : folderPath ? shortPath(folderPath) : '文書';
+                    if (!personal && heading.textContent !== folderPath && folderPath) {
                         heading.title = folderPath;
                         heading.tabIndex = 0;
                         heading.setAttribute('aria-description', folderPath);
@@ -215,8 +229,8 @@ export class Sidebar extends BaseComponent {
             item.type = 'button';
             item.className = 'item';
             item.dataset.path = file.path;
-            item.title = file.path;
-            item.setAttribute('aria-description', file.path);
+            item.title = personal ? `Karte Personal · ${fileTitle(file)}` : file.path;
+            item.setAttribute('aria-description', item.title);
             if (file.path === currentPath) {
                 item.classList.add('active');
                 item.setAttribute('aria-current', 'true');
@@ -283,6 +297,7 @@ export class Sidebar extends BaseComponent {
             const content = board ? board.rawContent : await this.api.LoadFile(path);
             if (isPdf && onMissing) await this.api.GetPdfFileURL(path);
             if (revision !== this.openRevision) return false;
+            if (isPersonalNote(path) && !useDocStore.getState().files.some(file => file.path === path)) return false;
             if (board && !onMissing) {
                 this.applyBoardDocument(board);
                 useUIStore.getState().setHomeVisible(false);
