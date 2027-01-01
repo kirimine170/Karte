@@ -1,6 +1,7 @@
 import { escape } from "./layout";
 
 const types = { scatter: "散布図", line: "折れ線グラフ", bar: "棒グラフ", histogram: "ヒストグラム" };
+const maxWidth = 2000;
 type ChartType = keyof typeof types;
 
 export type ChartSpec = {
@@ -54,7 +55,7 @@ export function parseChart(line: string): ChartSpec | string | undefined {
   if (type === "histogram" && series) return "ヒストグラムでは系列（series）を指定できません．";
   const id = get("id").trim();
   if (id && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) return "グラフの ID（id）を確認してください．";
-  const width = integer(get("width"), 720, 320, 2000);
+  const width = integer(get("width"), 720, 320, maxWidth);
   const height = integer(get("height"), 420, 240, 1600);
   const bins = integer(get("bins"), 10, 1, 100);
   if (width === undefined || height === undefined || bins === undefined) {
@@ -135,17 +136,36 @@ function line(kind: string, x1: number, y1: number, x2: number, y2: number, attr
   return `<line class="${kind}" x1="${coord(x1)}" y1="${coord(y1)}" x2="${coord(x2)}" y2="${coord(y2)}"${attrs}/>`;
 }
 
-const markers = [
-  '<circle r="3.5"/>', '<rect x="-3.5" y="-3.5" width="7" height="7"/>',
-  '<path d="M 0 -4 L 4 3.5 L -4 3.5 Z"/>', '<path d="M 0 -4 L 4 0 L 0 4 L -4 0 Z"/>',
+const pointStyles = [
+  { marker: '<circle r="3.5"/>', dash: "" },
+  { marker: '<rect x="-3.5" y="-3.5" width="7" height="7"/>', dash: "8 4" },
+  { marker: '<path d="M 0 -4 L 4 3.5 L -4 3.5 Z"/>', dash: "2 3" },
+  { marker: '<path d="M 0 -4 L 4 0 L 0 4 L -4 0 Z"/>', dash: "10 3 2 3" },
+  { marker: '<path d="M -4 -3.5 H 4 L 0 4 Z"/>', dash: "14 5" },
+  { marker: '<path d="M -4 0 H 4 M 0 -4 V 4"/>', dash: "4 3" },
+  { marker: '<path d="M -3 -3 L 3 3 M -3 3 L 3 -3"/>', dash: "6 3 2 3" },
+  { marker: '<path d="M -4 0 L -2 -3.5 H 2 L 4 0 L 2 3.5 H -2 Z"/>', dash: "3 3 3 6" },
+  { marker: '<path d="M -4 -4 H 4 L 1 0 L 4 4 H -4 L -1 0 Z"/>', dash: "2 3 2 3 9 3" },
 ];
-const dashes = ["", "8 4", "2 3", "10 3 2 3"];
-const dash = (i: number) => i % 4 ? ` stroke-dasharray="${dashes[i % 4]}"` : "";
+const dash = (i: number) => pointStyles[i].dash ? ` stroke-dasharray="${pointStyles[i].dash}"` : "";
 const marker = (x: number, y: number, i: number) =>
-  `<g class="chart-marker" transform="translate(${coord(x)} ${coord(y)})">${markers[i % 4]}</g>`;
+  `<g class="chart-marker" transform="translate(${coord(x)} ${coord(y)})">${pointStyles[i].marker}</g>`;
 
-function bar(x: number, y: number, zero: number, width: number, series: number) {
-  return `<rect class="chart-bar" data-series="${series % 4}" x="${coord(x)}" y="${coord(Math.min(y, zero))}" width="${coord(width)}" height="${coord(Math.abs(y - zero))}"/>`;
+const plainBars = 4;
+const hatchSize = 6;
+const hatches = [
+  "M -6 6 L 6 -6 M 0 6 L 6 0 M 0 12 L 12 0",
+  "M -6 0 L 6 12 M 0 0 L 6 6 M 0 -6 L 12 6",
+  "M 3 0 V 6",
+  "M 0 3 H 6",
+  "M 3 3 h 0.1",
+];
+
+const hatchId = (figure: number, series: number) => `chart:${figure}:${series}`;
+
+function bar(x: number, y: number, zero: number, width: number, series: number, figure: number) {
+  const fill = series < plainBars ? "" : ` fill="url(#${hatchId(figure, series)})"`;
+  return `<rect class="chart-bar" data-series="${series}" x="${coord(x)}" y="${coord(Math.min(y, zero))}" width="${coord(width)}" height="${coord(Math.abs(y - zero))}"${fill}/>`;
 }
 
 function axisLabel(label: string, unit: string) {
@@ -156,9 +176,12 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
   const data = readData(spec, rows);
   if (typeof data === "string") return data;
   const { groups, categories } = data;
-  const values = [...groups.values()].flatMap(group => group.points);
   const histogram = spec.type === "histogram";
   const categorical = spec.type === "bar";
+  const seriesLimit = categorical ? plainBars + hatches.length : pointStyles.length;
+  if (groups.size > seriesLimit) return `グラフに表示できる系列は ${seriesLimit} 種類までです．`;
+
+  const values = [...groups.values()].flatMap(group => group.points);
   const counts = Array<number>(histogram ? spec.bins : 0).fill(0);
   const xRange: Range = categorical ? [0, categories.length] : range(values.map(p => p.x));
   if (!Number.isFinite(xRange[1] - xRange[0])) return "グラフに使う数値の範囲が広すぎます．";
@@ -168,17 +191,37 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
   const yRange: Range = histogram ? [0, Math.max(...counts)] : range(values.map(p => p.y), categorical);
   if (!Number.isFinite(yRange[1] - yRange[0])) return "グラフに使う数値の範囲が広すぎます．";
 
-  const { width, height } = spec;
   const left = 72;
   const top = 52;
-  const right = width - (spec.series ? 150 : 32);
+  const right = spec.width - (spec.series ? 150 : 32);
+  const legendX = right + 20;
+  const legendTop = top + 8;
+  const legendStep = 22;
+  const legendSize = 11;
+  const names = spec.series ? [...groups.keys()] : [];
+  // Leave room for wide characters and for whitespace at the edge of the figure.
+  const labelWidth = Math.max(0, ...names.map(name => name.length * 14));
+  if (labelWidth > maxWidth) return "凡例を表示できるよう，系列名を短くしてください．";
+  const width = names.length ? Math.max(spec.width, legendX + 32 + labelWidth + 8) : spec.width;
+  const legendHeight = names.length ? legendTop + legendStep * names.length + (spec.note ? 16 : 0) : 0;
+  const height = Math.max(spec.height, legendHeight);
   const bottom = height - (spec.note ? 82 : 66);
   const w = right - left;
   const h = bottom - top;
   const scaleX = (value: number) => left + fraction(value, xRange) * w;
   const scaleY = (value: number) => bottom - fraction(value, yRange) * h;
+  const categoryWidth = w / Math.max(categories.length, 1);
+  const barWidth = categoryWidth * 0.72 / groups.size;
+  if (categorical && groups.size > plainBars && barWidth < hatchSize) {
+    return "棒の模様を見分けられるよう，グラフの幅を広げるか，項目や系列を減らしてください．";
+  }
 
   const svg: string[] = [];
+  if (categorical && groups.size > plainBars) {
+    const patterns = hatches.slice(0, groups.size - plainBars).map((path, i) =>
+      `<pattern id="${hatchId(figure, i + plainBars)}" width="${hatchSize}" height="${hatchSize}" patternUnits="userSpaceOnUse"><path class="chart-hatch" d="${path}"/></pattern>`);
+    svg.push(`<defs>${patterns.join("")}</defs>`);
+  }
   if (spec.title) svg.push(label(spec.title, width / 2, 26, 18, 'text-anchor="middle" font-weight="600"'));
   for (let i = 0; i <= 5; i++) {
     const ratio = i / 5;
@@ -198,16 +241,14 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
     label(axisLabel(spec.yLabel || spec.y || "件数", spec.yUnit), 18, center, 12,
       `text-anchor="middle" transform="rotate(-90 18 ${center})"`));
 
-  const categoryWidth = w / Math.max(categories.length, 1);
-  const barWidth = categoryWidth * 0.72 / groups.size;
   const binWidth = w / spec.bins;
-  counts.forEach((count, i) => svg.push(bar(left + i * binWidth, scaleY(count), bottom, binWidth, 2)));
+  counts.forEach((count, i) => svg.push(bar(left + i * binWidth, scaleY(count), bottom, binWidth, 2, figure)));
   let i = 0;
   for (const group of groups.values()) {
     const { points } = group;
     if (categorical) {
       for (const { x, y } of points) svg.push(bar(scaleX(x) + categoryWidth * 0.14 + i * barWidth,
-        scaleY(y), scaleY(0), barWidth, i));
+        scaleY(y), scaleY(0), barWidth, i, figure));
     } else if (!histogram) {
       if (spec.type === "line") {
         points.sort((a, b) => a.x - b.x);
@@ -219,15 +260,16 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
     i++;
   }
 
-  if (spec.series) {
-    const x = right + 20;
-    [...groups.keys()].forEach((name, i) => {
-      const y = top + 8 + 22 * i;
-      if (categorical) svg.push(bar(x, y - 4, y + 4, 24, i));
-      else svg.push(line("chart-curve", x, y, x + 24, y, dash(i)), marker(x + 12, y, i));
-      svg.push(label(name, x + 32, y + 4, 11, 'text-anchor="start"'));
-    });
-  }
+  names.forEach((name, i) => {
+    const y = legendTop + legendStep * i;
+    if (categorical) {
+      const half = i < plainBars ? 4 : 6;
+      svg.push(bar(legendX, y - half, y + half, 24, i, figure));
+    } else {
+      svg.push(line("chart-curve", legendX, y, legendX + 24, y, dash(i)), marker(legendX + 12, y, i));
+    }
+    svg.push(label(name, legendX + 32, y + 4, legendSize, 'text-anchor="start"'));
+  });
   if (spec.note) svg.push(label(spec.note, width / 2, height - 10, 11));
   const name = escape(spec.title || types[spec.type]);
   const id = spec.id ? ` id="${escape(spec.id)}"` : "";

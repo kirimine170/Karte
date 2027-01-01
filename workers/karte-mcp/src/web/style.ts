@@ -229,10 +229,12 @@ th { background: var(--bg); }
 .karte-chart .chart-axis { stroke: var(--ink); stroke-width: 1.5; }
 .karte-chart .chart-curve { fill: none; stroke: var(--ink); stroke-width: 2; }
 .karte-chart .chart-marker { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
-.karte-chart .chart-bar { fill: var(--ink); stroke: var(--ink); }
+.karte-chart .chart-bar { stroke: var(--ink); }
+.karte-chart .chart-bar[data-series="0"] { fill: var(--ink); }
 .karte-chart .chart-bar[data-series="1"] { fill: color-mix(in srgb, var(--ink) 68%, var(--panel)); }
 .karte-chart .chart-bar[data-series="2"] { fill: color-mix(in srgb, var(--ink) 38%, var(--panel)); }
 .karte-chart .chart-bar[data-series="3"] { fill: color-mix(in srgb, var(--ink) 16%, var(--panel)); }
+.karte-chart .chart-hatch { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; }
 :root[data-theme="hc"] .karte-chart .chart-grid { stroke: #888; }
 .karte-chart-figure figcaption { margin: .45em 0; font-size: .92em; line-height: 1.45; }
 .chart-source { display: block; color: var(--muted); }
