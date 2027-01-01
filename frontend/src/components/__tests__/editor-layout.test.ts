@@ -3,7 +3,7 @@ import { EditorLayout } from '../editor-layout';
 import { GraphView } from '../graph-view';
 import { Sidebar } from '../sidebar';
 import GraphModule from '../../graph-d3';
-import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../../stores/index';
+import { useUIStore, useDocStore, useASRStore, useCustomCssStore, useOverlayStore } from '../../stores/index';
 import { clearLogs, expectLogContainsSequence } from '../../test-support/log-verifier';
 import { updateDocumentPreview } from '../../utils/preview-renderer';
 
@@ -396,6 +396,37 @@ describe('EditorLayout', () => {
             expect(frame.write).toHaveBeenLastCalledWith(expect.stringContaining('<p>Updated preview</p>'));
         } finally {
             layout.destroy();
+        }
+    });
+
+    it.each(['\r\n', '\r'])('keeps Marp preview styles with %j line endings', async (newline) => {
+        const lines = ['---', 'marp: true', '---', '# Slide'];
+        const content = lines.join(newline);
+        const api = {
+            ...mockApi,
+            PreviewMarkdown: vi.fn().mockResolvedValue(
+                '<html><head><style id="marp-css">.marp-slide { margin: 0; }</style></head>'
+                + '<body><section class="marp-slide"><h1>Slide</h1></section></body></html>',
+            ),
+        };
+        const { setCustomCss, customCss } = useCustomCssStore.getState();
+        const layout = new EditorLayout(api);
+        setCustomCss('h1 { margin: 5em; }');
+        const store = useDocStore.getState();
+        store.setMarkdownContent(content);
+
+        try {
+            layout.init();
+            expect(await updateDocumentPreview(api)).toBe(true);
+
+            const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+            expect(doc.querySelector('#marp-css')?.textContent).toBe('.marp-slide { margin: 0; }');
+            expect(doc.querySelector('#karte-custom-css')).toBeNull();
+            expect(api.PreviewMarkdown).toHaveBeenCalledExactlyOnceWith(lines.join('\n'));
+            expect(useDocStore.getState().markdownContent).toBe(content);
+        } finally {
+            layout.destroy();
+            setCustomCss(customCss);
         }
     });
 

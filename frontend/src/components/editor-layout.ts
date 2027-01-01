@@ -620,14 +620,15 @@ export class EditorLayout extends BaseComponent {
         const { signal } = this.previewFrame;
         const inbox = isInboxMessagePath(path);
         const { theme } = useUIStore.getState();
+        // Marp front matter and textarea selection offsets use LF.
+        const previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
         const previewHtml = inbox || personal
             ? injectCustomCSS(inbox ? sanitizeUntrustedPreviewHtml(state.previewHtml) : state.previewHtml, '', theme)
-            : applyCustomCssToHtml(state.markdownContent, state.previewHtml, useCustomCssStore.getState().customCss, theme);
+            : applyCustomCssToHtml(previewSource, state.previewHtml, useCustomCssStore.getState().customCss, theme);
         writePreviewFrame(this.preview, previewHtml, signal, !inbox && !personal);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
-        // Textarea values and selection offsets use LF, even when the file does not.
-        this.previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
+        this.previewSource = previewSource;
         if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop, signal);
         if (doc && personal) {
             const blockLink = (event: MouseEvent) => {
