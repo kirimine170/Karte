@@ -96,6 +96,14 @@ export function getBasePreviewCSS(): string {
       :root[data-theme="dark"] .karte-chart svg [fill="white"] { fill: var(--panel); }
       :root[data-theme="dark"] .karte-chart svg [stroke="#111"] { stroke: var(--ink); }
       :root[data-theme="dark"] .karte-chart svg [stroke="#ddd"] { stroke: var(--line-strong); }
+      @media screen {
+        :root[data-theme="dark"] .karte-chart svg rect[fill="#222"] { fill: #f0f0f0; }
+        :root[data-theme="dark"] .karte-chart svg rect[fill="#666"] { fill: #c0c0c0; }
+        :root[data-theme="dark"] .karte-chart svg rect[fill="#aaa"] { fill: #969696; }
+        :root[data-theme="dark"] .karte-chart svg rect[fill="#ddd"] { fill: #727272; }
+        :root[data-theme="dark"] .karte-chart svg rect[fill="#bbb"] { fill: #b4b4b4; }
+        :root[data-theme="dark"] .karte-chart svg line[stroke="#ddd"] { stroke-opacity: 0.45; }
+      }
       del, ins { color: var(--ink); }
       del { text-decoration: line-through; }
       ins { text-decoration: underline; }

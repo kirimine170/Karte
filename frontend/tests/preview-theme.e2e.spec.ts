@@ -96,3 +96,54 @@ for (const theme of ['light', 'dark', 'hc'] as const) {
     }
   });
 }
+
+test('dark chart marks stay distinct on screen and retain their fills in print', async ({ page }) => {
+  const fills = ['#222', '#666', '#aaa', '#ddd', '#bbb'];
+  const originalColors = fills.map((fill) => {
+    const channel = Number.parseInt(fill[1].repeat(2), 16);
+    return `rgb(${channel}, ${channel}, ${channel})`;
+  });
+  const chart = `<div class="karte-chart"><svg>
+    <rect width="100%" height="100%" fill="white"/>
+    <line stroke="#ddd"/>
+    <polyline fill="none" stroke="#111" stroke-dasharray="8 4"/>
+    <circle fill="white" stroke="#111"/>
+    ${fills.map((fill) => `<rect fill="${fill}" stroke="#111"/>`).join('')}
+  </svg></div>`;
+
+  await page.goto('/');
+  const frame = page.frameLocator('#chart-preview');
+  const bars = frame.locator('rect[stroke]');
+  const barColors = () => bars.evaluateAll((elements) => elements.map((bar) => getComputedStyle(bar).fill));
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.getByLabel('配色').selectOption(theme);
+    await page.evaluate(async ({ chart, theme }) => {
+      const cssPath = '/src/utils/custom-css.ts';
+      const { injectCustomCSS } = await import(cssPath);
+      document.getElementById('chart-preview')?.remove();
+      const iframe = document.createElement('iframe');
+      iframe.id = 'chart-preview';
+      iframe.srcdoc = injectCustomCSS(`<html><head></head><body>${chart}</body></html>`, '', theme);
+      document.body.append(iframe);
+    }, { chart, theme });
+    await expect(bars).toHaveCount(fills.length);
+    if (theme === 'light') expect(await barColors()).toEqual(originalColors);
+  }
+
+  const background = await frame.locator('rect[fill="white"]').evaluate((rect) => getComputedStyle(rect).fill);
+  const darkColors = await barColors();
+  expect(new Set(darkColors.slice(0, 4)).size).toBe(4);
+  for (const color of darkColors) {
+    expect(contrast(color, background)).toBeGreaterThanOrEqual(3);
+  }
+  for (const selector of ['polyline', 'circle']) {
+    const stroke = await frame.locator(selector).evaluate((mark) => getComputedStyle(mark).stroke);
+    expect(contrast(stroke, background)).toBeGreaterThanOrEqual(3);
+  }
+  await expect(frame.locator('polyline')).toHaveCSS('stroke-dasharray', '8px, 4px');
+
+  await page.emulateMedia({ media: 'print' });
+  expect(await barColors()).toEqual(originalColors);
+  await expect(frame.locator('line')).toHaveCSS('stroke-opacity', '1');
+});
