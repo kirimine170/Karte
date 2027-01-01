@@ -27,8 +27,8 @@ export function landing(context: PageContext) {
     target = "/";
     label = "Karte Team を開く";
     browserLabel = label;
-    endTitle = "共有の文書を読む";
-    endText = "共有の文書をブラウザで検索して読めます．";
+    endTitle = "チームで資料を共有する";
+    endText = "Karte Team では，チームで資料を共有して一緒に読み書きできます．今は β テスト中です．";
   } else if (viewer?.handle) {
     target = personalPath(viewer.handle);
     label = "自分の Karte を開く";
@@ -79,7 +79,7 @@ export function landing(context: PageContext) {
 <article class="lp-card">${icon("note")}<h3>Markdown ノート</h3><p>メモや議事録を Markdown で残せます．デスクトップ版では，編集した内容がすぐ隣のプレビューに反映されます．保存したノートは PDF に書き出せます．</p></article>
 <article class="lp-card">${icon("table")}<h3>CSV と画像</h3><p>デスクトップ版のノートには，CSV の表や画像を貼り付けたり，ファイルをドロップして追加したりできます．CSV ファイルは <code>@import</code> を書いて読み込むこともできます．</p></article>
 <article class="lp-card">${icon("user")}<h3>Karte Personal</h3><p>Google アカウントでログインして個人 ID を登録すると，自分専用のページでノートを作成，検索，編集できます．</p></article>
-<article class="lp-card">${icon("team")}<h3>Karte Team</h3><p>HackSick のメンバーが Google Drive で共有している文書を，ブラウザで検索して読めます．</p></article>
+<article class="lp-card">${icon("team")}<h3 class="lp-team-title">Karte Team <span class="lp-badge">β テスト中</span></h3><p>チームで資料を共有して，一緒に読み書きできます．</p></article>
 </div>
 </section>
 
@@ -98,7 +98,7 @@ export function landing(context: PageContext) {
 <code>https://karte.hacksick.com/@&lt;個人 ID&gt;/mcp</code>
 <ul class="lp-clients"><li>ChatGPT</li><li>Claude</li><li>Grok Bot</li><li>Muse</li></ul>
 </div>
-<div class="lp-ephy"><h3>ephy との連携</h3><p>Karte Personal と ephy を連携すると，ノートの画面から「ephy にお願いする」を選べます．開いているノートのタイトルと URL を付けて ephy が開きます．</p></div>
+<div class="lp-ephy"><h3>ephy との連携</h3><p>ephy（HackSick が開発している AI エージェント，まだ一般公開前）と Karte Personal を連携すると，ノートの画面から「ephy にお願いする」を選べます．開いているノートのタイトルと URL を付けて ephy が開きます．</p></div>
 </div>
 </div>
 </section>
@@ -176,6 +176,8 @@ body:has(> .landing) > .topbar nav { width: min(100%, 76rem); margin-inline: aut
 .landing h2 { font-size: clamp(1.75rem, 3vw, 2.5rem); font-weight: 650; letter-spacing: -.04em; margin: 0 0 2rem; }
 .landing h3 { font-size: 1.15rem; font-weight: 650; margin: 0 0 .75rem; }
 .landing article p, .landing .lp-sync p, .landing .lp-ephy p { margin: 0; color: var(--muted); }
+.landing .lp-team-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .5rem; }
+.lp-badge { display: inline-block; border: 1px solid var(--accent); color: var(--accent); border-radius: 3px; padding: .1rem .4rem; font-size: .7rem; font-weight: 500; line-height: 1.5; letter-spacing: 0; white-space: nowrap; }
 .lp-icon { display: block; color: var(--accent); margin-bottom: 1.5rem; }
 .lp-features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
 .landing .lp-card { margin: 0; padding: 1.6rem 1.25rem; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--panel); }
