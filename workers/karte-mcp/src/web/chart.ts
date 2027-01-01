@@ -125,8 +125,25 @@ function range(values: number[], includeZero = false): Range {
 }
 
 const coord = (n: number) => Number(n.toFixed(3));
-const tick = (n: number) => String(Number(n.toPrecision(6)));
 const fraction = (n: number, [min, max]: Range) => (n - min) / (max - min);
+const tickCount = 6;
+
+function axisTicks([min, max]: Range) {
+  const samples = Array.from({ length: tickCount }, (_, i) =>
+    i === tickCount - 1 ? max : min + (i / (tickCount - 1)) * (max - min));
+  // Only show the endpoints if floating-point rounding merges tick values before formatting.
+  const values = new Set(samples).size === tickCount ? samples : [min, max];
+  let labels = values.map(String);
+  for (let precision = 6; precision < 17; precision++) {
+    const rounded = values.map(value => Number(value.toPrecision(precision)));
+    if (!rounded.every(Number.isFinite) || new Set(rounded).size !== values.length) continue;
+    labels = rounded.map(String);
+    if (precision === 6) return { labels, labelWidth: 0 };
+    break;
+  }
+  // Estimate the width of the longer numeric labels at an 11 px font size.
+  return { labels, labelWidth: Math.max(...labels.map(label => label.length)) * 7 };
+}
 
 function label(value: string, x: number, y: number, size: number, attrs = 'text-anchor="middle"') {
   return `<text x="${coord(x)}" y="${coord(y)}" font-size="${size}" ${attrs}>${escape(value)}</text>`;
@@ -191,9 +208,15 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
   const yRange: Range = histogram ? [0, Math.max(...counts)] : range(values.map(p => p.y), categorical);
   if (!Number.isFinite(yRange[1] - yRange[0])) return "グラフに使う数値の範囲が広すぎます．";
 
-  const left = 72;
+  const xTicks = categorical ? undefined : axisTicks(xRange);
+  const yTicks = axisTicks(yRange);
+  const xLabelWidth = xTicks?.labelWidth ?? 0;
+  const left = Math.max(72, yTicks.labelWidth + 32, xLabelWidth / 2 + 4);
   const top = 52;
-  const right = spec.width - (spec.series ? 150 : 32);
+  const rightMargin = spec.series ? 150 : 32;
+  const tickSpace = xTicks ? (xTicks.labels.length - 1) * (xLabelWidth + 4) : 0;
+  const w = Math.max(spec.width - rightMargin - 72, tickSpace);
+  const right = left + w;
   const legendX = right + 20;
   const legendTop = top + 8;
   const legendStep = 22;
@@ -202,11 +225,11 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
   // Leave room for wide characters and for whitespace at the edge of the figure.
   const labelWidth = Math.max(0, ...names.map(name => name.length * 14));
   if (labelWidth > maxWidth) return "凡例を表示できるよう，系列名を短くしてください．";
-  const width = names.length ? Math.max(spec.width, legendX + 32 + labelWidth + 8) : spec.width;
+  const plotWidth = right + Math.max(rightMargin, xLabelWidth / 2 + 4);
+  const width = names.length ? Math.max(plotWidth, legendX + 32 + labelWidth + 8) : plotWidth;
   const legendHeight = names.length ? legendTop + legendStep * names.length + (spec.note ? 16 : 0) : 0;
   const height = Math.max(spec.height, legendHeight);
   const bottom = height - (spec.note ? 82 : 66);
-  const w = right - left;
   const h = bottom - top;
   const scaleX = (value: number) => left + fraction(value, xRange) * w;
   const scaleY = (value: number) => bottom - fraction(value, yRange) * h;
@@ -223,15 +246,16 @@ export function renderChart(spec: ChartSpec, rows: string[][], figure: number) {
     svg.push(`<defs>${patterns.join("")}</defs>`);
   }
   if (spec.title) svg.push(label(spec.title, width / 2, 26, 18, 'text-anchor="middle" font-weight="600"'));
-  for (let i = 0; i <= 5; i++) {
-    const ratio = i / 5;
-    const y = bottom - ratio * h;
-    svg.push(line("chart-grid", left, y, right, y),
-      label(tick(yRange[0] + ratio * (yRange[1] - yRange[0])), left - 8, y + 4, 11, 'text-anchor="end"'));
-    if (!categorical) {
-      const x = left + ratio * w;
+  for (let i = 0; i < tickCount; i++) {
+    if (i < yTicks.labels.length) {
+      const y = bottom - (i / (yTicks.labels.length - 1)) * h;
+      svg.push(line("chart-grid", left, y, right, y),
+        label(yTicks.labels[i], left - 8, y + 4, 11, 'text-anchor="end"'));
+    }
+    if (xTicks && i < xTicks.labels.length) {
+      const x = left + (i / (xTicks.labels.length - 1)) * w;
       svg.push(line("chart-grid", x, top, x, bottom),
-        label(tick(xRange[0] + ratio * (xRange[1] - xRange[0])), x, bottom + 18, 11));
+        label(xTicks.labels[i], x, bottom + 18, 11));
     }
   }
   categories.forEach((name, i) => svg.push(label(name, scaleX(i + 0.5), bottom + 18, 11)));

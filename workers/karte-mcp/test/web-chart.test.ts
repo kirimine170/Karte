@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { parseChart, renderChart } from "../src/web/chart";
 import { assertSecurity, complete, db, env, origin, request } from "./web-fixtures";
 
 const config = { ...env, DRIVE_ROOT_FOLDER_ID: "chart-root" };
@@ -62,6 +63,49 @@ test("renders four chart types, ordered captions and escaped labels on a Team no
   expect(histogram.match(/class="chart-bar"/g)).toHaveLength(2);
   expect(histogram.match(/height="302"/g)).toHaveLength(2);
   expect(html).toContain('<table class="csv">');
+});
+
+test.each([
+  {
+    name: "a scatter plot with a large offset on both axes",
+    type: "scatter",
+    x: ["1000000", "1000000.2", "1000000.4", "1000000.6", "1000000.8", "1000001"],
+    y: ["-1000001", "-1000000.8", "-1000000.6", "-1000000.4", "-1000000.2", "-1000000"],
+  },
+  {
+    name: "a line chart with small differences and fractional values",
+    type: "line",
+    x: ["0.12345678", "0.12345679", "0.1234568", "0.12345681", "0.12345682", "0.12345683"],
+    y: ["1e-8", "1.0000002e-8", "1.0000004e-8", "1.0000006e-8", "1.0000008e-8", "1.000001e-8"],
+  },
+  {
+    name: "a histogram with close bin boundaries",
+    type: "histogram",
+    x: ["1000000", "1000000.2", "1000000.4", "1000000.6", "1000000.8", "1000001"],
+    y: ["0", "0.2", "0.4", "0.6", "0.8", "1"],
+  },
+  {
+    name: "a scatter plot with ordinary decimals",
+    type: "scatter",
+    x: ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6"],
+    y: ["-0.2", "-0.1", "0", "0.1", "0.2", "0.3"],
+  },
+  {
+    name: "a scatter plot with endpoints one representable number apart",
+    type: "scatter",
+    x: ["1", "1.0000000000000002"],
+    y: ["-1.0000000000000002", "-1"],
+  },
+])("renders distinct, compact ticks for $name", ({ type, x, y }) => {
+  const spec = parseChart(`@chart(type=${type} path=data.csv x=x y=y bins=5)`);
+  if (!spec || typeof spec === "string") throw new Error("Could not parse chart directive");
+  const result = renderChart(spec, [["x", "y"], [x[0], y[0]], [x.at(-1)!, y.at(-1)!]], 1);
+  if (typeof result === "string") throw new Error(result);
+  const ticks = (anchor: string) => [...result.html.matchAll(
+    new RegExp(`<text [^>]*font-size="11" text-anchor="${anchor}">([^<]+)</text>`, "g"),
+  )].map(match => match[1]);
+  expect(ticks("middle")).toEqual(x);
+  expect(ticks("end")).toEqual(y);
 });
 
 function seriesCsv(count: number, lastName = `系列${count}`) {
