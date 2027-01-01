@@ -37,6 +37,14 @@ test.each(["$$", "$$$"])("renders multiline display math starting beside %s", fe
   }
 });
 
+test.each(["$$", "$$$"])("renders display math ending beside %s after a standalone opener", fence => {
+  const html = markdown.render(fence + "\nx\n+ y" + fence + "\n\n# After");
+  expect(html).toMatch(/^<div class="karte-math-display">/);
+  expect(html).toMatch(/<math\b[^>]+display="block"/);
+  expect(html).toContain("<mi>x</mi><mo>+</mo><mi>y</mi>");
+  expect(html).toContain("</div>\n<h1>After</h1>");
+});
+
 test.each(["$$", "$$$"])("leaves multiline math starting with %s unparsed when unclosed", fence => {
   const html = markdown.render(fence + "x\nstill text\n\n# After");
   expect(html).toBe("<p>" + fence + "x\nstill text</p>\n<h1>After</h1>\n");

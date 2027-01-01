@@ -73,14 +73,16 @@ function blockMath(state: StateBlock, start: number, limit: number, silent: bool
       content += "\n" + lines.slice(0, -suffixLength);
     }
   } else {
-    const fence = "$".repeat(size);
+    let end = -1;
     for (last = start + 1; last < limit; last++) {
       if (sCount[last] < blkIndent && !state.isEmpty(last)) return false;
-      if (sCount[last] - blkIndent < 4 &&
-          src.slice(bMarks[last] + tShift[last], eMarks[last]).trimEnd() === fence) break;
+      if (sCount[last] - blkIndent >= 4) continue;
+      end = mathEnd(src, bMarks[last] + tShift[last], eMarks[last], size);
+      if (end >= 0 && !src.slice(end + size, eMarks[last]).trim()) break;
     }
     if (last === limit) return false;
-    content = state.getLines(start + 1, last, sCount[start], false);
+    const lines = state.getLines(start + 1, last + 1, sCount[start], false);
+    content = lines.slice(0, -(eMarks[last] - end));
   }
   content = content.trim();
   if (!content) return false;
