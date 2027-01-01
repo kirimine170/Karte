@@ -16,6 +16,13 @@ test("shows the introduction to signed-out visitors and links to login, download
     "https://hacksick.com/", "mailto:info@hacksick.com",
   ]) expect(html).toContain(`href="${link}"`);
   expect(html).toContain('href="/assets/landing.css"');
+  const cards = html.match(/<article class="lp-card">[\s\S]*?<\/article>/g) ?? [];
+  const team = cards.find(card => card.includes("Karte Team"));
+  expect(team).toContain('Karte Team <span class="lp-badge">β テスト中</span>');
+  expect(team).toContain("チームで資料を共有して，一緒に読み書きできます．");
+  expect(team).not.toMatch(/HackSick|Google Drive/);
+  expect(html).toContain("ephy（HackSick が開発している AI エージェント，まだ一般公開前）と Karte Personal を連携すると");
+  expect(html).toContain('運営：<a href="https://hacksick.com/">HackSick</a>');
   expect(html).not.toContain("① 接続先を確認する");
 
   const css = await request("/assets/landing.css");
