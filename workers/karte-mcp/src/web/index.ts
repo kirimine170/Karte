@@ -268,8 +268,9 @@ export async function web(request: Request, env: Env, url: URL) {
     const sharedPage = path === "/" || path.startsWith("/doc/");
     const personalPage = allowPost || path === "/register";
     const guidePage = path === "/guide" || path === "/connect";
+    const aboutPage = path === "/about";
     const user = await session(request, config);
-    if (!sharedPage && !personalPage && !guidePage) {
+    if (!sharedPage && !personalPage && !guidePage && !aboutPage) {
       if (!acceptsPage(request)) return response("404", 404);
       if (user) await setViewer(context, env, user).catch(() => undefined);
       return missingPage(context);
@@ -286,6 +287,7 @@ export async function web(request: Request, env: Env, url: URL) {
     if (user && !user.shared && sharedPage) return redirect(personalPath(handle));
     const match = personal ? personalRoute.exec(path) : null;
     if (personal && (!handle || match?.[1] !== handle)) return missingPage(context);
+    if (aboutPage) return landing(context);
     if (path === "/" && !user && env.BETA_HOST === undefined) return landing(context);
     if (guidePage || !user) return guide(context);
     if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);

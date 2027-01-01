@@ -73,3 +73,61 @@ test("shows the introduction for invalid sessions and preserves the guide on tea
   expect(beta.status).toBe(200);
   expect(await beta.text()).toContain("<title>Karte Personal | AI 接続ガイド</title>");
 });
+
+test("shows the introduction at /about to signed-out visitors", async () => {
+  const about = await request("/about");
+  expect(about.status).toBe(200);
+  assertSecurity(about);
+  const html = await about.text();
+  const home = await (await request("/")).text();
+  expect(html.split('<div class="landing">')[1]).toBe(home.split('<div class="landing">')[1]);
+  expect(html).toContain('<input type="hidden" name="next" value="/about">');
+  expect(html).not.toContain('href="/about">Karte について</a>');
+
+  const theme = await request("/theme", {
+    method: "POST", headers: { Origin: origin }, body: new URLSearchParams({ theme: "dark", next: "/about" }),
+  });
+  expect(theme.status).toBe(303);
+  expect(theme.headers.get("Location")).toBe("/about");
+  expect((await request("/about", { method: "POST" })).status).toBe(403);
+
+  const otherHost = await request("https://worker.example.test/about");
+  expect(otherHost.status).toBe(404);
+});
+
+test.each([
+  { kind: "team", shared: true, register: false, href: "/", label: "Karte Team を開く" },
+  { kind: "registered team", shared: true, register: true, href: "/", label: "Karte Team を開く" },
+  { kind: "personal", shared: false, register: true, href: "/@owner", label: "自分の Karte を開く" },
+  { kind: "unregistered personal", shared: false, register: false, href: "/onboarding", label: "個人 ID を登録する" },
+])("links the $kind user to their Karte from /about", async ({ shared, register, href, label }) => {
+  const config = shared ? env : personal;
+  const { cookie } = await complete({}, config);
+  const headers = { Cookie: cookie };
+  if (register) {
+    const registered = await request("/onboarding", {
+      method: "POST", headers: { ...headers, Origin: origin }, body: new URLSearchParams({ handle: "owner" }),
+    }, config);
+    expect(registered.status).toBe(303);
+    await request("/@owner/new", {
+      method: "POST", headers: { ...headers, Origin: origin }, body: new URLSearchParams({ title: "PrivateAboutNote", body: "PrivateAboutBody" }),
+    }, config);
+  }
+  const guide = await (await request("/guide", { headers }, config)).text();
+  expect(guide).toContain('<a href="/about">Karte について</a>');
+
+  const about = await request("/about", { headers }, config);
+  expect(about.status).toBe(200);
+  assertSecurity(about);
+  const html = await about.text();
+  expect(html).toContain('<div class="landing">');
+  expect(html).toContain('<a href="/about" aria-current="page">Karte について</a>');
+  expect(html).toContain('action="/auth/logout"');
+  expect(html.split(`<a class="button primary" href="${href}">${label} `)).toHaveLength(3);
+  expect(html).toContain(`<a href="${href}">${label} `);
+  const main = html.split("<main>")[1].split("</main>")[0];
+  expect(main).not.toContain("/auth/login");
+  expect(html).not.toContain("PrivateAboutNote");
+  expect(html).not.toContain("PrivateAboutBody");
+  expect((await request(href, { headers }, config)).status).toBe(200);
+});

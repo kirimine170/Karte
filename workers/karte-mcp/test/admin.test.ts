@@ -132,7 +132,7 @@ test("shows only counts and metadata to the owner and filters literal search ter
   }
   const menu = [
     ["/@owner", "Karte Personal"], ["/@owner/connect", "AI 接続キー"], ["/guide", "接続ガイド"],
-    ["/", "Karte Team"], ["/admin", "管理"],
+    ["/", "Karte Team"], ["/admin", "管理"], ["/about", "Karte について"],
   ];
   for (const [path, current] of [
     ["/", "Karte Team"], ["/doc/shared", "Karte Team"], ["/@owner", "Karte Personal"], ["/@owner/new", "Karte Personal"],

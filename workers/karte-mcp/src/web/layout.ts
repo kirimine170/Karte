@@ -92,7 +92,7 @@ type PageOptions = {
   plainHeader?: boolean; formTargets?: string[]; landing?: boolean;
 };
 
-function header({ theme, viewer }: PageContext, next: string, section?: Section) {
+function header({ theme, viewer, url }: PageContext, next: string, section?: Section) {
   const link = (key: Section, href: string, label: string) =>
     `<a href="${escape(href)}"${section === key ? ' aria-current="page"' : ""}>${label}</a>`;
   const home = personalPath(viewer?.handle);
@@ -104,6 +104,7 @@ ${viewer?.handle ? link("keys", home + "/connect", "AI 接続キー") : ""}
 ${link("guide", "/guide", "接続ガイド")}
 ${viewer?.shared ? link("shared", "/", "Karte Team") : ""}
 ${viewer?.admin ? link("admin", "/admin", "管理") : ""}
+${viewer ? `<a href="/about"${url.pathname === "/about" ? ' aria-current="page"' : ""}>Karte について</a>` : ""}
 </div>
 <div class="controls">
 <form action="/theme" method="post">

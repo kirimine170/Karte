@@ -1,4 +1,5 @@
-import { page, type PageContext } from "./layout";
+import { personalPath } from "../personal";
+import { escape, page, type PageContext } from "./layout";
 
 const download = "https://github.com/kirimine170/Karte/releases/tag/latest-main-successful-build";
 export const landingStyle = "/assets/landing.css";
@@ -16,6 +17,31 @@ function icon(name: keyof typeof icons) {
 }
 
 export function landing(context: PageContext) {
+  const viewer = context.viewer;
+  let target = "/auth/login";
+  let label = "Google でログインしてはじめる";
+  let browserLabel = "ログインする";
+  let endTitle = "Karte Personal をはじめる";
+  let endText = "Google でログインしたら，自分の個人 ID を登録してください．";
+  if (viewer?.shared) {
+    target = "/";
+    label = "Karte Team を開く";
+    browserLabel = label;
+    endTitle = "共有の文書を読む";
+    endText = "共有の文書をブラウザで検索して読めます．";
+  } else if (viewer?.handle) {
+    target = personalPath(viewer.handle);
+    label = "自分の Karte を開く";
+    browserLabel = label;
+    endTitle = "自分のノートに戻る";
+    endText = "自分のノートを開いて，読み書きを続けられます．";
+  } else if (viewer) {
+    target = "/onboarding";
+    label = "個人 ID を登録する";
+    browserLabel = label;
+    endText = "個人 ID を登録すると，Karte Personal でノートを作成できます．";
+  }
+  const href = escape(target);
   return page("Karte | Markdown のノートを書いて，AI から読み書きする", `<div class="landing">
 <main>
 <section class="lp-hero" aria-labelledby="lp-title">
@@ -25,7 +51,7 @@ export function landing(context: PageContext) {
 <h1 id="lp-title">Markdown でノートを書き，<br><span>AI からも読み書きする．</span></h1>
 <p class="lp-lead">Karte は，メモや資料を Markdown で書くノートアプリです．デスクトップ版とブラウザ版があり，接続した AI にもノートの検索や作成を頼めます．</p>
 <div class="lp-actions">
-<a class="button primary" href="/auth/login">Google でログインしてはじめる <span aria-hidden="true">→</span></a>
+<a class="button primary" href="${href}">${label} <span aria-hidden="true">→</span></a>
 <a class="button secondary" href="${download}">デスクトップ版をダウンロード <span aria-hidden="true">↗</span></a>
 </div>
 <p class="lp-note">対応 OS：Windows，macOS，Linux</p>
@@ -82,14 +108,14 @@ export function landing(context: PageContext) {
 <h2 id="lp-apps">デスクトップ版とブラウザ版</h2>
 <div class="lp-apps">
 <article class="lp-app">${icon("desktop")}<h3>デスクトップ版</h3><p>Windows，macOS，Linux 用のアプリです．手元のフォルダーに Markdown ファイルを保存して管理します．</p><a href="${download}">GitHub からダウンロード <span aria-hidden="true">↗</span></a></article>
-<article class="lp-app">${icon("browser")}<h3>ブラウザ版</h3><p>Google アカウントでログインすると，アプリを入れなくても Karte Personal のノートを書いたり，検索したりできます．</p><a href="/auth/login">ログインする <span aria-hidden="true">→</span></a></article>
+<article class="lp-app">${icon("browser")}<h3>ブラウザ版</h3><p>Google アカウントでログインすると，アプリを入れなくても Karte Personal のノートを書いたり，検索したりできます．</p><a href="${href}">${browserLabel} <span aria-hidden="true">→</span></a></article>
 </div>
 <div class="lp-sync"><h3>デスクトップ版と Karte Personal の同期</h3><p>デスクトップ版で Karte Personal に接続し，「今すぐ同期」を押すと，個人のノートを取り込めます．取り込んだノートはデスクトップ版で編集でき，もう一度同期するとブラウザ版にも反映されます．</p></div>
 </section>
 
 <section class="lp-inner lp-start" aria-labelledby="lp-start">
-<div><h2 id="lp-start">Karte Personal をはじめる</h2><p>Google でログインしたら，自分の個人 ID を登録してください．</p></div>
-<a class="button primary" href="/auth/login">Google でログインしてはじめる <span aria-hidden="true">→</span></a>
+<div><h2 id="lp-start">${endTitle}</h2><p>${endText}</p></div>
+<a class="button primary" href="${href}">${label} <span aria-hidden="true">→</span></a>
 </section>
 </main>
 <footer class="lp-footer">

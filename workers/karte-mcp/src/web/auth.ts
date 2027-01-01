@@ -135,7 +135,7 @@ export function safeNext(value: unknown, limit = nextLimit) {
   const path = target.pathname;
   if (target.origin !== nextOrigin || encodedBackslash.test(path) ||
       (encodedSlash.test(path) && (!value.startsWith("/doc/") || !slashDocId(path)))) return;
-  if (path !== "/" && !["/admin", "/guide", "/connect", "/onboarding", "/register"].includes(path) &&
+  if (path !== "/" && !["/about", "/admin", "/guide", "/connect", "/onboarding", "/register"].includes(path) &&
       !path.startsWith("/doc/") && !path.startsWith("/@")) return;
   const next = path + target.search + target.hash;
   if (next.length <= limit) return next;
