@@ -10,11 +10,12 @@ import { sync } from "./sync/sync";
 import { syncHealth } from "./sync/health";
 import { web, webFallback } from "./web";
 import { response as webResponse } from "./web/layout";
+import { mermaidStart } from "./web/mermaid";
 
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    const webPath = ["/", "/about", "/guide", "/connect", "/onboarding", "/register", "/theme"].includes(url.pathname) ||
+    const webPath = ["/", "/about", "/guide", "/connect", "/onboarding", "/register", "/theme", mermaidStart].includes(url.pathname) ||
       ["/doc/", "/auth/", "/assets/", "/@"].some(prefix => url.pathname.startsWith(prefix)) ||
       ["/favicon.svg", "/favicon.ico", "/favicon-32x32.png", "/apple-touch-icon.png"].includes(url.pathname);
     if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {

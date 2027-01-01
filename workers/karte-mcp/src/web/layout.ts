@@ -88,7 +88,7 @@ export type PageContext = {
   viewer?: { handle?: string; shared: boolean; admin: boolean };
 };
 type PageOptions = {
-  status?: number; headers?: HeadersInit; section?: Section; script?: string; next?: string;
+  status?: number; headers?: HeadersInit; section?: Section; script?: string | string[]; next?: string;
   plainHeader?: boolean; formTargets?: string[]; landing?: boolean;
 };
 
@@ -126,7 +126,7 @@ export function page(title: string, body: string, context: PageContext,
   result.set("Content-Type", "text/html; charset=utf-8");
   if (!result.has("Referrer-Policy")) result.set("Referrer-Policy", "same-origin");
   const theme = context.theme === "system" ? "" : ` data-theme="${context.theme}"`;
-  const scripts = plainHeader ? [] : [themePath, ...(script ? [script] : [])];
+  const scripts = plainHeader ? [] : [themePath, ...(typeof script === "string" ? [script] : script ?? [])];
   return response(`<!doctype html>
 <html lang="ja"${theme}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)}</title>
