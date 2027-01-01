@@ -10,11 +10,33 @@ function toSeconds(part1: string, part2: string, part3?: string, part4?: string)
     return parseInt(part1, 10) * 60 + parseInt(part2, 10) + ms / 1000;
 }
 
-export function convertTimestampsToLinks(html: string): string {
-    return html.replace(bracketTimestampRegex, (match, p1, p2, p3, p4) => {
-        const totalSeconds = toSeconds(p1, p2, p3, p4);
-        return `<a href="#" class="timestamp-link" data-timestamp="${totalSeconds}">${match}</a>`;
-    });
+export function addTimestampLinks(doc: Document): void {
+    if (!doc.body) return;
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+
+    for (const node of textNodes) {
+        if (node.parentElement?.closest('a, script, style, svg, math, [data-katex], [data-mermaid]')) continue;
+        const matches = [...node.data.matchAll(bracketTimestampRegex)];
+        if (matches.length === 0) continue;
+
+        const fragment = doc.createDocumentFragment();
+        let offset = 0;
+        for (const match of matches) {
+            const [text, first, second, third, fraction] = match;
+            fragment.append(node.data.slice(offset, match.index));
+            const link = doc.createElement('a');
+            link.href = '#';
+            link.className = 'timestamp-link';
+            link.dataset.timestamp = String(toSeconds(first, second, third, fraction));
+            link.textContent = text;
+            fragment.append(link);
+            offset = match.index + text.length;
+        }
+        fragment.append(node.data.slice(offset));
+        node.replaceWith(fragment);
+    }
 }
 
 export function extractAudioPath(content: string): string | null {

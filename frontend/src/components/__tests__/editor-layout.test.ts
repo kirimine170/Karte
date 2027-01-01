@@ -393,10 +393,47 @@ describe('EditorLayout', () => {
 
             store.setPreviewHtml('<p>Updated preview</p>');
             for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(2);
-            expect(frame.write).toHaveBeenLastCalledWith('<p>Updated preview</p>');
+            expect(frame.write).toHaveBeenLastCalledWith(expect.stringContaining('<p>Updated preview</p>'));
         } finally {
             layout.destroy();
         }
+    });
+
+    it('keeps received HTML under the inbox sanitizer after switching from a Personal note', () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('karte-personal/note.md');
+        store.setPreviewHtml('<html><head></head><body><div data-mermaid="flowchart LR">Diagram</div></body></html>');
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+
+        try {
+            const frame = document.querySelector<HTMLIFrameElement>('#preview')!;
+            expect(frame.contentDocument?.querySelector('[data-mermaid]')).not.toBeNull();
+            store.setCurrentPath(`content/inbox/2027-01/${'a'.repeat(64)}/message.md`);
+            store.setPreviewHtml(`<p onclick="alert(1)"><strong>Mail body</strong></p>
+                <script>alert(1)</script><style>p{display:none}</style><iframe src="/image/secret"></iframe>
+                <a href="/image/secret">Attachment</a><img src="/image/secret" alt="Preview">
+                <svg></svg><math></math><div data-mermaid="flowchart LR"><pre>Diagram source</pre></div>`);
+
+            const next = document.querySelector<HTMLIFrameElement>('#preview')!;
+            expect(next).not.toBe(frame);
+            const mail = next.contentDocument!;
+            expect(mail.querySelector('strong')?.textContent).toBe('Mail body');
+            expect(mail.querySelector('pre')?.textContent).toBe('Diagram source');
+            expect(mail.body.textContent).toContain('AttachmentPreview');
+            expect(mail.querySelector('script, iframe, svg, math, a, img, [onclick], [data-mermaid]')).toBeNull();
+            expect(mail.querySelectorAll('style')).toHaveLength(1);
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('requires the path-aware renderer for a Personal note', async () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('karte-personal/note.md');
+        store.setMarkdownContent('# Synced note');
+        await expect(updateDocumentPreview(mockApi)).rejects.toThrow('同期ノート');
+        expect(mockApi.PreviewMarkdown).not.toHaveBeenCalled();
     });
 
     it.each(['report.PDF', 'notes.BOARD.md'])('does not write preview HTML for %s', (path) => {

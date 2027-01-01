@@ -18,14 +18,122 @@ import (
 
 func TestPersonalPreviewIsSelfContained(t *testing.T) {
 	app := &App{dataDir: t.TempDir()}
-	if err := os.WriteFile(filepath.Join(app.dataDir, "local.md"), []byte("workspace only"), 0600); err != nil {
+	theme := filepath.Join(app.dataDir, "themes", "default", "preview.html")
+	if err := os.MkdirAll(filepath.Dir(theme), 0700); err != nil {
 		t.Fatal(err)
 	}
-	html, err := app.PreviewMarkdownForPath("karte-personal/example.md", "# Note\n\n@import(local.md)\n\n<script>alert(1)</script>")
-	if err != nil || !strings.Contains(html, "<h1>Note</h1>") || !strings.Contains(html, "@import(local.md)") ||
-		strings.Contains(html, "workspace only") || strings.Contains(html, "<script") {
-		t.Fatalf("unexpected Personal preview: %s, %v", html, err)
+	for name, data := range map[string]string{
+		theme:                                   `<script id="workspace-script">alert(1)</script>{{CONTENT}}`,
+		filepath.Join(app.dataDir, "local.md"):  "workspace only",
+		filepath.Join(app.dataDir, "local.csv"): "x,y\n1,2\n",
+	} {
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	markdown := `---
+marp: true
+layout: workspace
+---
+
+# Note
+
+@import(type=md path=local.md)
+
+@chart(type=scatter path=local.csv x=x y=y)
+
+@chart(path=missing.csv x=x y=y)
+
+@figure(id=local src=local.png)
+
+![Alt text](/image/local.png)
+
+$x$ and $$y$$
+
+$$$z$$$
+
+` + "```mermaid\nflowchart LR\nA --> B\n```\n\n" + `<p onclick="alert(1)">Safe text</p>
+
+</body><head><script id="note-script">alert(1)</script></head><body>
+
+<iframe src="/image/local.png"></iframe>
+`
+	html, err := app.PreviewMarkdownForPath("karte-personal/example.md", markdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<h1>Note</h1>`, `@import(type=md path=local.md)`, `@chart(type=scatter path=local.csv`,
+		`@chart(path=missing.csv`, `@figure(id=local src=local.png)`, `Alt text`, `<p>Safe text</p>`,
+		`data-katex="x"`, `data-katex="y"`, `data-katex="z"`, `data-mermaid="flowchart LR`,
+		`id="karte-katex-bootstrap"`, `id="karte-mermaid-bootstrap"`, `script-src 'sha256-`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("Personal preview is missing %q", want)
+		}
+	}
+	_, body, _ := strings.Cut(html, "</head>")
+	for _, unwanted := range []string{`onclick=`, `<script`, `<iframe`, `<img`, `<svg`, `workspace only`, `class="karte-chart`, `class="marp-slide`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("Personal preview body contains %q", unwanted)
+		}
+	}
+	if strings.Contains(html, `id="workspace-script"`) || strings.Contains(html, `id="note-script"`) {
+		t.Fatal("Personal preview includes a script from outside the renderer")
+	}
+}
+
+func TestLocalPreviewUsesRendererAssets(t *testing.T) {
+	app := &App{dataDir: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(app.dataDir, "points.csv"), []byte("x,y\n1,2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	markdown := "$x$\n\n$$y$$\n\n$$$z$$$\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n@chart(path=points.csv x=x y=y)"
+	html, err := app.PreviewMarkdownForPath("content/note.md", markdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`data-katex="x"`, `data-katex="y"`, `data-katex="z"`, `class="karte-chart"`,
+		`data-mermaid="flowchart LR`, `const dark = theme ? theme === "dark"`, `securityLevel: "strict"`, `<HtmlDomNode>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("local preview is missing %q", want)
+		}
+	}
+	if strings.Contains(html, `<HtmlDomNode data-printout=`) {
+		t.Fatal("printout attributes modified the KaTeX library")
+	}
+	if got := app.injectPDFRenderHelpers(html); got != html || strings.Contains(got, "cdn.jsdelivr.net") {
+		t.Fatal("PDF export added legacy helpers to a document with bundled libraries")
+	}
+	legacy := `<html><head></head><body><div class="mermaid">flowchart LR</div></body></html>`
+	if got := app.injectPDFRenderHelpers(legacy); !strings.Contains(got, "karte-pdf-enhancers") || !strings.Contains(got, "/mermaid/dist/mermaid.min.js") {
+		t.Fatal("PDF export lost legacy Mermaid support")
+	}
+
+	t.Run("layout with legacy loaders", func(t *testing.T) {
+		layout := filepath.Join("themes", "default", "preview.html")
+		content, err := os.ReadFile(layout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workspaceLayout := filepath.Join(app.dataDir, layout)
+		if err := os.MkdirAll(filepath.Dir(workspaceLayout), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(workspaceLayout, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		html, err := app.PreviewMarkdownForPath("content/note.md", markdown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, unwanted := range []string{"cdn.jsdelivr.net/npm/mermaid", "cdn.jsdelivr.net/npm/katex", "mermaid.initialize({ startOnLoad: true });"} {
+			if strings.Contains(html, unwanted) {
+				t.Errorf("offline rendering kept a legacy loader %q", unwanted)
+			}
+		}
+		if !strings.Contains(html, `<article>`) || !strings.Contains(html, `id="karte-mermaid-bootstrap"`) {
+			t.Fatal("expected the workspace layout and bundled Mermaid")
+		}
+	})
 }
 
 func TestPreviewMarkdownForPathResolvesDocumentRelativeImages(t *testing.T) {

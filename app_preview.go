@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -13,9 +12,6 @@ import (
 	fm "karte/internal/frontmatter"
 	"karte/internal/personalsync"
 	"karte/internal/preview"
-
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
 )
 
 // PreviewMarkdown renders markdown content to HTML.
@@ -27,15 +23,10 @@ func (a *App) PreviewMarkdown(content string) (string, error) {
 // the base for document-relative assets such as Web Clip images.
 func (a *App) PreviewMarkdownForPath(currentPath, content string) (string, error) {
 	if strings.HasPrefix(currentPath, personalsync.EditorPrefix) {
-		// Synced text must not resolve workspace imports, layouts or assets.
-		var html bytes.Buffer
-		md := goldmark.New(goldmark.WithExtensions(extension.GFM))
-		if err := md.Convert([]byte(content), &html); err != nil {
-			return "", err
-		}
-		return html.String(), nil
+		return preview.RenderPersonal(content)
 	}
-	return a.previewService().Render(currentPath, content)
+	html, err := a.previewService().Render(currentPath, content)
+	return preview.UseDocumentTheme(preview.UseBundledAssets(html)), err
 }
 
 func (a *App) previewService() preview.Service {
@@ -456,24 +447,6 @@ func (a *App) finishMarkdownPreview(html, markdownBody string, frontMatter *fm.F
 		}
 	} else {
 		a.logInfo("PreviewMarkdown: no sourceDocID, skipping version warning check")
-	}
-
-	// Debug: log a sample of the generated HTML to check for KaTeX processing
-	if strings.Contains(html, "katex-inline") || strings.Contains(html, "katex-block") {
-		// Extract a sample of KaTeX content
-		inlineMatch := regexp.MustCompile(`<span class="katex-inline">([^<]+)</span>`)
-		blockMatch := regexp.MustCompile(`<div class="katex-block">([^<]+)</div>`)
-		if m := inlineMatch.FindStringSubmatch(html); len(m) > 1 {
-			a.logInfo(fmt.Sprintf("PreviewMarkdown: Found inline math in HTML: %q", m[1]))
-		}
-		if m := blockMatch.FindStringSubmatch(html); len(m) > 1 {
-			// Limit length to avoid huge logs
-			sample := m[1]
-			if len(sample) > 100 {
-				sample = sample[:100] + "..."
-			}
-			a.logInfo(fmt.Sprintf("PreviewMarkdown: Found block math in HTML: %q", sample))
-		}
 	}
 
 	html = a.applyPrintoutConfigToPreviewHTML(html, frontMatter)

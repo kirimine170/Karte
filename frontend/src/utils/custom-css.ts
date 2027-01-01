@@ -75,7 +75,7 @@ export function getBasePreviewCSS(): string {
         font: 16px/1.7 var(--font-ui);
       }
       article { background: var(--panel); color: var(--ink); }
-      article :where(h1, h2, h3, h4, h5, h6) { color: var(--ink); }
+      body :where(h1, h2, h3, h4, h5, h6) { color: var(--ink); }
       h1, h2, h3 { margin-top: 1.2em; }
       a, a:is(:hover, :focus, :active) {
         color: var(--accent);
@@ -89,6 +89,13 @@ export function getBasePreviewCSS(): string {
       kbd { background: var(--ink); color: var(--panel); }
       blockquote { border-inline-start: 3px solid var(--line-strong); color: var(--ink); }
       blockquote footer, figure figcaption { color: var(--muted); }
+      :root[data-theme="dark"] .karte-chart svg {
+        background: var(--panel);
+      }
+      :root[data-theme="dark"] .karte-chart svg :is(text, [fill="#111"]) { fill: var(--ink); }
+      :root[data-theme="dark"] .karte-chart svg [fill="white"] { fill: var(--panel); }
+      :root[data-theme="dark"] .karte-chart svg [stroke="#111"] { stroke: var(--ink); }
+      :root[data-theme="dark"] .karte-chart svg [stroke="#ddd"] { stroke: var(--line-strong); }
       del, ins { color: var(--ink); }
       del { text-decoration: line-through; }
       ins { text-decoration: underline; }
@@ -168,19 +175,21 @@ export function injectCustomCSS(html: string, customCss: string, theme: Theme): 
         html = `<style id="karte-custom-css">${cssToInject}</style>\n${html}`;
     }
 
-    if (html.includes('<html')) {
-        html = html.replace(/<html([^>]*)>/i, (_match, attrs) => {
-            const normalized = attrs.replace(/\s*data-theme="[^"]*"/i, '');
-            return `<html${normalized} data-theme="${theme}">`;
-        });
-    }
-
-    return html;
+    return setPreviewTheme(html, theme);
 }
 
 export function applyCustomCssToHtml(content: string, html: string, customCss: string, theme: Theme): string {
     if (isMarpMarkdown(content)) {
-        return html;
+        return setPreviewTheme(html, theme);
     }
     return injectCustomCSS(html, customCss, theme);
+}
+
+function setPreviewTheme(html: string, theme: Theme): string {
+    return html
+        .replace('<script id="karte-mermaid-bootstrap">', `<script id="karte-mermaid-bootstrap" data-preview-theme="${theme}">`)
+        .replace(/<html\b([^>]*)>/i, (_match, attrs: string) => {
+            const normalized = attrs.replace(/\s+data-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, '');
+            return `<html${normalized} data-theme="${theme}">`;
+        });
 }

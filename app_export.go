@@ -256,19 +256,25 @@ func exportHTMLToPDFWithRenderer(ctx context.Context, html, pdfPath string) erro
 }
 
 func (a *App) injectPDFRenderHelpers(html string) string {
-	html = a.ensurePDFRenderAssets(html)
-	if strings.Contains(html, "karte-pdf-enhancers") {
+	// Keep the fallback for older layouts and legacy markup. Renderer documents
+	// already include their own fonts, libraries and bootstraps when needed.
+	legacyMath := !strings.Contains(html, `id="karte-katex-bootstrap"`) &&
+		(strings.Contains(html, `class="katex-inline"`) || strings.Contains(html, `class="katex-block"`))
+	legacyMermaid := !strings.Contains(html, `id="karte-mermaid-bootstrap"`) &&
+		(strings.Contains(html, `class="mermaid"`) || strings.Contains(html, `class="language-mermaid"`) || strings.Contains(html, `class="lang-mermaid"`))
+	if (!legacyMath && !legacyMermaid) || strings.Contains(html, "karte-pdf-enhancers") {
 		return html
 	}
+	html = ensurePDFRenderAssets(html, legacyMath, legacyMermaid)
 	script := `<script id="karte-pdf-enhancers">
-(function() {
+(function(legacyMath, legacyMermaid) {
   function decodeHtmlEntities(text) {
     var textarea = document.createElement('textarea');
     textarea.innerHTML = text;
     return textarea.value;
   }
   function renderKaTeX() {
-    if (typeof katex === 'undefined') return;
+    if (!legacyMath || typeof katex === 'undefined') return;
     document.querySelectorAll('.katex-inline').forEach(function(el) {
       if (el.querySelector('.katex')) return;
       var raw = el.innerHTML.trim();
@@ -296,7 +302,7 @@ func (a *App) injectPDFRenderHelpers(html string) string {
     });
   }
   function renderMermaid() {
-    if (typeof mermaid === 'undefined') return;
+    if (!legacyMermaid || typeof mermaid === 'undefined') return;
     convertMermaidCodeBlocks();
     var nodes = document.querySelectorAll('.mermaid:not([data-processed])');
     if (nodes.length === 0) return;
@@ -323,7 +329,7 @@ func (a *App) injectPDFRenderHelpers(html string) string {
       if (attempts > 200) {
         clearInterval(timer);
       }
-      if (typeof katex !== 'undefined' && typeof mermaid !== 'undefined') {
+      if ((!legacyMath || typeof katex !== 'undefined') && (!legacyMermaid || typeof mermaid !== 'undefined')) {
         clearInterval(timer);
       }
     }, 50);
@@ -333,7 +339,7 @@ func (a *App) injectPDFRenderHelpers(html string) string {
   } else {
     schedule();
   }
-})();
+})(` + fmt.Sprintf("%t, %t", legacyMath, legacyMermaid) + `);
 </script>`
 	if strings.Contains(html, "</body>") {
 		return strings.Replace(html, "</body>", script+"</body>", 1)
@@ -344,7 +350,7 @@ func (a *App) injectPDFRenderHelpers(html string) string {
 	return html + script
 }
 
-func (a *App) ensurePDFRenderAssets(html string) string {
+func ensurePDFRenderAssets(html string, legacyMath, legacyMermaid bool) string {
 	const (
 		mermaidCDN = "https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"
 		katexCSS   = "https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css"
@@ -352,13 +358,13 @@ func (a *App) ensurePDFRenderAssets(html string) string {
 	)
 
 	var inserts []string
-	if !strings.Contains(html, mermaidCDN) {
+	if legacyMermaid && !strings.Contains(html, mermaidCDN) {
 		inserts = append(inserts, `<script src="`+mermaidCDN+`"></script>`)
 	}
-	if !strings.Contains(html, katexCSS) {
+	if legacyMath && !strings.Contains(html, katexCSS) {
 		inserts = append(inserts, `<link rel="stylesheet" href="`+katexCSS+`">`)
 	}
-	if !strings.Contains(html, katexJS) {
+	if legacyMath && !strings.Contains(html, katexJS) {
 		inserts = append(inserts, `<script src="`+katexJS+`"></script>`)
 	}
 	if len(inserts) == 0 {
@@ -372,9 +378,8 @@ func (a *App) ensurePDFRenderAssets(html string) string {
 	if strings.Contains(html, "<head>") {
 		return strings.Replace(html, "<head>", "<head>\n"+injection+"\n", 1)
 	}
-	if strings.Contains(strings.ToLower(html), "<html") {
-		re := regexp.MustCompile(`(?i)<html([^>]*)>`)
-		return re.ReplaceAllString(html, `<html$1><head>`+injection+`</head>`)
+	if match := documentRootTag.FindStringIndex(html); match != nil {
+		return html[:match[1]] + "<head>" + injection + "</head>" + html[match[1]:]
 	}
 	if strings.Contains(strings.ToLower(html), "<!doctype html>") {
 		re := regexp.MustCompile(`(?i)<!doctype html>`)
@@ -411,18 +416,17 @@ func upsertPrintoutMeta(html, printoutName string) string {
 }
 
 func setHTMLDataPrintoutAttr(html, printoutName string) string {
-	htmlTagRe := regexp.MustCompile(`(?i)<html([^>]*)>`)
-	if htmlTagRe.MatchString(html) {
-		return htmlTagRe.ReplaceAllStringFunc(html, func(tag string) string {
-			attrRe := regexp.MustCompile(`(?i)\sdata-printout=["'][^"']*["']`)
-			if attrRe.MatchString(tag) {
-				return attrRe.ReplaceAllString(tag, fmt.Sprintf(` data-printout="%s"`, printoutName))
-			}
-			return strings.TrimSuffix(tag, ">") + fmt.Sprintf(` data-printout="%s">`, printoutName)
-		})
+	if match := documentRootTag.FindStringIndex(html); match != nil {
+		tag := html[match[0]:match[1]]
+		attr := fmt.Sprintf(` data-printout="%s"`, printoutName)
+		attrRe := regexp.MustCompile(`(?i)\sdata-printout=["'][^"']*["']`)
+		tag = attrRe.ReplaceAllString(tag[:len(tag)-1], "") + attr + ">"
+		return html[:match[0]] + tag + html[match[1]:]
 	}
 	return `<html data-printout="` + printoutName + `">` + html + `</html>`
 }
+
+var documentRootTag = regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`)
 
 func injectIntoHead(html, fragment string) string {
 	if strings.Contains(html, "</head>") {
@@ -431,9 +435,8 @@ func injectIntoHead(html, fragment string) string {
 	if strings.Contains(html, "<head>") {
 		return strings.Replace(html, "<head>", "<head>\n"+fragment+"\n", 1)
 	}
-	if strings.Contains(strings.ToLower(html), "<html") {
-		re := regexp.MustCompile(`(?i)<html([^>]*)>`)
-		return re.ReplaceAllString(html, `<html$1><head>`+fragment+`</head>`)
+	if match := documentRootTag.FindStringIndex(html); match != nil {
+		return html[:match[1]] + "<head>" + fragment + "</head>" + html[match[1]:]
 	}
 	if strings.Contains(strings.ToLower(html), "<!doctype html>") {
 		re := regexp.MustCompile(`(?i)<!doctype html>`)

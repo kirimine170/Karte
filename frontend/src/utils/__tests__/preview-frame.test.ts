@@ -5,31 +5,24 @@ let iframe: HTMLIFrameElement;
 let controller: AbortController;
 
 beforeEach(() => {
-    vi.useFakeTimers();
     document.body.innerHTML = '<iframe></iframe>';
     iframe = document.querySelector('iframe')!;
     controller = new iframe.contentDocument!.defaultView!.AbortController();
 });
 
-afterEach(() => {
-    controller.abort();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-});
+afterEach(() => controller.abort());
 
-it('cancels enhancement and removes the timestamp listener when the frame is disposed', () => {
+it('removes the timestamp listener when the frame is disposed', async () => {
     const onTimestamp = vi.fn();
     window.addEventListener('karte-timestamp-click', onTimestamp);
     try {
-        writePreviewFrame(iframe, '<a class="timestamp-link" href="#" data-timestamp="3">0:03</a>', controller.signal);
-        const doc = iframe.contentDocument!;
-        const link = doc.querySelector('a')!;
+        writePreviewFrame(iframe, '<p>Recording [0:03]</p>', controller.signal);
+        await vi.waitFor(() => expect(iframe.contentDocument!.querySelector('a')).not.toBeNull());
+        const link = iframe.contentDocument!.querySelector<HTMLAnchorElement>('a')!;
         link.click();
         expect(onTimestamp).toHaveBeenCalledOnce();
 
         controller.abort();
-        vi.runAllTimers();
-        expect(doc.querySelector('script')).toBeNull();
         expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(true);
         expect(onTimestamp).toHaveBeenCalledOnce();
     } finally {
@@ -37,18 +30,16 @@ it('cancels enhancement and removes the timestamp listener when the frame is dis
     }
 });
 
-it('cancels the Mermaid resize frame after rendering', async () => {
-    const requestFrame = vi.fn(() => 42);
-    const cancelFrame = vi.fn();
-    vi.stubGlobal('requestAnimationFrame', requestFrame);
-    vi.stubGlobal('cancelAnimationFrame', cancelFrame);
-    const mermaid = { initialize: vi.fn(), run: vi.fn() };
-    Object.assign(iframe.contentWindow!, { mermaid });
-    writePreviewFrame(iframe, '<pre><code class="language-mermaid">graph TD</code></pre>', controller.signal);
-
-    await vi.runAllTimersAsync();
-    expect(mermaid.run).toHaveBeenCalledOnce();
-    expect(requestFrame).toHaveBeenCalledOnce();
-    controller.abort();
-    expect(cancelFrame).toHaveBeenCalledExactlyOnceWith(42);
+it('preserves renderer source and leaves library loading to the document', async () => {
+    writePreviewFrame(iframe, `
+        <div class="karte-mermaid" data-mermaid='flowchart LR\nA["[0:03]"]'><pre>Source [0:03]</pre></div>
+        <span class="katex" data-katex="[0:03]">[0:03]</span>
+        <pre><code class="language-mermaid">Code</code></pre>
+        <p>Recording [0:03]</p>`, controller.signal);
+    const doc = iframe.contentDocument!;
+    expect(doc.querySelector('[data-mermaid]')?.getAttribute('data-mermaid')).toBe('flowchart LR\nA["[0:03]"]');
+    expect(doc.querySelector('[data-katex]')?.textContent).toBe('[0:03]');
+    expect(doc.querySelector('.language-mermaid')?.textContent).toBe('Code');
+    await vi.waitFor(() => expect(doc.querySelectorAll('a.timestamp-link')).toHaveLength(1));
+    expect(doc.querySelector('script[src], link[href]')).toBeNull();
 });

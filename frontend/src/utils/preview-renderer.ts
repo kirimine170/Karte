@@ -1,13 +1,14 @@
 import type { WailsAppAPI } from '../types/wails-api';
-import { useCustomCssStore, useDocStore, useUIStore } from '../stores/index';
-import { applyCustomCssToHtml } from './custom-css';
-import { convertTimestampsToLinks } from './preview-audio';
+import { useDocStore } from '../stores/index';
 import { prepareMarkdownForPreview } from './preview-content';
 import { isPersonalNote } from './file-label';
 
 async function renderPreparedPreview(prepared: string, api: WailsAppAPI, currentPath: string): Promise<string> {
     if (currentPath && api.PreviewMarkdownForPath) {
         return api.PreviewMarkdownForPath(currentPath, prepared);
+    }
+    if (isPersonalNote(currentPath)) {
+        throw new Error('同期ノートのプレビューにはパスを指定できる描画機能が必要です．');
     }
     return api.PreviewMarkdown(prepared);
 }
@@ -39,8 +40,6 @@ export async function updateDocumentPreview(
     const state = useDocStore.getState();
     if (!canCommit(state)) return false;
 
-    const { customCss } = useCustomCssStore.getState();
-    const { theme } = useUIStore.getState();
-    state.setPreviewHtml(convertTimestampsToLinks(applyCustomCssToHtml(prepared, html, customCss, theme)), content);
+    state.setPreviewHtml(html, content);
     return true;
 }
