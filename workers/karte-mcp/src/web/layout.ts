@@ -89,10 +89,10 @@ export type PageContext = {
 };
 type PageOptions = {
   status?: number; headers?: HeadersInit; section?: Section; script?: string; next?: string;
-  plainHeader?: boolean; formTargets?: string[];
+  plainHeader?: boolean; formTargets?: string[]; landing?: boolean;
 };
 
-function header({ theme, viewer }: PageContext, next: string, section?: Section) {
+function header({ theme, viewer, url }: PageContext, next: string, section?: Section) {
   const link = (key: Section, href: string, label: string) =>
     `<a href="${escape(href)}"${section === key ? ' aria-current="page"' : ""}>${label}</a>`;
   const home = personalPath(viewer?.handle);
@@ -104,6 +104,7 @@ ${viewer?.handle ? link("keys", home + "/connect", "AI 接続キー") : ""}
 ${link("guide", "/guide", "接続ガイド")}
 ${viewer?.shared ? link("shared", "/", "Karte Team") : ""}
 ${viewer?.admin ? link("admin", "/admin", "管理") : ""}
+${viewer ? `<a href="/about"${url.pathname === "/about" ? ' aria-current="page"' : ""}>Karte について</a>` : ""}
 </div>
 <div class="controls">
 <form action="/theme" method="post">
@@ -120,7 +121,7 @@ ${viewer ? '<form action="/auth/logout" method="post"><button class="button seco
 
 export function page(title: string, body: string, context: PageContext,
   { status = 200, headers, section, script, next = context.url.pathname + context.url.search,
-    plainHeader = false, formTargets }: PageOptions = {}) {
+    plainHeader = false, formTargets, landing = false }: PageOptions = {}) {
   const result = new Headers(headers);
   result.set("Content-Type", "text/html; charset=utf-8");
   if (!result.has("Referrer-Policy")) result.set("Referrer-Policy", "same-origin");
@@ -132,6 +133,7 @@ export function page(title: string, body: string, context: PageContext,
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"><link rel="stylesheet" href="${stylePath}">
+${landing ? `<meta name="description" content="Karte は，Markdown でメモや資料を残すノートアプリです．デスクトップ版，ブラウザ版，AI からノートを読み書きできます．"><link rel="stylesheet" href="/assets/landing.css">` : ""}
 ${scripts.map(path => `<script src="${path}" defer></script>`).join("")}</head>
 <body>${plainHeader ? '<header class="topbar"><div class="brand"><img class="brand-mark" src="/favicon.svg" alt="" width="24" height="24">Karte</div></header>' : header(context, next, section)}
 ${body}</body></html>`, status, result, scripts.at(-1), formTargets);

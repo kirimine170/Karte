@@ -227,7 +227,7 @@ node scripts/beta-config.mjs alpha && \
 
 ## Web の案内と個人ノート
 
-未ログインで `/` を開くと，Karte の紹介と AI の接続手順を表示します．
+未ログインで `/` を開くと，Karte の紹介ページを表示します．ログインの有無にかかわらず，`/about` でも紹介ページを開けます．AI の接続手順は `/guide` にあります．招待制βのチーム用 Worker では，未ログインの `/` にも接続ガイドを表示します．
 `/guide` と `/connect` はログイン後も開けます．接続先は共有の `/mcp` です．
 
 D1 に `0014_personal_workspaces.sql` を適用すると，`/onboarding` で個人 ID を選び，
