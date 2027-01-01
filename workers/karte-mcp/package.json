@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "jose": "^6.2.19",
-    "katex": "0.18.1",
+    "katex": "0.18.2",
     "markdown-it": "^15.0.3",
     "yaml": "^2.9.1"
   }
