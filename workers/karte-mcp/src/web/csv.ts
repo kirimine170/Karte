@@ -1,6 +1,7 @@
 import type { MarkdownIt, Token } from "markdown-it";
 import { safeCsvPath, sharedCsvPath } from "../csv";
 import { levels, webScope } from "../policy";
+import { parseChart, renderChart, type ChartSpec } from "./chart";
 
 const maxRows = 500;
 const maxColumns = 50;
@@ -10,19 +11,27 @@ const invalid = "CSV の形式を確認してください．";
 const tooLarge = "CSV のサイズが大きすぎます．";
 const tooMany = "CSV の行や列が多すぎます．";
 
-type CsvImport = { path: string; select?: string };
+type CsvImport = { kind: "table"; path: string; select?: string };
+type CsvRequest = CsvImport | ({ kind: "chart" } & ChartSpec);
+type CsvDirective = CsvRequest | { kind: "error"; message: string };
 interface Note { body: string; relative_path: string; sensitivity: string }
 interface CsvFile { body: string | null; issue: "size" | "format" | null }
 
-function directive(line: string): CsvImport | undefined {
+function directive(line: string): CsvDirective | undefined {
+  if (line.startsWith("@chart(")) {
+    const spec = parseChart(line);
+    if (typeof spec === "string") return { kind: "error", message: spec };
+    if (spec) return { kind: "chart", ...spec };
+    return;
+  }
   const simple = /^@import\s+(\S+\.csv)\s*$/i.exec(line);
-  if (simple) return { path: simple[1] };
+  if (simple) return { kind: "table", path: simple[1] };
   const args = /^@import\((.*?)\)\s*$/.exec(line)?.[1];
   if (args === undefined) return;
   const values = new Map(Array.from(args.matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"([^"]*)"/g),
     ([, key, value]) => [key, value]));
   const path = values.get("path");
-  if (values.get("type") === "csv" && path) return { path, select: values.get("select") };
+  if (values.get("type") === "csv" && path) return { kind: "table", path, select: values.get("select") };
 }
 
 function pathsFor(path: string, note: string) {
@@ -59,37 +68,35 @@ function csvRows(body: string): string[][] | string {
   return rows.length ? rows : invalid;
 }
 
-function table(body: string, select: string | undefined, escape: (value: string) => string) {
-  const rows = csvRows(body);
-  if (typeof rows === "string") return rows;
-  const [head, ...data] = rows;
+function table([head, ...data]: string[][], select: string | undefined, escape: (value: string) => string) {
   const indexes = select?.trim() ? select.split(",").map(name => head.indexOf(name.trim())).filter(index => index >= 0)
     : head.map((_, index) => index);
   if (!indexes.length) return "指定された列が CSV にありません．";
   if (indexes.length > maxColumns) return tooMany;
   const row = (values: string[], tag: "th" | "td") =>
     "<tr>" + indexes.map(index => `<${tag}>${escape(values[index])}</${tag}>`).join("") + "</tr>";
-  return `<table class="csv"><thead>${row(head, "th")}</thead><tbody>${data.map(values => row(values, "td")).join("")}</tbody></table>\n`;
+  return { html: `<table class="csv"><thead>${row(head, "th")}</thead><tbody>${data.map(values => row(values, "td")).join("")}</tbody></table>\n` };
 }
 
 export function useCsv(markdown: MarkdownIt) {
   // Inline parsing consumes code spans before examining anything inside them.
-  markdown.inline.ruler.before("text", "csv_import", (state, silent) => {
-    if (silent || state.linkLevel || !state.src.startsWith("@import", state.pos)) return false;
+  markdown.inline.ruler.before("text", "csv_request", (state, silent) => {
+    if (silent || state.linkLevel || (!state.src.startsWith("@chart(", state.pos) &&
+      !state.src.startsWith("@import", state.pos))) return false;
     const start = state.pos ? state.src.lastIndexOf("\n", state.pos - 1) + 1 : 0;
     if (!/^[ \t]*$/.test(state.src.slice(start, state.pos))) return false;
     const newline = state.src.indexOf("\n", state.pos);
     const end = newline < 0 ? state.posMax : Math.min(newline, state.posMax);
     const line = state.src.slice(state.pos, end);
     const request = directive(line);
-    if (!request) return false;
-    const token = state.push("csv_import", "", 0);
+    if (request === undefined) return false;
+    const token = state.push("csv_request", "", 0);
     token.content = line;
     token.meta = request;
     state.pos = end;
     return true;
   });
-  markdown.renderer.rules.csv_import = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+  markdown.renderer.rules.csv_request = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
   markdown.renderer.rules.csv_block = (tokens, index) => tokens[index].content;
 }
 
@@ -97,11 +104,12 @@ export async function renderNote(markdown: MarkdownIt, db: D1Database, root: str
   const env = {};
   const tokens = markdown.parse(note.body, env);
   const output: Token[] = [];
-  const requests: Promise<void>[] = [];
+  const requests: Promise<{ block: Token; request: CsvRequest; rows: string[][] | string }>[] = [];
+  const message = (value: string) => `<p>${markdown.utils.escapeHtml(value)}</p>\n`;
   const scope = webScope("read")!;
   const allowed = scope.levels.filter(level => levels.indexOf(level) <= levels.indexOf(note.sensitivity));
 
-  async function load({ path, select }: CsvImport) {
+  async function load(path: string) {
     for (const candidate of pathsFor(path, note.relative_path)) {
       // Count all matching files before checking sensitivity so an ambiguous path never resolves.
       const { results } = await db.prepare(`SELECT
@@ -114,7 +122,7 @@ export async function renderNote(markdown: MarkdownIt, db: D1Database, root: str
       if (results.length !== 1) return missing;
       const { body, issue } = results[0];
       if (issue) return issue === "size" ? tooLarge : invalid;
-      return body === null ? missing : table(body, select, markdown.utils.escapeHtml);
+      return body === null ? missing : csvRows(body);
     }
     return missing;
   }
@@ -123,7 +131,7 @@ export async function renderNote(markdown: MarkdownIt, db: D1Database, root: str
     const open = tokens[i];
     const inline = tokens[i + 1];
     const close = tokens[i + 2];
-    if (open.type !== "paragraph_open" || !inline.children?.some(token => token.type === "csv_import")) {
+    if (open.type !== "paragraph_open" || !inline.children?.some(token => token.type === "csv_request")) {
       output.push(open);
       continue;
     }
@@ -141,23 +149,43 @@ export async function renderNote(markdown: MarkdownIt, db: D1Database, root: str
     for (const [index, token] of inline.children.entries()) {
       if (index > 0 && inline.children[index - 1].type === "csv_block" && isBreak(token)) continue;
       depth += token.nesting;
-      if (token.type !== "csv_import" || depth !== 0) {
+      if (token.type !== "csv_request" || depth !== 0) {
         children.push(token);
         continue;
       }
       if (children.length && isBreak(children.at(-1)!)) children.pop();
       paragraph();
-      const block = Object.assign(token, { type: "csv_block", block: true,
-        content: "<p>1つの文書に表示できる CSV は 12 件までです．</p>\n" });
+      const request = token.meta as CsvDirective;
+      const block = Object.assign(token, { type: "csv_block", block: true, content: "" });
       output.push(block);
-      if (requests.length < maxImports) {
-        requests.push(load(token.meta as CsvImport).catch(() => missing).then(html => {
-          block.content = html.startsWith("<table") ? html : `<p>${html}</p>\n`;
-        }));
+      if (request.kind === "error") {
+        block.content = message(request.message);
+      } else if (requests.length >= maxImports) {
+        block.content = message(`1つの文書に表示できる CSV は ${maxImports} 件までです．`);
+      } else {
+        requests.push(load(request.path).catch(() => missing).then(rows => ({ block, request, rows })));
       }
     }
     paragraph();
   }
-  await Promise.all(requests);
+  let figures = 0;
+  const ids = new Set<string>();
+  for (const { block, request, rows } of await Promise.all(requests)) {
+    if (typeof rows === "string") {
+      block.content = message(rows);
+    } else if (request.kind === "table") {
+      const result = table(rows, request.select, markdown.utils.escapeHtml);
+      block.content = typeof result === "string" ? message(result) : result.html;
+    } else {
+      const result = ids.has(request.id) ? "グラフの ID（id）が重複しています．" : renderChart(request, rows, figures + 1);
+      if (typeof result === "string") {
+        block.content = message(result);
+      } else {
+        block.content = result.html;
+        figures++;
+        if (request.id) ids.add(request.id);
+      }
+    }
+  }
   return markdown.renderer.render(output, markdown.options, env);
 }
