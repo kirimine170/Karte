@@ -26,6 +26,22 @@ test.each(["$$", "$$$"])("renders single-line and fenced display math delimited 
   }
 });
 
+test.each(["$$", "$$$"])("renders multiline display math starting beside %s", fence => {
+  for (const close of [fence, "\n" + fence]) {
+    const html = markdown.render(fence + "x\n+ y" + close + "\n\n# After");
+    expect(html).toMatch(/^<div class="karte-math-display">/);
+    expect(html).toMatch(/<math\b[^>]+display="block"/);
+    expect(html).toContain("<mi>x</mi><mo>+</mo><mi>y</mi>");
+    expect(html).not.toContain("<ul>");
+    expect(html).toContain("</div>\n<h1>After</h1>");
+  }
+});
+
+test.each(["$$", "$$$"])("leaves multiline math starting with %s unparsed when unclosed", fence => {
+  const html = markdown.render(fence + "x\nstill text\n\n# After");
+  expect(html).toBe("<p>" + fence + "x\nstill text</p>\n<h1>After</h1>\n");
+});
+
 test("leaves code, escaped delimiters and incomplete math alone", () => {
   const html = markdown.render([
     "`$x$` and ```$$y$$``` and `$$$z$$$`",

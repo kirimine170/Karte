@@ -56,26 +56,36 @@ function blockMath(state: StateBlock, start: number, limit: number, silent: bool
   if (size < 2 || size > 3 || sCount[start] - blkIndent >= 4) return false;
 
   const openEnd = from + size;
-  let next = start + 1;
+  let last = start;
   let content: string;
   if (src.slice(openEnd, to).trim()) {
-    const end = mathEnd(src, openEnd, to, size);
-    if (end < 0 || src.slice(end + size, to).trim()) return false;
-    content = src.slice(openEnd, end).trim();
+    let end = mathEnd(src, openEnd, to, size);
+    while (end < 0 && last + 1 < limit) {
+      last++;
+      if (sCount[last] < blkIndent && !state.isEmpty(last)) return false;
+      end = mathEnd(src, bMarks[last] + tShift[last], eMarks[last], size);
+    }
+    if (end < 0 || src.slice(end + size, eMarks[last]).trim()) return false;
+    content = src.slice(openEnd, last === start ? end : to);
+    if (last > start) {
+      const lines = state.getLines(start + 1, last + 1, sCount[start], false);
+      const suffixLength = eMarks[last] - end;
+      content += "\n" + lines.slice(0, -suffixLength);
+    }
   } else {
     const fence = "$".repeat(size);
-    while (next < limit) {
-      if (sCount[next] < blkIndent && !state.isEmpty(next)) return false;
-      if (sCount[next] - blkIndent < 4 &&
-          src.slice(bMarks[next] + tShift[next], eMarks[next]).trimEnd() === fence) break;
-      next++;
+    for (last = start + 1; last < limit; last++) {
+      if (sCount[last] < blkIndent && !state.isEmpty(last)) return false;
+      if (sCount[last] - blkIndent < 4 &&
+          src.slice(bMarks[last] + tShift[last], eMarks[last]).trimEnd() === fence) break;
     }
-    if (next === limit) return false;
-    content = state.getLines(start + 1, next, sCount[start], false).trim();
-    next++;
+    if (last === limit) return false;
+    content = state.getLines(start + 1, last, sCount[start], false);
   }
+  content = content.trim();
   if (!content) return false;
   if (silent) return true;
+  const next = last + 1;
   const token = state.push("math_block", "", 0);
   token.content = content;
   token.map = [start, next];
