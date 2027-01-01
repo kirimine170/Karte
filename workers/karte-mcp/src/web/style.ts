@@ -223,6 +223,19 @@ table { border-collapse: collapse; }
 td, th { padding: .35rem .65rem; border: 1px solid var(--line); }
 th { background: var(--bg); }
 .csv :is(th, td) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 4rem; }
+.karte-chart-figure { margin: 1.2em 0; }
+.karte-chart svg { display: block; max-width: 100%; height: auto; margin-inline: auto; fill: var(--ink); }
+.karte-chart .chart-grid { stroke: var(--line); }
+.karte-chart .chart-axis { stroke: var(--ink); stroke-width: 1.5; }
+.karte-chart .chart-curve { fill: none; stroke: var(--ink); stroke-width: 2; }
+.karte-chart .chart-marker { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
+.karte-chart .chart-bar { fill: var(--ink); stroke: var(--ink); }
+.karte-chart .chart-bar[data-series="1"] { fill: color-mix(in srgb, var(--ink) 68%, var(--panel)); }
+.karte-chart .chart-bar[data-series="2"] { fill: color-mix(in srgb, var(--ink) 38%, var(--panel)); }
+.karte-chart .chart-bar[data-series="3"] { fill: color-mix(in srgb, var(--ink) 16%, var(--panel)); }
+:root[data-theme="hc"] .karte-chart .chart-grid { stroke: #888; }
+.karte-chart-figure figcaption { margin: .45em 0; font-size: .92em; line-height: 1.45; }
+.chart-source { display: block; color: var(--muted); }
 @media screen and (min-width: 701px) {
   body:has(.workspace) { height: 100dvh; }
   .workspace { min-height: 0; }
@@ -256,6 +269,7 @@ th { background: var(--bg); }
   a { text-decoration: underline; }
   a:focus-visible { outline: none; box-shadow: none; }
   .paper :is(h1, h2, h3, h4, h5, h6) { break-after: avoid-page; }
+  .karte-chart-figure { break-inside: avoid-page; }
   .meta { display: block; break-inside: avoid-page; }
   .meta div { display: block; }
   .meta dt, .meta dd { display: inline; }
