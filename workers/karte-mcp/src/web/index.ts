@@ -1,4 +1,3 @@
-import MarkdownIt from "markdown-it";
 import { listDocuments, read, webQueryLimit, webRecentLimit, webSearchLimit } from "../documents";
 import { audit } from "../mcp";
 import { oauthConfig } from "../oauth";
@@ -7,44 +6,29 @@ import type { Env } from "../shared";
 import { syncNotice } from "../sync/health";
 import { admin } from "./admin";
 import { callback, list, cookie, cookieValue, isSameOrigin, login, loginCookie, loginNext, safeNext, session, sessionCookie, webConfig } from "./auth";
-import { renderNote, useCsv } from "./csv";
+import { renderNote } from "./csv";
 import { personalHandle, personalPath } from "../personal";
 import { ephyLink, ephyUnlink } from "./ephy";
 import { escape, guidePath, listBack, message, missingPage, page, printPath, printScript, redirect, requestTheme, response,
   stylePath, themeAge, themeChoice, themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
 import { landing, landingCss, landingStyle } from "./landing";
+import { mermaidPath, mermaidScript, mermaidStart } from "./mermaid";
 import { onboarding, onboardingPath, onboardingScript, personalWorkspace, readForm } from "./personal";
 import { personalConnect, revokeConfirmation } from "./personal-connect";
+import { markdown, noteScripts } from "./render";
 import { css } from "./style";
 
 const scripts = new Map([
   [printPath, printScript], [guidePath, guideScript], [themePath, themeScript], [onboardingPath, onboardingScript],
+  [mermaidStart, mermaidScript],
 ]);
-const iconPaths = new Map([
+const assetTypes = new Map([
   ["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"],
   ["/favicon-32x32.png", "image/png"], ["/apple-touch-icon.png", "image/png"],
+  [mermaidPath, "text/javascript; charset=utf-8"], ["/assets/mermaid/LICENSE", "text/plain; charset=utf-8"],
 ]);
 const personalRoute = /^\/@([^/]+)(?:\/(.*))?$/;
-const markdown = new MarkdownIt({ html: false });
-markdown.disable("image");
-markdown.core.ruler.after("block", "table_alignment", state => {
-  for (const token of state.tokens) {
-    if (token.type !== "th_open" && token.type !== "td_open") continue;
-    const style = token.attrGet("style");
-    const align = typeof style === "string" ? /^text-align:(left|center|right)$/.exec(style)?.[1] : undefined;
-    if (align) token.attrs = [["class", "align-" + align]];
-  }
-});
-useCsv(markdown);
-markdown.validateLink = href => {
-  try {
-    const url = new URL(href, "https://karte.invalid/");
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
 
 const sensitivityLabels = new Map([
   ["internal", "内部向け"], ["public", "公開"], ["confidential", "機密"], ["restricted", "閲覧制限あり"],
@@ -83,7 +67,7 @@ async function workspace(env: Env, actor: string, context: PageContext) {
   let id: string | undefined;
   let title = "Karte Team";
   let preview = "<p>一覧から文書を選ぶか，検索してください．</p>";
-  let printable = false;
+  let script: string[] | undefined;
   if (url.pathname !== "/") {
     const dot = url.searchParams.get("id");
     try {
@@ -99,8 +83,9 @@ async function workspace(env: Env, actor: string, context: PageContext) {
     if (found?.document) {
       const doc = found.document;
       title = doc.title;
-      printable = true;
-      preview = `${metadata(doc)}<article>${await renderNote(markdown, env.DB, env.DRIVE_ROOT_FOLDER_ID, doc)}</article>`;
+      const html = await renderNote(markdown, env.DB, env.DRIVE_ROOT_FOLDER_ID, doc);
+      script = noteScripts(html);
+      preview = `${metadata(doc)}<article>${html}</article>`;
     } else return missingPage(context);
   }
 
@@ -116,6 +101,7 @@ async function workspace(env: Env, actor: string, context: PageContext) {
   const capped = results.length === limit ? `<p class="search-limit">上位 ${limit} 件を表示しています．</p>` : "";
   const notice = await syncNotice(env.DB).catch(() => undefined);
   const banner = notice ? `<p class="sync-notice" role="status">${escape(notice.message)}</p>` : "";
+  const printable = script !== undefined;
   return page(printable ? `${title} | Karte Team` : title, `${banner}<main class="workspace ${printable ? "has-detail" : "list-only"}">
 <section class="sidebar" aria-labelledby="list-title">
 ${printable ? "" : '<h1 class="list-heading">Karte Team</h1>'}
@@ -127,7 +113,7 @@ ${capped}
 <div class="list">${list}</div></section>
 <div class="preview"><div class="paper">${printable ? listBack("/", query, "文書一覧へ戻る") : ""}<h1>${escape(title)}</h1>
 ${printable ? '<button id="print" class="button secondary" type="button">印刷</button>' : ""}${preview}</div></div>
-</main>`, context, { section: "shared", script: printable ? printPath : undefined });
+</main>`, context, { section: "shared", script });
 }
 
 type User = NonNullable<Awaited<ReturnType<typeof session>>>;
@@ -186,9 +172,10 @@ export async function webFallback(request: Request, env: Env, url: URL) {
 export async function web(request: Request, env: Env, url: URL) {
   const path = url.pathname;
   const config = webConfig(env, request, url);
-  if (env.ASSETS && iconPaths.has(path) && (config || oauthConfig(env, request, url))) {
+  const assetType = assetTypes.get(path);
+  if (env.ASSETS && assetType && (config || oauthConfig(env, request, url))) {
     if (request.method !== "GET" && request.method !== "HEAD") return response(null, 405, { Allow: "GET, HEAD" });
-    // Pass validators through so unchanged icons can be answered with 304.
+    // Pass validators through so unchanged assets can be answered with 304.
     const conditional = new Headers();
     for (const name of ["If-None-Match", "If-Modified-Since"]) {
       const value = request.headers.get(name);
@@ -197,7 +184,7 @@ export async function web(request: Request, env: Env, url: URL) {
     const asset = await env.ASSETS.fetch(new Request(url.origin + path, { method: "GET", headers: conditional }));
     if (asset.status !== 200 && asset.status !== 304) return response(null, 404);
     const headers = new Headers(asset.headers);
-    headers.set("Content-Type", iconPaths.get(path)!);
+    headers.set("Content-Type", assetType);
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Cache-Control", "public, max-age=86400");
     const empty = request.method === "HEAD" || asset.status === 304;
@@ -297,7 +284,7 @@ export async function web(request: Request, env: Env, url: URL) {
       if (match[2] === "ephy/unlink") return await ephyUnlink(request, env.DB, handle, context);
       const revoke = !post && /^connect\/revoke\/([^/]+)$/.exec(match[2] ?? "");
       if (revoke) return await revokeConfirmation(env.DB, handle, revoke[1], context);
-      return await personalWorkspace(request, env, handle, user.email, match[2] ?? "", context, body => markdown.render(body));
+      return await personalWorkspace(request, env, handle, user.email, match[2] ?? "", context);
     }
     return await workspace(env, "web:" + user.email, context);
   } catch {

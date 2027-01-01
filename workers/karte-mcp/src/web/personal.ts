@@ -4,7 +4,8 @@ import {
 } from "../personal";
 import { bodyBytes, type Env } from "../shared";
 import { activeEphyLink, ephyAskUrl, ephyOrigin } from "../ephy-links";
-import { escape, formError, invalidField, listBack, missingPage, page, printPath, redirect, response, tokyoTime, type PageContext } from "./layout";
+import { escape, formError, invalidField, listBack, missingPage, page, redirect, response, tokyoTime, type PageContext } from "./layout";
+import { markdown, noteScripts } from "./render";
 
 export const onboardingPath = "/assets/onboarding.js";
 export const onboardingScript = `
@@ -92,14 +93,14 @@ const prefixedId = /^([A-Za-z0-9][A-Za-z0-9_-]{0,15})-[a-f0-9]{8}(?:-[a-f0-9]{4}
 const notices = { saved: "保存しました．", deleted: "ノートを削除しました．" };
 
 export async function personalWorkspace(request: Request, env: Env, handle: string, email: string,
-  subpath: string, context: PageContext, renderMarkdown: (body: string) => string) {
+  subpath: string, context: PageContext) {
   const db = env.DB;
   const { url } = context;
   const home = personalPath(handle);
   const post = request.method === "POST";
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, queryLimit);
   const render = async (title: string, content: string,
-    { status, id, notice, script }: { status?: number; id?: string; notice?: keyof typeof notices; script?: string } = {}) => {
+    { status, id, notice, script }: { status?: number; id?: string; notice?: keyof typeof notices; script?: string[] } = {}) => {
     const notes = await personalList(db, handle, query);
     const items = notes.map(note => {
       const target = home + "/doc/" + encodeURIComponent(note.doc_id);
@@ -199,10 +200,11 @@ ${content}</div></div></main>`,
   const ask = target && link?.ephy_email === email.toLowerCase()
     ? ephyAskUrl(target, `Karte Personal のノート「${existing.title}」（${url.origin}${doc}）について相談したいです．`)
     : undefined;
+  const html = markdown.render(existing.body);
   return render(existing.title, `<div class="actions">
 <button id="print" class="button secondary" type="button">印刷</button>
 <a class="button primary" href="${escape(doc)}/edit">編集</a>
 <a class="button danger" href="${escape(doc)}/delete" aria-label="削除（「${escape(existing.title)}」）">削除</a>
 </div>${ask ? `<p class="ephy-ask"><a href="${escape(ask)}" rel="noreferrer">ephy にお願いする</a></p>` : ""}
-<article>${renderMarkdown(existing.body)}</article>`, { id, script: printPath, notice });
+<article>${html}</article>`, { id, script: noteScripts(html), notice });
 }

@@ -189,6 +189,30 @@ h1 { margin: 0 0 .75rem; font-size: clamp(1.45rem, 3vw, 2rem); }
 .ephy-details { display: grid; gap: .4rem; margin: 1rem 0; }
 .ephy-ask { margin: .6rem 0 0; font-size: .9rem; }
 article { margin-top: 1.4rem; padding-top: .75rem; border-top: 1px solid var(--line); overflow-x: auto; }
+.karte-math-display { display: block; overflow-x: auto; text-align: center; margin: 1rem 0; padding: .5rem 0; }
+.karte-math-display math { font-size: 1.2em; }
+.katex-error { color: var(--danger); }
+.karte-mermaid {
+  margin: 1rem 0; padding: 1rem; overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  --mermaid-background: var(--bg);
+  --mermaid-edgeLabelBackground: var(--bg);
+}
+.karte-mermaid > svg { display: block; height: auto; max-inline-size: 100%; margin-inline: auto; }
+.karte-mermaid-source, .karte-mermaid-error { margin: 0; }
+.karte-mermaid-error { margin-bottom: .5rem; color: var(--danger); }
+:root[data-theme="hc"] .karte-mermaid {
+  --mermaid-mainBkg: var(--panel);
+  --mermaid-primaryColor: var(--panel);
+  --mermaid-primaryTextColor: var(--ink);
+  --mermaid-nodeTextColor: var(--ink);
+  --mermaid-primaryBorderColor: var(--line);
+  --mermaid-lineColor: var(--ink);
+  --mermaid-dropShadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .karte-mermaid :is(.edge-step-dot, .edge-step-highlight) { display: none; }
+}
 pre { overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .8rem; }
 :not(pre) > code { background: var(--bg); padding: .1em .25em; }
 blockquote { margin-inline: 0; padding-inline: 1rem; border-left: 3px solid var(--line-strong); }
