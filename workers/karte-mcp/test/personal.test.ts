@@ -49,7 +49,13 @@ test("serves the public guide without any document data", async () => {
   const reader = browser(cookie);
   expectRedirect(await reader.post("/onboarding", { handle: "my-notes" }), "/@my-notes", 303);
   expect((await reader.post("/@my-notes/new", { title: "PersonalDocSecret" })).status).toBe(303);
-  for (const path of ["/", "/guide", "/connect"]) {
+  const introduction = await request("/", undefined, personal);
+  expect(introduction.status).toBe(200);
+  assertSecurity(introduction);
+  const introductionHtml = await introduction.text();
+  expect(introductionHtml).toContain('<div class="landing">');
+  expect(introductionHtml).not.toMatch(/SharedDocSecret|PersonalDocSecret|my-notes/);
+  for (const path of ["/guide", "/connect"]) {
     const response = await request(path, undefined, personal);
     expect(response.status).toBe(200);
     assertSecurity(response);

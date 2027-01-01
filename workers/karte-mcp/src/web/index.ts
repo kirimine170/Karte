@@ -13,6 +13,7 @@ import { ephyLink, ephyUnlink } from "./ephy";
 import { escape, guidePath, listBack, message, missingPage, page, printPath, printScript, redirect, requestTheme, response,
   stylePath, themeAge, themeChoice, themeCookie, themePath, themeScript, validTheme, type PageContext } from "./layout";
 import { guide, guideScript } from "./guide";
+import { landing, landingCss, landingStyle } from "./landing";
 import { onboarding, onboardingPath, onboardingScript, personalWorkspace, readForm } from "./personal";
 import { personalConnect, revokeConfirmation } from "./personal-connect";
 import { css } from "./style";
@@ -243,6 +244,7 @@ export async function web(request: Request, env: Env, url: URL) {
   if (env.ASSETS && /^\/assets\/guide\/[a-z-]+\.webp$/.test(path)) {
     return env.ASSETS.fetch(url.origin + path);
   }
+  if (path === landingStyle) return response(landingCss, 200, { "Content-Type": "text/css; charset=utf-8" });
   const script = scripts.get(path);
   if (script) return response(script, 200, { "Content-Type": "text/javascript; charset=utf-8" });
   if (path.startsWith("/assets/")) return response("404", 404);
@@ -284,6 +286,7 @@ export async function web(request: Request, env: Env, url: URL) {
     if (user && !user.shared && sharedPage) return redirect(personalPath(handle));
     const match = personal ? personalRoute.exec(path) : null;
     if (personal && (!handle || match?.[1] !== handle)) return missingPage(context);
+    if (path === "/" && !user && env.BETA_HOST === undefined) return landing(context);
     if (guidePage || !user) return guide(context);
     if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);
     if (match && handle) {

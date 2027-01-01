@@ -44,8 +44,10 @@ test("checks the host before serving web routes and sends visitors to Google thr
   const publicHome = await request("/?q=synthetic");
   expect(publicHome.status).toBe(200);
   const html = await publicHome.text();
+  expect(html).toContain('<div class="landing">');
   expect(html).toContain('href="/auth/login">Google でログインしてはじめる');
-  expect(html).toContain("Google でログインして ID を登録すると，ここに自分の接続先 URL が表示されます．");
+  const guide = await (await request("/guide")).text();
+  expect(guide).toContain("Google でログインして ID を登録すると，ここに自分の接続先 URL が表示されます．");
   expect(html).not.toContain(origin + "/mcp");
   assertSecurity(publicHome);
   const doc = await request("/doc/x");
