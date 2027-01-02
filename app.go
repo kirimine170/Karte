@@ -41,6 +41,7 @@ type App struct {
 	googleDriveCancel context.CancelFunc
 	googleAutoSync    atomic.Pointer[googlesync.AutoSyncResult]
 	personal          personalsync.Service
+	updates           updateState
 
 	ephyV2ConfigRoot string
 	ctx              context.Context
@@ -211,6 +212,13 @@ func NewApp() *App {
 // NewAppWithFileSystem creates a new App with the provided FileSystem.
 func NewAppWithFileSystem(fs FileSystem) *App {
 	return &App{fs: fs, googleSession: googlesync.NewDesktopSession()}
+}
+
+func (a *App) appContext() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
 }
 
 // IsTranslocated tells the editor whether to show the macOS startup notice.

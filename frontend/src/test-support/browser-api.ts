@@ -105,6 +105,21 @@ export function createBrowserApi() {
     };
 
     return researchWallPreview({
+        async GetAppVersion() {
+            return { version: '0.0.0-dev', commit: '', os: '', arch: '' };
+        },
+
+        async CheckForUpdate(manual) {
+            return { status: manual ? 'unpublished' : 'skipped' };
+        },
+
+        async GetAutoUpdateCheck() {
+            return true;
+        },
+
+        async SetAutoUpdateCheck(_enabled: boolean) {
+        },
+
         async IsTranslocated() {
             return false;
         },

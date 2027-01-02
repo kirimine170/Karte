@@ -16,6 +16,7 @@ import { ImageGallery } from './components/image-gallery';
 import { CsvGallery } from './components/csv-gallery';
 import { bindGoogleLogin } from './components/google-login';
 import { bindPersonalSync } from './components/personal-sync';
+import { bindUpdate } from './components/update';
 import { EphyReview } from './components/ephy-review';
 import { Inbox } from './components/inbox';
 import { PostLab } from './components/post-lab';
@@ -69,7 +70,7 @@ export class App {
             postLab: null,
         };
 
-    private readonly googleLoginEvents = new AbortController();
+    private readonly componentEvents = new AbortController();
 
     async init(): Promise<void> {
         console.log('Initializing Karte application...');
@@ -133,8 +134,10 @@ export class App {
         // コンポーネントの初期化
         this.components.topbar = new Topbar(this.api);
         this.components.topbar.init();
+        const updateMenu = document.getElementById('updateMenu');
+        if (updateMenu) bindUpdate(updateMenu, this.api, this.runtime!, this.componentEvents.signal);
         const googleLogin = document.querySelector<HTMLDetailsElement>('#googleLogin');
-        if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.googleLoginEvents.signal, this.runtime!);
+        if (googleLogin) bindGoogleLogin(googleLogin, this.api, this.componentEvents.signal, this.runtime!);
 
         this.components.sidebar = new Sidebar(this.api);
         this.components.sidebar.init();
@@ -597,7 +600,7 @@ export class App {
     }
 
     destroy(): void {
-        this.googleLoginEvents.abort();
+        this.componentEvents.abort();
         // 最終的なログを保存
         if (this.api) {
             eventLogger.saveToBackend().catch(err => {

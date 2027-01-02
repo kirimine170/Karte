@@ -324,7 +324,39 @@ export interface InboxItem {
     events: InboxEvent[] | null;
 }
 
+export interface AppVersion {
+    version: string;
+    commit: string;
+    os: string;
+    arch: string;
+}
+
+export type UpdateCheck =
+    | { status: 'skipped' | 'unpublished' | 'current' | 'failed' }
+    | {
+        status: 'available';
+        version: string;
+        publishedAt: string;
+        downloadable: boolean;
+        notify: boolean;
+        savedName?: string;
+    };
+
+export interface UpdateProgress {
+    version: string;
+    bytes: number;
+    total: number;
+}
+
 export interface WailsAppAPI {
+    GetAppVersion(): Promise<AppVersion>;
+    CheckForUpdate(manual: boolean): Promise<UpdateCheck>;
+    GetAutoUpdateCheck(): Promise<boolean>;
+    SetAutoUpdateCheck(enabled: boolean): Promise<void>;
+    DownloadUpdate(version: string): Promise<string>;
+    DismissUpdate(version: string): Promise<void>;
+    OpenUpdateFolder(version: string): Promise<void>;
+    OpenUpdateNotes(version: string): Promise<void>;
     IsTranslocated(): Promise<boolean>;
     GetRAGEvalDatasets(): Promise<RAGEvalDataset[]>;
     RunRAGEval(request: RAGEvalRequest): Promise<RAGEvalResult>;
