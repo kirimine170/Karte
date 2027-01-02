@@ -1,0 +1,262 @@
+name: Desktop build and package
+description: デスクトップアプリを検証して配布用の ZIP を作る
+inputs:
+  target:
+    description: buildmatrix のビルド対象
+    required: true
+  artifact_name:
+    description: ZIP の拡張子を除いた名前
+    required: true
+  generate_tags:
+    description: Wails のバインディング生成時のビルドタグ
+    default: ''
+  google_client_id:
+    description: 配布アプリ用の Google クライアント ID
+    default: ''
+  google_client_secret:
+    description: 配布アプリ用の Google クライアント設定
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Fetch pinned ASR models
+      if: github.event_name != 'pull_request'
+      shell: bash
+      run: ./scripts/fetch-asr-models.sh
+
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: true
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: '.node-version'
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Download Go dependencies
+      shell: bash
+      run: go mod download
+
+    - name: Install Wails CLI
+      shell: bash
+      run: |
+        wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+        test -n "$wails_version"
+        go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+
+    - name: Install PortAudio (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y portaudio19-dev
+
+    - name: Install Wails dependencies (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get install -y \
+          libgtk-3-dev \
+          libwebkit2gtk-4.0-dev \
+          libgdk-pixbuf2.0-dev \
+          libpango1.0-dev \
+          libatk1.0-dev \
+          libcairo2-dev \
+          libgirepository1.0-dev \
+          pkg-config
+
+    - name: Install PortAudio (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew update
+        brew install portaudio
+
+    - name: Install PortAudio (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed `
+          mingw-w64-x86_64-gcc `
+          mingw-w64-x86_64-pkg-config `
+          mingw-w64-x86_64-portaudio
+        "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        "PKG_CONFIG_PATH=C:\msys64\mingw64\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "CGO_ENABLED=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    - name: Add runtime DLLs to PATH (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $sherpaDir = go list -m -f "{{.Dir}}" github.com/k2-fsa/sherpa-onnx-go-windows
+        $dllDir = Join-Path $sherpaDir "lib\x86_64-pc-windows-gnu"
+        if (!(Test-Path $dllDir)) {
+          throw "sherpa-onnx runtime DLL directory not found: $dllDir"
+        }
+        $dllDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+    - name: Run EPHY outbox integrity regression tests
+      shell: bash
+      run: go test -race -count=1 -v ./internal/ephyoutbox ./cmd/karte-experiment
+
+    - name: Install frontend dependencies
+      working-directory: frontend
+      shell: bash
+      run: npm ci --no-audit
+
+    - name: Prepare placeholder dist
+      shell: bash
+      run: |
+        mkdir -p frontend/dist
+        touch frontend/dist/.placeholder
+
+    - name: Run Renderer dependency and contract tests
+      shell: bash
+      run: |
+        go test github.com/kirimine170/KarteRenderer/...
+        go test . -run 'Test(KarteRendererDependencyContractFixtures|ExportHTMLToPDFWithRendererUsesTemporaryHTMLInput)$'
+
+    - name: Set up Python for receipt OCR tests
+      id: ocr-python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+
+    - name: Run full native platform regression tests
+      env:
+        RECEIPT_OCR_PYTHON: ${{ steps.ocr-python.outputs.python-path }}
+        PYTHONUTF8: '1'
+      shell: bash
+      run: go test -count=1 ./...
+
+    - name: Run native platform vet checks
+      shell: bash
+      run: go vet ./...
+
+    - name: Prepare font file for Windows build
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        mkdir -p internal/pdf/fonts
+        echo "" > internal/pdf/fonts/NotoSansJP-Regular.ttf || touch internal/pdf/fonts/NotoSansJP-Regular.ttf
+
+    - name: Generate Wails JS bindings
+      env:
+        GENERATE_TAGS: ${{ inputs.generate_tags }}
+      shell: bash
+      run: |
+        if [ -n "$GENERATE_TAGS" ]; then
+          wails generate module -tags "$GENERATE_TAGS"
+        else
+          wails generate module
+        fi
+
+    - name: Build frontend assets
+      working-directory: frontend
+      shell: bash
+      run: npm run build
+
+    - name: Verify frontend/dist exists
+      shell: bash
+      run: |
+        if [ ! -d "frontend/dist" ] || [ -z "$(find frontend/dist -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+          echo "Error: frontend/dist is missing or empty"
+          exit 1
+        fi
+
+    - name: Check Google client settings
+      env:
+        KARTE_GOOGLE_CLIENT_ID: ${{ inputs.google_client_id }}
+        KARTE_GOOGLE_CLIENT_SECRET: ${{ inputs.google_client_secret }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      shell: bash
+      run: |
+        if [ -n "$KARTE_GOOGLE_CLIENT_ID" ] && [ -n "$KARTE_GOOGLE_CLIENT_SECRET" ]; then
+          echo "Google client settings are present"
+        else
+          echo "Google client settings are missing"
+          case "$GITHUB_REF" in
+            refs/heads/main) exit 1 ;;
+          esac
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
+            exit 1
+          fi
+        fi
+
+    - name: Build application
+      env:
+        KARTE_GOOGLE_CLIENT_ID: ${{ inputs.google_client_id }}
+        KARTE_GOOGLE_CLIENT_SECRET: ${{ inputs.google_client_secret }}
+        KARTE_VERSION: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name || '' }}
+      shell: bash
+      run: |
+        commit="$(git rev-parse HEAD)"
+        GITHUB_SHA="$commit" go run ./cmd/buildmatrix --targets "${{ inputs.target }}" --clean
+
+    - name: Verify MCP executable in artifact
+      shell: bash
+      run: |
+        binary="dist/${{ inputs.target }}/karte-mcp"
+        if [ "${{ inputs.target }}" = "windows" ]; then binary="${binary}.exe"; fi
+        test -s "$binary"
+        info="$(go version -m "$binary")"
+        case "${{ inputs.target }}" in
+          darwin-arm64) expected_os=darwin; expected_arch=arm64 ;;
+          darwin-amd64) expected_os=darwin; expected_arch=amd64 ;;
+          linux) expected_os=linux; expected_arch=amd64 ;;
+          windows) expected_os=windows; expected_arch=amd64 ;;
+        esac
+        grep -F "GOOS=$expected_os" <<< "$info"
+        grep -F "GOARCH=$expected_arch" <<< "$info"
+
+    - name: Bundle and verify macOS runtime dependencies
+      # PR builds omit the large ASR model payload but still bundle every
+      # runtime dylib，so their artifacts can be launched for native UAT.
+      if: runner.os == 'macOS'
+      env:
+        KARTE_REQUIRE_ASR_MODELS: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      shell: bash
+      run: |
+        ./scripts/package-macos-runtime.sh "dist/${{ inputs.target }}/Karte.app" "${{ inputs.target }}"
+        provenance="dist/${{ inputs.target }}/Karte.app/Contents/Resources/karte-build-provenance.json"
+        jq -e --arg revision "$(git rev-parse HEAD)" --arg target "${{ inputs.target }}" \
+          '.schema_version == "1.0" and .source_revision == $revision and .target == $target' \
+          "$provenance"
+
+    - name: Verify final macOS application code seal
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        codesign --verify --deep --strict --verbose=2 "dist/${{ inputs.target }}/Karte.app"
+        codesign --verify --strict --verbose=2 "dist/${{ inputs.target }}/karte-mcp"
+
+    - name: Archive artifact (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        cd "dist/${{ inputs.target }}"
+        ditto -c -k --sequesterRsrc --keepParent . "../../${{ inputs.artifact_name }}.zip"
+
+    - name: Archive artifact (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        cd "dist/${{ inputs.target }}"
+        zip -qry "../../${{ inputs.artifact_name }}.zip" .
+
+    - name: Archive artifact (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Compress-Archive -Path "dist/${{ inputs.target }}\*" -DestinationPath "${{ inputs.artifact_name }}.zip" -Force
+
+    - name: Upload build artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact_name }}
+        path: ${{ inputs.artifact_name }}.zip
+        if-no-files-found: error

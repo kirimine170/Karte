@@ -178,6 +178,7 @@ jobs:
       - name: Build Windows distribution
         shell: pwsh
         env:
+          KARTE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           KARTE_REQUIRE_FFMPEG: '1'
           KARTE_FFMPEG_BINARY: ${{ github.workspace }}\ffmpeg-runtime\bin\ffmpeg.exe
           KARTE_FFMPEG_RUNTIME_DIR: ${{ github.workspace }}\ffmpeg-runtime\bin

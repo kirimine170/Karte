@@ -1,0 +1,103 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      # Windows の署名付きリリースは windows-release.yml が扱う．
+      - '!v1.0.0'
+      - '!v1.0.0-rc.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    if: ${{ !github.event.deleted }}
+    runs-on: ${{ matrix.os }}
+    env:
+      GOFLAGS: -buildvcs=false
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+            artifact_name: Karte-macOS-apple-silicon
+            generate_tags: ""
+          - os: macos-15-intel
+            target: darwin-amd64
+            artifact_name: Karte-macOS-intel
+            generate_tags: ""
+          - os: ubuntu-22.04
+            target: linux
+            artifact_name: Karte-linux-amd64
+            generate_tags: universal
+          - os: windows-latest
+            target: windows
+            artifact_name: Karte-windows-amd64
+            generate_tags: universal
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and package desktop application
+        uses: ./.github/actions/desktop-build
+        with:
+          target: ${{ matrix.target }}
+          artifact_name: ${{ matrix.artifact_name }}
+          generate_tags: ${{ matrix.generate_tags }}
+          google_client_id: ${{ secrets.KARTE_GOOGLE_CLIENT_ID }}
+          google_client_secret: ${{ secrets.KARTE_GOOGLE_CLIENT_SECRET }}
+
+  publish:
+    name: Publish desktop release
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Write release manifest and checksums
+        shell: bash
+        run: |
+          commit="$(git rev-parse HEAD)"
+          go run ./cmd/desktop-manifest -dir release-assets -tag "$GITHUB_REF_NAME" \
+            -commit "$commit" -repo "$GITHUB_REPOSITORY"
+
+      - name: Publish tagged release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          case "${GITHUB_REF_NAME%%+*}" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes --latest=false "${prerelease[@]}" \
+            release-assets/*.zip release-assets/latest.json release-assets/SHA256SUMS.txt
