@@ -11,6 +11,7 @@ import (
 type Settings struct {
 	LastCheck time.Time `json:"last_check"`
 	Dismissed string    `json:"dismissed,omitempty"`
+	LastOffer *Release  `json:"last_offer,omitempty"`
 }
 
 func (s Settings) Due(now time.Time) bool {

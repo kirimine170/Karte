@@ -35,7 +35,7 @@ type UpdateProgress struct {
 	Total   int64  `json:"total"`
 }
 
-// CheckForUpdate は画面の起動時と，利用者が確認を選んだときに呼ばれる．
+// CheckForUpdate は画面の起動時と，自動確認の時刻，利用者が確認を選んだときに呼ばれる．
 func (a *App) CheckForUpdate(manual bool) UpdateCheck {
 	a.updates.mu.Lock()
 	defer a.updates.mu.Unlock()
@@ -47,15 +47,26 @@ func (a *App) CheckForUpdate(manual bool) UpdateCheck {
 	}
 	now := time.Now()
 	if !manual && !settings.Due(now) {
+		cached := a.updates.offer
+		if cached.Version == "" && settings.LastOffer != nil {
+			cached = *settings.LastOffer
+		}
+		if cached.Version != "" && cached.Validate() == nil && desktopupdate.Newer(cached.Version, a.GetAppVersion().Version) {
+			a.updates.offer = cached
+			return a.availableUpdate(cached, settings)
+		}
+		a.updates.offer = desktopupdate.Release{}
 		return UpdateCheck{Status: "skipped"}
 	}
 	settings.LastCheck = now
-	if err := settings.Save(); err != nil {
-		a.writeOperationalLog("WARN", "update_settings_save")
+	if a.updates.offer.Version != "" {
+		cached := a.updates.offer
+		settings.LastOffer = &cached
 	}
+	a.saveUpdateSettings(settings)
 	release, err := a.updates.client.Check(a.appContext())
 	if errors.Is(err, desktopupdate.ErrUnpublished) {
-		a.updates.offer = desktopupdate.Release{}
+		a.clearUpdateOffer(settings)
 		return UpdateCheck{Status: "unpublished"}
 	}
 	if err != nil {
@@ -64,10 +75,17 @@ func (a *App) CheckForUpdate(manual bool) UpdateCheck {
 	}
 	app := a.GetAppVersion()
 	if !desktopupdate.Newer(release.Version, app.Version) {
-		a.updates.offer = desktopupdate.Release{}
+		a.clearUpdateOffer(settings)
 		return UpdateCheck{Status: "current"}
 	}
 	a.updates.offer = release
+	settings.LastOffer = &release
+	a.saveUpdateSettings(settings)
+	return a.availableUpdate(release, settings)
+}
+
+func (a *App) availableUpdate(release desktopupdate.Release, settings desktopupdate.Settings) UpdateCheck {
+	app := a.GetAppVersion()
 	_, downloadable := release.Assets[app.OS+"-"+app.Arch]
 	result := UpdateCheck{
 		Status:       "available",
@@ -80,6 +98,20 @@ func (a *App) CheckForUpdate(manual bool) UpdateCheck {
 		result.SavedName = filepath.Base(a.updates.savedPath)
 	}
 	return result
+}
+
+func (a *App) clearUpdateOffer(settings desktopupdate.Settings) {
+	a.updates.offer = desktopupdate.Release{}
+	if settings.LastOffer != nil {
+		settings.LastOffer = nil
+		a.saveUpdateSettings(settings)
+	}
+}
+
+func (a *App) saveUpdateSettings(settings desktopupdate.Settings) {
+	if err := settings.Save(); err != nil {
+		a.writeOperationalLog("WARN", "update_settings_save")
+	}
 }
 
 func (a *App) DismissUpdate(version string) error {

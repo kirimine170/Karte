@@ -42,7 +42,10 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
     const error = detail.querySelector<HTMLElement>('[data-update-error]')!;
     let offer: Release | undefined;
     let checking = false;
-    let manualStarted = false;
+    let manualChecks = 0;
+    let autoPending = false;
+    let lastDismissed = '';
+    let deferredCheck: UpdateCheck | undefined;
     let downloading = false;
     let installHelp = '';
 
@@ -84,12 +87,17 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
     const check = async (manual: boolean) => {
         if (manual) {
             if (checking || downloading) return;
-            manualStarted = checking = checkButton.disabled = true;
+            manualChecks++;
+            checking = checkButton.disabled = true;
             detail.hidden = true;
             setError();
             status.textContent = '確認しています．';
             show();
+        } else {
+            autoPending = true;
         }
+        const startedManual = manualChecks;
+        const overlappingManual = !manual && checking;
         let result: UpdateCheck;
         try {
             result = await api.CheckForUpdate(manual);
@@ -98,17 +106,33 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
             result = { status: 'failed' };
         } finally {
             if (manual) checking = checkButton.disabled = false;
+            else autoPending = false;
         }
-        if (signal.aborted || (!manual && manualStarted)) return;
+        if (signal.aborted || (!manual && (overlappingManual || startedManual !== manualChecks))) return;
+        if (!manual && downloading) {
+            deferredCheck = result;
+            return;
+        }
+        apply(result, manual);
+    };
 
+    const apply = (result: UpdateCheck, manual: boolean) => {
         if (result.status === 'available') {
+            if (offer?.version === result.version && !offer.notify && offer.notify !== result.notify && lastDismissed === result.version) {
+                result = { ...result, notify: false };
+            }
             offer = result;
             renderNotice();
             if (manual) renderRelease(result);
+            else if (dialog.open && !detail.hidden) renderRelease(result);
         } else {
             if (result.status === 'current' || result.status === 'unpublished') {
                 offer = undefined;
                 renderNotice();
+                if (!manual && dialog.open && !detail.hidden) {
+                    detail.hidden = true;
+                    status.textContent = messages[result.status];
+                }
             }
             if (manual) status.textContent = messages[result.status];
         }
@@ -144,7 +168,15 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
             } finally {
                 downloading = checkButton.disabled = false;
                 renderRelease(release);
-                if (dialog.open && release.savedName) folder.focus();
+                if (deferredCheck) {
+                    const deferred = deferredCheck;
+                    deferredCheck = undefined;
+                    if (deferred.status === 'available' && deferred.version === release.version && release.savedName) {
+                        deferred.savedName = release.savedName;
+                    }
+                    if (!signal.aborted) apply(deferred, false);
+                }
+                if (dialog.open && release.savedName && !folder.hidden) folder.focus();
             }
         });
     }, { signal });
@@ -164,8 +196,15 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
             try {
                 await api.DismissUpdate(release.version);
                 release.notify = false;
+                lastDismissed = release.version;
+                if (offer?.version === release.version) {
+                    offer.notify = false;
+                }
+                if (deferredCheck?.status === 'available' && deferredCheck.version === release.version) {
+                    deferredCheck = { ...deferredCheck, notify: false };
+                }
                 renderNotice();
-                if (offer === release) dialog.close();
+                if (offer?.version === release.version) dialog.close();
             } finally {
                 later.disabled = false;
             }
@@ -195,5 +234,38 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
         version.textContent = '版番号を読み込めませんでした．';
         current.textContent = '不明';
     });
-    void check(false);
+    // 1 時間ごとに確認し，前回から 24 時間経っていればバックエンドが配信元に問い合わせる．
+    const automaticInterval = 60 * 60 * 1000;
+    let timer: number | undefined;
+    let lastAutomatic = Date.now();
+
+    const automatic = async () => {
+        window.clearTimeout(timer);
+        timer = undefined;
+        if (signal.aborted) return;
+        lastAutomatic = Date.now();
+        try {
+            if (!checking && !downloading && !autoPending) await check(false);
+        } finally {
+            schedule();
+        }
+    };
+
+    const schedule = () => {
+        window.clearTimeout(timer);
+        if (!signal.aborted) timer = window.setTimeout(() => void automatic(), automaticInterval);
+    };
+
+    const resume = () => {
+        if (document.visibilityState === 'hidden' || signal.aborted || autoPending) return;
+        const elapsed = Date.now() - lastAutomatic;
+        if (elapsed >= automaticInterval || elapsed < 0) void automatic();
+    };
+
+    if (!signal.aborted) {
+        void automatic();
+        window.addEventListener('focus', resume, { signal });
+        document.addEventListener('visibilitychange', resume, { signal });
+    }
+    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
 }

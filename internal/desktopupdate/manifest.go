@@ -57,28 +57,36 @@ func parseManifest(data []byte) (Release, error) {
 	if err := json.Unmarshal(data, &release); err != nil {
 		return Release{}, errors.New("配布情報の JSON が壊れています．")
 	}
+	if err := release.Validate(); err != nil {
+		return Release{}, err
+	}
+	return release, nil
+}
+
+// Validate は保存した配布情報が，配信元から受け取ったときと同じ条件を満たすか確かめる．
+func (release Release) Validate() error {
 	if release.Schema != 1 {
-		return Release{}, errors.New("配布情報の形式に対応していません．")
+		return errors.New("配布情報の形式に対応していません．")
 	}
 	version, err := buildinfo.TagVersion(release.Tag)
 	if err != nil || version != release.Version {
-		return Release{}, errors.New("配布情報の版番号が不正です．")
+		return errors.New("配布情報の版番号が不正です．")
 	}
 	if !buildinfo.ValidCommit(release.Commit) || release.PublishedAt.IsZero() {
-		return Release{}, errors.New("配布情報のコミットまたは公開日が不正です．")
+		return errors.New("配布情報のコミットまたは公開日が不正です．")
 	}
 	if !AllowedURL(release.NotesURL) {
-		return Release{}, errors.New("リリースノートの URL が不正です．")
+		return errors.New("リリースノートの URL が不正です．")
 	}
 	if len(release.Assets) == 0 {
-		return Release{}, errors.New("配布ファイルがありません．")
+		return errors.New("配布ファイルがありません．")
 	}
 	for _, asset := range release.Assets {
 		if err := asset.validate(); err != nil {
-			return Release{}, err
+			return err
 		}
 	}
-	return release, nil
+	return nil
 }
 
 func (a Asset) validate() error {

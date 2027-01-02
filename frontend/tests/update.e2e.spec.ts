@@ -116,3 +116,84 @@ test('起動時の通知から詳細を開き，検証済み ZIP の保存場所
     await page.getByRole('button', { name: 'アップデートを確認' }).click();
     await expect(dialog.getByText('新しい版があります．')).toBeVisible();
 });
+
+
+test('手動確認の後も自動確認を繰り返し，再読み込み後も更新の通知を表示する', async ({ page }) => {
+    const hour = 60 * 60 * 1000;
+    await page.clock.install({ time: new Date('2027-01-02T12:00:00Z') });
+    await page.route('**/src/api/wails-api.ts*', route => route.fulfill({
+        contentType: 'text/javascript',
+        body: `
+            import { createBrowserApi } from '/src/test-support/browser-api.ts';
+            export const getWailsRuntimeAPI = async () => ({ EventsOn: () => () => {} });
+            export async function getWailsAppAPI() {
+                return Object.assign(createBrowserApi(), {
+                    GetAppVersion: async () => ({ version: '0.9.0', commit: 'abc1234567890', os: 'linux', arch: 'amd64' }),
+                    CheckForUpdate: async (manual) => {
+                        sessionStorage.autoChecks = String(Number(sessionStorage.autoChecks || 0) + (manual ? 0 : 1));
+                        const last = Number(sessionStorage.lastCheck || 0);
+                        if (!manual && last && Date.now() - last < 24 * 60 * 60 * 1000) {
+                            return sessionStorage.savedOffer ? JSON.parse(sessionStorage.savedOffer) : { status: 'skipped' };
+                        }
+                        sessionStorage.lastCheck = String(Date.now());
+                        const version = sessionStorage.publishedVersion;
+                        if (version) {
+                            const offer = {
+                                status: 'available', version, publishedAt: '2027-01-02T12:00:00Z',
+                                downloadable: true, notify: sessionStorage.dismissed !== version,
+                            };
+                            sessionStorage.savedOffer = JSON.stringify(offer);
+                            return offer;
+                        }
+                        sessionStorage.removeItem('savedOffer');
+                        return { status: 'current' };
+                    },
+                    DismissUpdate: async (version) => {
+                        sessionStorage.dismissed = version;
+                        const offer = JSON.parse(sessionStorage.savedOffer);
+                        offer.notify = false;
+                        sessionStorage.savedOffer = JSON.stringify(offer);
+                    },
+                });
+            }
+        `,
+    }));
+    await page.goto('/');
+    const badge = page.locator('.more-controls > summary').getByText('更新あり');
+    const dialog = page.getByRole('dialog', { name: 'アップデート' });
+    const checks = () => page.evaluate(() => Number(sessionStorage.autoChecks || 0));
+    await expect.poll(checks).toBe(1);
+
+    await page.locator('.more-controls > summary').click();
+    await page.getByRole('button', { name: 'アップデートを確認' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('最新です．');
+    await dialog.getByRole('button', { name: '閉じる' }).click();
+
+    await page.evaluate(() => { sessionStorage.publishedVersion = '0.9.1'; });
+    await page.clock.fastForward(hour);
+    await expect.poll(checks).toBe(2);
+    await expect(badge).toBeHidden();
+    await page.clock.fastForward(24 * hour);
+    await expect(badge).toBeVisible();
+    await expect(dialog).toBeHidden();
+
+    await page.reload();
+    await expect(badge).toBeVisible();
+
+    await page.evaluate(() => { sessionStorage.publishedVersion = '0.9.2'; });
+    await page.clock.fastForward(24 * hour);
+    await expect(badge).toBeVisible();
+    await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.savedOffer).version)).toBe('0.9.2');
+    await page.locator('.more-controls > summary').click();
+    await page.getByRole('button', { name: 'アップデートの詳細' }).click();
+    await expect(dialog.getByText('0.9.2', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'あとで' }).click();
+    await expect(badge).toBeHidden();
+
+    await page.clock.fastForward(24 * hour);
+    await expect(badge).toBeHidden();
+    await page.evaluate(() => { sessionStorage.removeItem('publishedVersion'); });
+    await page.clock.fastForward(24 * hour);
+    await page.locator('.more-controls > summary').click();
+    await expect(page.getByRole('button', { name: 'アップデートの詳細' })).toBeHidden();
+});
