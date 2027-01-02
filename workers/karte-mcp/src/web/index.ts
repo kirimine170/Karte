@@ -274,8 +274,8 @@ export async function web(request: Request, env: Env, url: URL) {
     if (user && !user.shared && sharedPage) return redirect(personalPath(handle));
     const match = personal ? personalRoute.exec(path) : null;
     if (personal && (!handle || match?.[1] !== handle)) return missingPage(context);
-    if (aboutPage) return landing(context);
-    if (path === "/" && !user && env.BETA_HOST === undefined) return landing(context);
+    if (aboutPage) return landing(context, request.headers);
+    if (path === "/" && !user && env.BETA_HOST === undefined) return landing(context, request.headers);
     if (guidePage || !user) return guide(context);
     if (path === "/onboarding") return await onboarding(request, env.DB, user.email, context);
     if (match && handle) {

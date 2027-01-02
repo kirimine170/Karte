@@ -11,7 +11,7 @@ test("shows the introduction to signed-out visitors and links to login, download
   expect(html).toContain('<div class="landing">');
   for (const link of [
     "/auth/login", "/guide",
-    "https://github.com/kirimine170/Karte/releases/tag/latest-main-successful-build",
+    "https://github.com/kirimine170/Karte/releases/download/latest-main-successful-build/Karte-windows-amd64.zip",
     "https://hacksick.com/karte/privacy/", "https://hacksick.com/karte/terms/",
     "https://hacksick.com/", "mailto:info@hacksick.com",
   ]) expect(html).toContain(`href="${link}"`);
