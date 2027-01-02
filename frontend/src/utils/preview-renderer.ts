@@ -27,6 +27,7 @@ export async function updateDocumentPreview(
 
     const request = ++latestRequest;
     const fromDisk = reload && !source.hasUnsavedChanges;
+    let loaded: string | undefined;
     const canCommit = (state: ReturnType<typeof useDocStore.getState>) =>
         request === latestRequest && isCurrent() &&
         state.documentRevision === source.documentRevision && state.previewRevision === source.previewRevision &&
@@ -34,6 +35,7 @@ export async function updateDocumentPreview(
 
     try {
         const content = fromDisk ? await api.LoadFile(path) : source.markdownContent;
+        if (fromDisk) loaded = content;
         if (!canCommit(useDocStore.getState())) return false;
         const prepared = isPersonalNote(path) ? content : await prepareMarkdownForPreview(content, api);
         if (!canCommit(useDocStore.getState())) return false;
@@ -48,7 +50,8 @@ export async function updateDocumentPreview(
         const state = useDocStore.getState();
         if (!canCommit(state)) return false;
         console.error('Failed to update preview:', error);
-        state.setPreviewHtml(previewErrorHtml(error));
+        // A reload already read the newer file, so keep the editor on that text.
+        state.setPreviewHtml(previewErrorHtml(error), loaded);
         return true;
     }
 }

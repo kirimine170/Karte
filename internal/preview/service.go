@@ -129,7 +129,11 @@ func (s Service) Render(currentPath, content string) (string, error) {
 
 	// Render unsaved editor content directly through KarteRenderer. The data
 	// directory remains the trusted root for layouts and imports.
-	content = resolveChartPathsFromDocument(s.DataDir, currentPath, content)
+	// Experiment reports already resolve charts from the report folder.
+	experiment := frontMatter != nil && frontMatter.Raw != nil && frontMatter.Raw["experiment_figures"] != nil
+	if !experiment {
+		content = resolveChartPathsFromDocument(s.DataDir, currentPath, content)
+	}
 	var html string
 	var err error
 	handled := false

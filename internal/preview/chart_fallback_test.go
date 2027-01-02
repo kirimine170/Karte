@@ -74,3 +74,30 @@ func TestChartDirectivesInCodeStayLiteral(t *testing.T) {
 		t.Fatalf("chart text inside a code fence was changed: %q", replaced)
 	}
 }
+
+func TestFailedChartKeepsReferencesAndFollowingMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	content := "See @ref(trend).\n\n@chart(type=\"line\" path=\"missing.csv\" x=\"x\" y=\"y\" id=\"trend\")\n## 次の見出し\n- 項目\n"
+	html, err := Service{DataDir: dir}.Render("content/note.md", content)
+	if err != nil {
+		t.Fatalf("reference to a failed chart broke the preview: %v", err)
+	}
+	if !strings.Contains(html, "karte-chart-error") || !strings.Contains(html, "<h2") || !strings.Contains(html, "<li>") {
+		t.Fatalf("failed chart message hid the following Markdown")
+	}
+}
+
+func TestIndentedFenceMarkerDoesNotEndCodeBlock(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "content"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "content", "sales.csv"), []byte(sampleCSV), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	content := "\x60\x60\x60\ncode\n    \x60\x60\x60\n@chart(type=\"bar\" path=\"sales.csv\" x=\"month\" y=\"visitors\")\n\x60\x60\x60\n"
+	got := resolveChartPathsFromDocument(dir, "content/note.md", content)
+	if got != content {
+		t.Fatalf("chart example inside a code block was rewritten: %q", got)
+	}
+}
