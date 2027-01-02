@@ -351,6 +351,8 @@ export interface UpdateProgress {
 export interface WailsAppAPI {
     GetAppVersion(): Promise<AppVersion>;
     CheckForUpdate(manual: boolean): Promise<UpdateCheck>;
+    GetAutoUpdateCheck(): Promise<boolean>;
+    SetAutoUpdateCheck(enabled: boolean): Promise<void>;
     DownloadUpdate(version: string): Promise<string>;
     DismissUpdate(version: string): Promise<void>;
     OpenUpdateFolder(version: string): Promise<void>;

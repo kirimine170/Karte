@@ -3367,6 +3367,14 @@ button.home-card:active::after {
   border-bottom: 1px solid var(--border-subtle-color);
 }
 
+.update-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
 .update-menu p {
   max-width: 18rem;
   margin: 0;

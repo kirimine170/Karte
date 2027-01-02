@@ -45,6 +45,9 @@ func (a *App) CheckForUpdate(manual bool) UpdateCheck {
 		a.writeOperationalLog("WARN", "update_settings_read")
 		settings = desktopupdate.Settings{}
 	}
+	if !manual && (settings.AutoCheckDisabled || err != nil) {
+		return UpdateCheck{Status: "skipped"}
+	}
 	now := time.Now()
 	if !manual && !settings.Due(now) {
 		cached := a.updates.offer
@@ -112,6 +115,28 @@ func (a *App) saveUpdateSettings(settings desktopupdate.Settings) {
 	if err := settings.Save(); err != nil {
 		a.writeOperationalLog("WARN", "update_settings_save")
 	}
+}
+
+func (a *App) GetAutoUpdateCheck() (bool, error) {
+	settings, err := desktopupdate.ReadSettings()
+	if err != nil {
+		return false, errors.New("自動確認の設定を読み込めませんでした．")
+	}
+	return !settings.AutoCheckDisabled, nil
+}
+
+func (a *App) SetAutoUpdateCheck(enabled bool) error {
+	a.updates.mu.Lock()
+	defer a.updates.mu.Unlock()
+	settings, err := desktopupdate.ReadSettings()
+	if err != nil {
+		return errors.New("自動確認の設定を読み込めませんでした．")
+	}
+	settings.AutoCheckDisabled = !enabled
+	if err := settings.Save(); err != nil {
+		return errors.New("自動確認の設定を保存できませんでした．")
+	}
+	return nil
 }
 
 func (a *App) DismissUpdate(version string) error {

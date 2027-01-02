@@ -197,3 +197,88 @@ test('手動確認の後も自動確認を繰り返し，再読み込み後も�
     await page.locator('.more-controls > summary').click();
     await expect(page.getByRole('button', { name: 'アップデートの詳細' })).toBeHidden();
 });
+
+
+test('自動確認のオンとオフを保存し，オフでも手動で確認できる', async ({ page }) => {
+    const hour = 60 * 60 * 1000;
+    await page.clock.install({ time: new Date('2027-01-02T12:00:00Z') });
+    await page.route('**/src/api/wails-api.ts*', route => route.fulfill({
+        contentType: 'text/javascript',
+        body: `
+            import { createBrowserApi } from '/src/test-support/browser-api.ts';
+            export const getWailsRuntimeAPI = async () => ({ EventsOn: () => () => {} });
+            export async function getWailsAppAPI() {
+                return Object.assign(createBrowserApi(), {
+                    GetAppVersion: async () => ({ version: '0.9.0', commit: 'abc1234567890', os: 'linux', arch: 'amd64' }),
+                    GetAutoUpdateCheck: async () => localStorage.autoUpdate !== 'off',
+                    SetAutoUpdateCheck: async (enabled) => {
+                        if (localStorage.failAutoUpdate) throw Error('save failed');
+                        localStorage.autoUpdate = enabled ? 'on' : 'off';
+                    },
+                    CheckForUpdate: async (manual) => {
+                        const key = manual ? 'manualChecks' : 'autoChecks';
+                        localStorage[key] = String(Number(localStorage[key] || 0) + 1);
+                        return { status: 'current' };
+                    },
+                });
+            }
+        `,
+    }));
+    const counts = () => page.evaluate(() => ({
+        auto: Number(localStorage.autoChecks || 0),
+        manual: Number(localStorage.manualChecks || 0),
+    }));
+    await page.goto('/');
+    await expect.poll(counts).toEqual({ auto: 1, manual: 0 });
+    const more = page.locator('.more-controls > summary');
+    const toggle = page.getByRole('checkbox', { name: '自動でアップデートを確認する' });
+    const dialog = page.getByRole('dialog', { name: 'アップデート' });
+    await more.click();
+    await expect(toggle).toBeChecked();
+    await toggle.uncheck();
+    await expect(toggle).toBeEnabled();
+    expect(await page.evaluate(() => localStorage.autoUpdate)).toBe('off');
+
+    const advance = async () => {
+        await page.clock.fastForward(48 * hour);
+        await page.evaluate(() => {
+            window.dispatchEvent(new Event('focus'));
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+    };
+    await advance();
+    expect(await counts()).toEqual({ auto: 1, manual: 0 });
+
+    await page.reload();
+    await more.click();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await advance();
+    expect(await counts()).toEqual({ auto: 1, manual: 0 });
+
+    await page.getByRole('button', { name: 'アップデートを確認' }).click();
+    await expect(dialog.getByRole('status')).toHaveText('最新です．');
+    await dialog.getByRole('button', { name: '閉じる' }).click();
+    expect(await counts()).toEqual({ auto: 1, manual: 1 });
+    await more.click();
+    await expect(toggle).not.toBeChecked();
+
+    await page.evaluate(() => { localStorage.failAutoUpdate = '1'; });
+    await toggle.click();
+    await expect(page.locator('[data-update-auto-error]')).toHaveText('自動確認の設定を保存できませんでした．');
+    await expect(toggle).not.toBeChecked();
+    expect(await counts()).toEqual({ auto: 1, manual: 1 });
+
+    await page.evaluate(() => { localStorage.removeItem('failAutoUpdate'); });
+    await toggle.check();
+    await expect.poll(counts).toEqual({ auto: 2, manual: 1 });
+    await expect(page.locator('[data-update-auto-error]')).toBeHidden();
+    await page.clock.fastForward(hour);
+    await expect.poll(counts).toEqual({ auto: 3, manual: 1 });
+
+    await page.reload();
+    await more.click();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toBeChecked();
+    await expect.poll(counts).toEqual({ auto: 4, manual: 1 });
+});

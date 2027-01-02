@@ -113,6 +113,13 @@ export function createBrowserApi() {
             return { status: manual ? 'unpublished' : 'skipped' };
         },
 
+        async GetAutoUpdateCheck() {
+            return true;
+        },
+
+        async SetAutoUpdateCheck(_enabled: boolean) {
+        },
+
         async IsTranslocated() {
             return false;
         },

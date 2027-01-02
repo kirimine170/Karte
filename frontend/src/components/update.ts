@@ -1,7 +1,8 @@
 import type { UpdateCheck, UpdateProgress, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
 
 type UpdateAPI = Pick<WailsAppAPI, 'GetAppVersion' | 'IsTranslocated' | 'CheckForUpdate' |
-    'DownloadUpdate' | 'OpenUpdateFolder' | 'OpenUpdateNotes' | 'DismissUpdate'>;
+    'DownloadUpdate' | 'OpenUpdateFolder' | 'OpenUpdateNotes' | 'DismissUpdate' |
+    'GetAutoUpdateCheck' | 'SetAutoUpdateCheck'>;
 type Release = Extract<UpdateCheck, { status: 'available' }>;
 
 const messages = {
@@ -25,6 +26,10 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
     const version = menu.querySelector<HTMLElement>('[data-update-version]')!;
     const checkButton = menu.querySelector<HTMLButtonElement>('[data-update-check]')!;
     const showButton = menu.querySelector<HTMLButtonElement>('[data-update-show]')!;
+    const autoToggle = menu.querySelector<HTMLInputElement>('[data-update-auto]')!;
+    const autoError = menu.querySelector<HTMLElement>('[data-update-auto-error]')!;
+    let autoEnabled = false;
+    let autoGeneration = 0;
     const dialog = document.querySelector<HTMLDialogElement>('#updateDialog')!;
     const detail = dialog.querySelector<HTMLElement>('[data-update-release]')!;
     const status = dialog.querySelector<HTMLElement>('[data-update-status]')!;
@@ -94,8 +99,10 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
             status.textContent = '確認しています．';
             show();
         } else {
+            if (!autoEnabled) return;
             autoPending = true;
         }
+        const startedAutomatic = autoGeneration;
         const startedManual = manualChecks;
         const overlappingManual = !manual && checking;
         let result: UpdateCheck;
@@ -108,7 +115,7 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
             if (manual) checking = checkButton.disabled = false;
             else autoPending = false;
         }
-        if (signal.aborted || (!manual && (overlappingManual || startedManual !== manualChecks))) return;
+        if (signal.aborted || (!manual && (overlappingManual || startedManual !== manualChecks || startedAutomatic !== autoGeneration))) return;
         if (!manual && downloading) {
             deferredCheck = result;
             return;
@@ -239,10 +246,14 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
     let timer: number | undefined;
     let lastAutomatic = Date.now();
 
-    const automatic = async () => {
+    const clearTimer = () => {
         window.clearTimeout(timer);
         timer = undefined;
-        if (signal.aborted) return;
+    };
+
+    const automatic = async () => {
+        clearTimer();
+        if (signal.aborted || !autoEnabled) return;
         lastAutomatic = Date.now();
         try {
             if (!checking && !downloading && !autoPending) await check(false);
@@ -252,20 +263,69 @@ export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRunt
     };
 
     const schedule = () => {
-        window.clearTimeout(timer);
-        if (!signal.aborted) timer = window.setTimeout(() => void automatic(), automaticInterval);
+        clearTimer();
+        if (!signal.aborted && autoEnabled) timer = window.setTimeout(() => void automatic(), automaticInterval);
     };
 
     const resume = () => {
-        if (document.visibilityState === 'hidden' || signal.aborted || autoPending) return;
+        if (document.visibilityState === 'hidden' || signal.aborted || autoPending || !autoEnabled) return;
         const elapsed = Date.now() - lastAutomatic;
         if (elapsed >= automaticInterval || elapsed < 0) void automatic();
     };
 
+    const showAutoError = (message = '') => {
+        autoError.textContent = message;
+        autoError.hidden = !message;
+    };
+
+    autoToggle.addEventListener('change', async () => {
+        const previous = autoEnabled;
+        const enabled = autoToggle.checked;
+        autoToggle.disabled = true;
+        showAutoError();
+        if (!enabled) {
+            autoEnabled = false;
+            autoGeneration++;
+            deferredCheck = undefined;
+            clearTimer();
+        }
+        try {
+            await api.SetAutoUpdateCheck(enabled);
+            autoEnabled = enabled;
+        } catch (reason) {
+            console.error('自動確認の設定を保存できませんでした．', reason);
+            autoEnabled = previous;
+            autoToggle.checked = previous;
+            showAutoError('自動確認の設定を保存できませんでした．');
+        } finally {
+            autoToggle.disabled = false;
+        }
+        if (signal.aborted) return;
+        if (autoEnabled && !previous) {
+            void automatic();
+        } else if (autoEnabled && timer === undefined) {
+            schedule();
+        } else if (!autoEnabled) {
+            clearTimer();
+        }
+    }, { signal });
+
     if (!signal.aborted) {
-        void automatic();
         window.addEventListener('focus', resume, { signal });
         document.addEventListener('visibilitychange', resume, { signal });
+        void api.GetAutoUpdateCheck().then((enabled) => {
+            if (signal.aborted) return;
+            autoEnabled = enabled;
+            autoToggle.checked = enabled;
+            autoToggle.disabled = false;
+            if (enabled) void automatic();
+        }).catch((reason) => {
+            if (signal.aborted) return;
+            console.error('自動確認の設定を読み込めませんでした．', reason);
+            autoToggle.indeterminate = true;
+            autoToggle.checked = false;
+            showAutoError('自動確認の設定を読み込めませんでした．');
+        });
     }
-    signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+    signal.addEventListener('abort', clearTimer, { once: true });
 }

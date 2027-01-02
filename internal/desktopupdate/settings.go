@@ -12,6 +12,8 @@ type Settings struct {
 	LastCheck time.Time `json:"last_check"`
 	Dismissed string    `json:"dismissed,omitempty"`
 	LastOffer *Release  `json:"last_offer,omitempty"`
+	// 既存の設定でも自動確認を既定で有効にする．
+	AutoCheckDisabled bool `json:"auto_check_disabled,omitempty"`
 }
 
 func (s Settings) Due(now time.Time) bool {
