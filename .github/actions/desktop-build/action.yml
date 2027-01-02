@@ -180,7 +180,7 @@ runs:
         else
           echo "Google client settings are missing"
           case "$GITHUB_REF" in
-            refs/heads/main) exit 1 ;;
+            refs/heads/main | refs/tags/v*) exit 1 ;;
           esac
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             exit 1
