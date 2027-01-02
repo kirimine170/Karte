@@ -1,7 +1,7 @@
+import { downloadCss, downloadLinks, downloadVary } from "./downloads";
 import { personalPath } from "../personal";
 import { escape, page, type PageContext } from "./layout";
 
-const download = "https://github.com/kirimine170/Karte/releases/tag/latest-main-successful-build";
 export const landingStyle = "/assets/landing.css";
 
 const icons = {
@@ -16,7 +16,8 @@ function icon(name: keyof typeof icons) {
   return `<svg class="lp-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 }
 
-export function landing(context: PageContext) {
+export function landing(context: PageContext, headers?: Headers) {
+  const download = downloadLinks(headers);
   const viewer = context.viewer;
   let target = "/auth/login";
   let label = "Google でログインしてはじめる";
@@ -52,9 +53,9 @@ export function landing(context: PageContext) {
 <p class="lp-lead">Karte は，メモや資料を Markdown で書くノートアプリです．デスクトップ版とブラウザ版があり，接続した AI にもノートの検索や作成を頼めます．</p>
 <div class="lp-actions">
 <a class="button primary" href="${href}">${label} <span aria-hidden="true">→</span></a>
-<a class="button secondary" href="${download}">デスクトップ版をダウンロード <span aria-hidden="true">↗</span></a>
+${download.hero}
 </div>
-<p class="lp-note">対応 OS：Windows，macOS，Linux</p>
+<div id="desktop-downloads">${download.details}</div>
 </div>
 <figure class="lp-visual">
 <div class="lp-window">
@@ -107,7 +108,7 @@ export function landing(context: PageContext) {
 <p class="lp-section-label"><span>04</span> DESKTOP &amp; BROWSER</p>
 <h2 id="lp-apps">デスクトップ版とブラウザ版</h2>
 <div class="lp-apps">
-<article class="lp-app">${icon("desktop")}<h3>デスクトップ版</h3><p>Windows，macOS，Linux 用のアプリです．手元のフォルダーに Markdown ファイルを保存して管理します．</p><a href="${download}">GitHub からダウンロード <span aria-hidden="true">↗</span></a></article>
+<article class="lp-app">${icon("desktop")}<h3>デスクトップ版</h3><p>Windows，macOS，Linux 用のアプリです．手元のフォルダーに Markdown ファイルを保存して管理します．</p>${download.app}</article>
 <article class="lp-app">${icon("browser")}<h3>ブラウザ版</h3><p>Google アカウントでログインすると，アプリを入れなくても Karte Personal のノートを書いたり，検索したりできます．</p><a href="${href}">${browserLabel} <span aria-hidden="true">→</span></a></article>
 </div>
 <div class="lp-sync"><h3>デスクトップ版と Karte Personal の同期</h3><p>デスクトップ版で Karte Personal に接続し，「今すぐ同期」を押すと，個人のノートを取り込めます．取り込んだノートはデスクトップ版で編集でき，もう一度同期するとブラウザ版にも反映されます．</p></div>
@@ -127,10 +128,11 @@ export function landing(context: PageContext) {
 <p class="lp-contact">問い合わせ：<a href="mailto:info@hacksick.com">info@hacksick.com</a></p>
 </div>
 </footer>
-</div>`, context, { landing: true });
+</div>`, context, { landing: true, headers: { Vary: downloadVary } });
 }
 
-export const landingCss = `
+export const landingCss = `${downloadCss}
+
 body:has(> .landing) > .topbar nav { width: min(100%, 76rem); margin-inline: auto; }
 .landing { flex: 1; display: flex; flex-direction: column; overflow-wrap: break-word; font-family: Inter, Arial, "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "メイリオ", sans-serif; }
 .landing main { flex: 1; }
