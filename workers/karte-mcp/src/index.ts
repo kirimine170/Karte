@@ -1,3 +1,4 @@
+import { desktopManifest } from "./desktop";
 import { Budget } from "./drive/access";
 import { connectDrive } from "./drive/connect";
 import { mcp } from "./mcp";
@@ -20,6 +21,9 @@ export default {
       ["/favicon.svg", "/favicon.ico", "/favicon-32x32.png", "/apple-touch-icon.png"].includes(url.pathname);
     if (env.BETA_HOST !== undefined && url.origin !== `https://${env.BETA_HOST}`) {
       return webPath ? webResponse(null, 404) : new Response(null, { status: 404 });
+    }
+    if (url.pathname === "/desktop" || url.pathname.startsWith("/desktop/")) {
+      return desktopManifest(request, url);
     }
     if (env.BETA_HOST !== undefined && request.method === "GET" && url.pathname === "/healthz") {
       const headers = { "Cache-Control": "no-store" };
