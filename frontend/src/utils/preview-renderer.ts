@@ -32,14 +32,41 @@ export async function updateDocumentPreview(
         state.documentRevision === source.documentRevision && state.previewRevision === source.previewRevision &&
         (!fromDisk || !state.hasUnsavedChanges);
 
-    const content = fromDisk ? await api.LoadFile(path) : source.markdownContent;
-    if (!canCommit(useDocStore.getState())) return false;
-    const prepared = isPersonalNote(path) ? content : await prepareMarkdownForPreview(content, api);
-    if (!canCommit(useDocStore.getState())) return false;
-    const html = await renderPreparedPreview(prepared, api, path);
-    const state = useDocStore.getState();
-    if (!canCommit(state)) return false;
+    try {
+        const content = fromDisk ? await api.LoadFile(path) : source.markdownContent;
+        if (!canCommit(useDocStore.getState())) return false;
+        const prepared = isPersonalNote(path) ? content : await prepareMarkdownForPreview(content, api);
+        if (!canCommit(useDocStore.getState())) return false;
+        const html = await renderPreparedPreview(prepared, api, path);
+        const state = useDocStore.getState();
+        if (!canCommit(state)) return false;
 
-    state.setPreviewHtml(html, content);
-    return true;
+        state.setPreviewHtml(html, content);
+        return true;
+    } catch (error) {
+        // Show the failure for this document instead of leaving the previous preview on screen.
+        const state = useDocStore.getState();
+        if (!canCommit(state)) return false;
+        console.error('Failed to update preview:', error);
+        state.setPreviewHtml(previewErrorHtml(error));
+        return true;
+    }
+}
+
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+export function previewErrorHtml(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        + 'body{font-family:sans-serif;margin:1.5em;line-height:1.6}'
+        + 'pre{white-space:pre-wrap;word-break:break-word;padding:.75em;border:1px solid #c66;border-radius:6px}'
+        + '</style></head><body><h1>プレビューを表示できませんでした</h1>'
+        + '<p>この文書の描画でエラーが起きました．前に開いていた文書の内容は表示していません．</p>'
+        + '<pre data-preview-error>' + escapeHtml(message) + '</pre></body></html>';
 }

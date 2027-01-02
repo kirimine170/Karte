@@ -463,8 +463,40 @@ describe('EditorLayout', () => {
         const store = useDocStore.getState();
         store.setCurrentPath('karte-personal/note.md');
         store.setMarkdownContent('# Synced note');
-        await expect(updateDocumentPreview(mockApi)).rejects.toThrow('同期ノート');
+        expect(await updateDocumentPreview(mockApi)).toBe(true);
+        expect(useDocStore.getState().previewHtml).toContain('data-preview-error');
+        expect(useDocStore.getState().previewHtml).toContain('同期ノート');
         expect(mockApi.PreviewMarkdown).not.toHaveBeenCalled();
+    });
+
+    it('replaces the previous preview with an error when the next document fails to render', async () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('content/drive-test.md');
+        store.setMarkdownContent('# Karte Drive 接続テスト');
+        const api = {
+            ...mockApi,
+            PreviewMarkdownForPath: vi.fn(async (_path: string, content: string) => {
+                if (content.includes('@chart(')) throw new Error('failed to render markdown: chart sales.csv');
+                return '<h1>Karte Drive 接続テスト</h1>';
+            }),
+        };
+        const layout = new EditorLayout(api);
+        try {
+            layout.init();
+            expect(await updateDocumentPreview(api)).toBe(true);
+            expect(document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!.body.textContent)
+                .toContain('Karte Drive 接続テスト');
+
+            store.setCurrentPath('content/render-test.md');
+            store.setMarkdownContent('# 描画テスト\n\n@chart(type="line" path="sales.csv" x="month" y="visitors")');
+            expect(await updateDocumentPreview(api)).toBe(true);
+
+            const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+            expect(doc.querySelector('[data-preview-error]')?.textContent).toContain('chart sales.csv');
+            expect(doc.body.textContent).not.toContain('Karte Drive 接続テスト');
+        } finally {
+            layout.destroy();
+        }
     });
 
     it.each(['report.PDF', 'notes.BOARD.md'])('does not write preview HTML for %s', (path) => {

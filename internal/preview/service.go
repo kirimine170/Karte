@@ -129,6 +129,7 @@ func (s Service) Render(currentPath, content string) (string, error) {
 
 	// Render unsaved editor content directly through KarteRenderer. The data
 	// directory remains the trusted root for layouts and imports.
+	content = resolveChartPathsFromDocument(s.DataDir, currentPath, content)
 	var html string
 	var err error
 	handled := false
@@ -137,6 +138,14 @@ func (s Service) Render(currentPath, content string) (string, error) {
 	}
 	if !handled {
 		html, _, err = karterenderer.RenderString(s.DataDir, content)
+		if err != nil && strings.Contains(content, "@chart(") {
+			// A chart that cannot be drawn should not hide the rest of the note.
+			if replaced, changed := replaceFailingCharts(s.DataDir, content); changed {
+				if retry, _, retryErr := karterenderer.RenderString(s.DataDir, replaced); retryErr == nil {
+					html, err = retry, nil
+				}
+			}
+		}
 	}
 	if err != nil {
 		s.logError(fmt.Sprintf("PreviewMarkdown: renderer failed: %v (root: %s)", err, s.DataDir))
