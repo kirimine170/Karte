@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"os/exec"
 	"runtime"
@@ -9,23 +8,16 @@ import (
 	"karte/internal/personalsync"
 )
 
-func (a *App) personalContext() context.Context {
-	if a.ctx != nil {
-		return a.ctx
-	}
-	return context.Background()
-}
-
 func (a *App) PersonalStatus() (personalsync.Status, error) {
 	return a.personal.Status(a.dataDir)
 }
 
 func (a *App) TestPersonal(base, id, key string) error {
-	return a.personal.Test(a.personalContext(), a.dataDir, base, id, key)
+	return a.personal.Test(a.appContext(), a.dataDir, base, id, key)
 }
 
 func (a *App) SavePersonal(base, id, key string) (personalsync.Status, error) {
-	return a.personal.Save(a.personalContext(), a.dataDir, base, id, key)
+	return a.personal.Save(a.appContext(), a.dataDir, base, id, key)
 }
 
 func (a *App) DisconnectPersonal() (personalsync.Status, error) {
@@ -33,7 +25,7 @@ func (a *App) DisconnectPersonal() (personalsync.Status, error) {
 }
 
 func (a *App) SyncPersonal() (personalsync.Status, error) {
-	return a.personal.Sync(a.personalContext(), a.dataDir)
+	return a.personal.Sync(a.appContext(), a.dataDir)
 }
 
 // SavePersonalNote edits only the local mirror. SyncPersonal handles remote versions.
@@ -46,6 +38,13 @@ func (a *App) OpenPersonalFolder() error {
 	if err != nil {
 		return err
 	}
+	if err := openFolder(dir); err != nil {
+		return errors.New("Personal のフォルダを開けませんでした．")
+	}
+	return nil
+}
+
+func openFolder(dir string) error {
 	opener := "xdg-open"
 	switch runtime.GOOS {
 	case "darwin":
@@ -55,7 +54,7 @@ func (a *App) OpenPersonalFolder() error {
 	}
 	cmd := exec.Command(opener, dir)
 	if err := cmd.Start(); err != nil {
-		return errors.New("Personal のフォルダを開けませんでした．")
+		return err
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil

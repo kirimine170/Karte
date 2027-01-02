@@ -86,8 +86,13 @@
         </select>
       </div>
       <details class="more-controls">
-        <summary class="btn">その他</summary>
+        <summary class="btn"><span>その他</span><span data-update-badge hidden>更新あり</span></summary>
         <div class="more-panel">
+          <div class="update-menu" id="updateMenu">
+            <p data-update-version>版番号を読み込んでいます．</p>
+            <button class="btn" type="button" data-update-check aria-haspopup="dialog">アップデートを確認</button>
+            <button class="btn" type="button" data-update-show aria-haspopup="dialog" hidden>アップデートの詳細</button>
+          </div>
           <details id="personalSync" class="personal-sync">
             <summary class="btn">Karte Personal の同期</summary>
             <section class="personal-panel" aria-label="Karte Personal">
@@ -596,6 +601,35 @@
     </div>
     
   </div>
+
+  <dialog id="updateDialog" aria-labelledby="updateTitle">
+    <header>
+      <h2 id="updateTitle">アップデート</h2>
+      <form method="dialog"><button class="btn btn-secondary" autofocus>閉じる</button></form>
+    </header>
+    <p data-update-status role="status"></p>
+    <section data-update-release hidden aria-label="新しい版の詳細">
+      <dl>
+        <dt>今の版</dt>
+        <dd data-update-current></dd>
+        <dt>新しい版</dt>
+        <dd data-update-next></dd>
+        <dt>公開日</dt>
+        <dd><time data-update-date></time></dd>
+      </dl>
+      <p data-update-translocation hidden>このアプリは一時的な場所から開かれています．先に Karte を「アプリケーション」フォルダに移して，そこから開いてください．</p>
+      <p data-update-guide></p>
+      <div class="update-actions">
+        <button class="btn" type="button" data-update-download>ダウンロードして確かめる</button>
+        <button class="btn" type="button" data-update-folder hidden>保存場所を開く</button>
+        <button class="btn btn-secondary" type="button" data-update-notes>リリースノートを開く</button>
+        <button class="btn btn-secondary" type="button" data-update-later>あとで</button>
+      </div>
+      <progress data-update-progress aria-label="ダウンロードの進み具合" hidden></progress>
+      <p data-update-download-status role="status" hidden></p>
+      <p data-update-error role="alert" hidden></p>
+    </section>
+  </dialog>
 
   <!-- Ephy proposal review modal -->
   <dialog id="inboxPanel" aria-labelledby="inboxTitle">

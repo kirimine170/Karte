@@ -1,0 +1,199 @@
+import type { UpdateCheck, UpdateProgress, WailsAppAPI, WailsRuntimeAPI } from '../types/wails-api';
+
+type UpdateAPI = Pick<WailsAppAPI, 'GetAppVersion' | 'IsTranslocated' | 'CheckForUpdate' |
+    'DownloadUpdate' | 'OpenUpdateFolder' | 'OpenUpdateNotes' | 'DismissUpdate'>;
+type Release = Extract<UpdateCheck, { status: 'available' }>;
+
+const messages = {
+    available: '新しい版があります．',
+    unpublished: 'まだ公開された版はありません．',
+    current: '最新です．',
+    failed: '確認できませんでした．',
+    skipped: '確認できませんでした．',
+};
+
+const install = {
+    darwin: 'Karte を終了し，ZIP を展開して，「アプリケーション」フォルダの古い Karte.app と入れ替えてください．隔離属性が付いたアプリでは，開発元を確認できないという警告が出ることがあります．入手元を信頼できる場合は，開こうとした後に「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を選べます．',
+    windows: 'ZIP を展開し，Karte を終了してから古いファイルと入れ替えてください．起動時に SmartScreen の警告が出ることがあります．',
+    linux: 'Karte を終了し，ZIP を展開して古いファイルと入れ替えてください．',
+};
+
+export function bindUpdate(menu: HTMLElement, api: UpdateAPI, runtime: WailsRuntimeAPI, signal: AbortSignal): void {
+    const more = menu.closest('details')!;
+    const summary = more.querySelector('summary')!;
+    const badge = summary.querySelector<HTMLElement>('[data-update-badge]')!;
+    const version = menu.querySelector<HTMLElement>('[data-update-version]')!;
+    const checkButton = menu.querySelector<HTMLButtonElement>('[data-update-check]')!;
+    const showButton = menu.querySelector<HTMLButtonElement>('[data-update-show]')!;
+    const dialog = document.querySelector<HTMLDialogElement>('#updateDialog')!;
+    const detail = dialog.querySelector<HTMLElement>('[data-update-release]')!;
+    const status = dialog.querySelector<HTMLElement>('[data-update-status]')!;
+    const current = detail.querySelector<HTMLElement>('[data-update-current]')!;
+    const next = detail.querySelector<HTMLElement>('[data-update-next]')!;
+    const published = detail.querySelector<HTMLTimeElement>('[data-update-date]')!;
+    const guide = detail.querySelector<HTMLElement>('[data-update-guide]')!;
+    const location = detail.querySelector<HTMLElement>('[data-update-translocation]')!;
+    const download = detail.querySelector<HTMLButtonElement>('[data-update-download]')!;
+    const folder = detail.querySelector<HTMLButtonElement>('[data-update-folder]')!;
+    const notes = detail.querySelector<HTMLButtonElement>('[data-update-notes]')!;
+    const later = detail.querySelector<HTMLButtonElement>('[data-update-later]')!;
+    const progress = detail.querySelector<HTMLProgressElement>('[data-update-progress]')!;
+    const downloadStatus = detail.querySelector<HTMLElement>('[data-update-download-status]')!;
+    const error = detail.querySelector<HTMLElement>('[data-update-error]')!;
+    let offer: Release | undefined;
+    let checking = false;
+    let manualStarted = false;
+    let downloading = false;
+    let installHelp = '';
+
+    const setError = (message = '') => {
+        error.textContent = message;
+        error.hidden = !message;
+    };
+
+    const show = () => {
+        more.open = false;
+        summary.focus();
+        if (!dialog.open) dialog.showModal();
+    };
+
+    const renderNotice = () => {
+        badge.hidden = !offer?.notify;
+        showButton.hidden = !offer;
+    };
+
+    const renderRelease = (release: Release) => {
+        detail.hidden = false;
+        status.textContent = messages.available;
+        next.textContent = release.version;
+        const date = new Date(release.publishedAt);
+        published.textContent = date.toLocaleDateString('ja-JP', { dateStyle: 'long' });
+        published.dateTime = release.publishedAt;
+        guide.textContent = release.downloadable ? installHelp : 'この端末に合う配布ファイルはありません．';
+        download.hidden = !release.downloadable || !!release.savedName;
+        download.disabled = downloading;
+        folder.hidden = !release.savedName;
+        later.hidden = !release.notify;
+        if (!downloading) {
+            progress.hidden = true;
+            downloadStatus.hidden = !release.savedName;
+            downloadStatus.textContent = release.savedName ? `確かめた ZIP を保存しました． ${release.savedName}` : '';
+        }
+    };
+
+    const check = async (manual: boolean) => {
+        if (manual) {
+            if (checking || downloading) return;
+            manualStarted = checking = checkButton.disabled = true;
+            detail.hidden = true;
+            setError();
+            status.textContent = '確認しています．';
+            show();
+        }
+        let result: UpdateCheck;
+        try {
+            result = await api.CheckForUpdate(manual);
+        } catch (reason) {
+            console.error('アップデートの確認に失敗しました．', reason);
+            result = { status: 'failed' };
+        } finally {
+            if (manual) checking = checkButton.disabled = false;
+        }
+        if (signal.aborted || (!manual && manualStarted)) return;
+
+        if (result.status === 'available') {
+            offer = result;
+            renderNotice();
+            if (manual) renderRelease(result);
+        } else {
+            if (result.status === 'current' || result.status === 'unpublished') {
+                offer = undefined;
+                renderNotice();
+            }
+            if (manual) status.textContent = messages[result.status];
+        }
+    };
+
+    const run = async (action: () => Promise<void>) => {
+        setError();
+        try {
+            await action();
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+        }
+    };
+
+    checkButton.addEventListener('click', () => void check(true), { signal });
+    showButton.addEventListener('click', () => {
+        if (!offer) return;
+        setError();
+        renderRelease(offer);
+        show();
+    }, { signal });
+    download.addEventListener('click', () => {
+        const release = offer;
+        if (!release?.downloadable || downloading) return;
+        downloading = download.disabled = checkButton.disabled = true;
+        progress.hidden = false;
+        progress.removeAttribute('value');
+        downloadStatus.hidden = false;
+        downloadStatus.textContent = 'ダウンロードを始めています．';
+        void run(async () => {
+            try {
+                release.savedName = await api.DownloadUpdate(release.version);
+            } finally {
+                downloading = checkButton.disabled = false;
+                renderRelease(release);
+                if (dialog.open && release.savedName) folder.focus();
+            }
+        });
+    }, { signal });
+    folder.addEventListener('click', () => {
+        const release = offer;
+        if (release) void run(() => api.OpenUpdateFolder(release.version));
+    }, { signal });
+    notes.addEventListener('click', () => {
+        const release = offer;
+        if (release) void run(() => api.OpenUpdateNotes(release.version));
+    }, { signal });
+    later.addEventListener('click', () => {
+        const release = offer;
+        if (!release) return;
+        later.disabled = true;
+        void run(async () => {
+            try {
+                await api.DismissUpdate(release.version);
+                release.notify = false;
+                renderNotice();
+                if (offer === release) dialog.close();
+            } finally {
+                later.disabled = false;
+            }
+        });
+    }, { signal });
+
+    const stopProgress = runtime.EventsOn('update-progress', (event) => {
+        const { version, bytes, total } = event as UpdateProgress;
+        if (!downloading || version !== offer?.version || total <= 0) return;
+        progress.max = total;
+        progress.value = bytes;
+        downloadStatus.textContent = bytes >= total
+            ? 'サイズと SHA-256 を確かめています．'
+            : `ダウンロード中 ${Math.floor(bytes / total * 100)}％`;
+    });
+    signal.addEventListener('abort', stopProgress, { once: true });
+
+    void api.GetAppVersion().then(async (app) => {
+        current.textContent = app.version.replace(/^v/, '');
+        version.textContent = app.commit
+            ? `版 ${current.textContent}（${app.commit.slice(0, 7)}）`
+            : `版 ${current.textContent}`;
+        installHelp = install[app.os as keyof typeof install] ?? '';
+        if (offer?.downloadable !== false) guide.textContent = installHelp;
+        if (app.os === 'darwin') location.hidden = !await api.IsTranslocated();
+    }).catch(() => {
+        version.textContent = '版番号を読み込めませんでした．';
+        current.textContent = '不明';
+    });
+    void check(false);
+}
