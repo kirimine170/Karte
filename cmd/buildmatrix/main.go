@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 
+	"karte/internal/buildinfo"
 	"karte/internal/templateoverlay"
 )
 
@@ -57,6 +58,11 @@ func main() {
 		log.Fatalf("failed to select targets: %v", err)
 	}
 
+	versionFlags, err := buildinfo.LinkFlags(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	if *prepFlag {
 		if err := runPrep(ctx); err != nil {
 			log.Fatalf("prep failed: %v", err)
@@ -84,7 +90,7 @@ func main() {
 			log.Fatalf("failed to clean %s: %v", binDir, err)
 		}
 
-		if err := runWailsBuild(ctx, t); err != nil {
+		if err := runWailsBuild(ctx, t, versionFlags); err != nil {
 			log.Fatalf("wails build failed for %s: %v", t.Name, err)
 		}
 
@@ -225,7 +231,7 @@ func ensurePortAudioOnDarwin(ctx context.Context) error {
 	return runCommand(ctx, ".", nil, "brew", "install", "portaudio")
 }
 
-func runWailsBuild(ctx context.Context, t target) error {
+func runWailsBuild(ctx context.Context, t target, versionFlags string) error {
 	args := []string{"build", "-platform", t.Platform}
 	args = append(args, t.Flags...)
 	env := t.Env
@@ -236,13 +242,14 @@ func runWailsBuild(ctx context.Context, t target) error {
 			fmt.Printf("WARN: failed to configure Windows build PATH: %v\n", err)
 		}
 	}
-	flags := googleLinkFlags(os.Getenv("KARTE_GOOGLE_CLIENT_ID"), os.Getenv("KARTE_GOOGLE_CLIENT_SECRET"))
-	if flags == "" {
+	googleFlags := googleLinkFlags(os.Getenv("KARTE_GOOGLE_CLIENT_ID"), os.Getenv("KARTE_GOOGLE_CLIENT_SECRET"))
+	if googleFlags == "" {
+		args = append(args, "-ldflags", versionFlags)
 		return runCommand(ctx, ".", env, "wails", args...)
 	}
 	// Wails lists linker flags in its build output. Keep credential builds quiet,
 	// including tool errors that could echo the command.
-	args = append(args, "-v", "0", "-ldflags", flags)
+	args = append(args, "-v", "0", "-ldflags", versionFlags+" "+googleFlags)
 	cmd := exec.CommandContext(ctx, "wails", args...)
 	cmd.Env = mergeEnv(os.Environ(), env)
 	if err := cmd.Run(); err != nil {

@@ -8,6 +8,7 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 export GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/karte-accounting-go-cache}"
+version_flags="$(go run ./cmd/buildinfo)"
 
 # Generate normal Karte bindings on a fresh checkout．Accounting calls also use the native bridge directly．
 if [ ! -f frontend/wailsjs/wailsjs/go/main/App.js ]; then
@@ -23,7 +24,7 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 # The validation bundle omits recording/ASR dependencies using Karte's existing universal tag．
 CGO_LDFLAGS="${CGO_LDFLAGS:-} -framework UniformTypeIdentifiers" \
 MACOSX_DEPLOYMENT_TARGET=11.0 \
-go build -buildvcs=false -tags desktop,production,universal -ldflags '-w -s' \
+go build -buildvcs=false -tags desktop,production,universal -ldflags "-w -s ${version_flags}" \
     -o "$bundle/Contents/MacOS/karte-accounting" .
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
