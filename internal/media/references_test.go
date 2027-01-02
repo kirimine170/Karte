@@ -160,8 +160,9 @@ func TestRenameChartCsvReference(t *testing.T) {
 	if _, err := s.RenameCsvFile(old, filepath.Base(next)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Render(note, source); err == nil {
-		t.Fatal("old chart path still renders")
+	// A missing chart CSV now leaves an inline message instead of failing the whole preview.
+	if html, err := p.Render(note, source); err != nil || !strings.Contains(html, "karte-chart-error") || strings.Contains(html, "data-chart-type=") {
+		t.Fatalf("old chart path still renders: %v", err)
 	}
 	want := strings.Replace(source, "./"+old, `"./`+next+`"`, 1) + unchanged
 	checkMedia(t, s, note, want)

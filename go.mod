@@ -73,6 +73,6 @@ require (
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
 
-replace github.com/kirimine170/KarteRenderer => github.com/kirimine170/Karte_renderer v0.0.0-20261027002215-3aa42085865b
+replace github.com/kirimine170/KarteRenderer => github.com/kirimine170/Karte_renderer v0.0.0-20270101205008-abe34459f555
 
 // replace github.com/wailsapp/wails/v2 v2.10.2 => /Users/kirimine170/Desktop/Kiri_Lab/Karte

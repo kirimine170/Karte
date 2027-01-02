@@ -3,7 +3,7 @@ import { EditorLayout } from '../editor-layout';
 import { GraphView } from '../graph-view';
 import { Sidebar } from '../sidebar';
 import GraphModule from '../../graph-d3';
-import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../../stores/index';
+import { useUIStore, useDocStore, useASRStore, useCustomCssStore, useOverlayStore } from '../../stores/index';
 import { clearLogs, expectLogContainsSequence } from '../../test-support/log-verifier';
 import { updateDocumentPreview } from '../../utils/preview-renderer';
 
@@ -393,7 +393,107 @@ describe('EditorLayout', () => {
 
             store.setPreviewHtml('<p>Updated preview</p>');
             for (const method of Object.values(frame)) expect(method).toHaveBeenCalledTimes(2);
-            expect(frame.write).toHaveBeenLastCalledWith('<p>Updated preview</p>');
+            expect(frame.write).toHaveBeenLastCalledWith(expect.stringContaining('<p>Updated preview</p>'));
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it.each(['\r\n', '\r'])('keeps Marp preview styles with %j line endings', async (newline) => {
+        const lines = ['---', 'marp: true', '---', '# Slide'];
+        const content = lines.join(newline);
+        const api = {
+            ...mockApi,
+            PreviewMarkdown: vi.fn().mockResolvedValue(
+                '<html><head><style id="marp-css">.marp-slide { margin: 0; }</style></head>'
+                + '<body><section class="marp-slide"><h1>Slide</h1></section></body></html>',
+            ),
+        };
+        const { setCustomCss, customCss } = useCustomCssStore.getState();
+        const layout = new EditorLayout(api);
+        setCustomCss('h1 { margin: 5em; }');
+        const store = useDocStore.getState();
+        store.setMarkdownContent(content);
+
+        try {
+            layout.init();
+            expect(await updateDocumentPreview(api)).toBe(true);
+
+            const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+            expect(doc.querySelector('#marp-css')?.textContent).toBe('.marp-slide { margin: 0; }');
+            expect(doc.querySelector('#karte-custom-css')).toBeNull();
+            expect(api.PreviewMarkdown).toHaveBeenCalledExactlyOnceWith(lines.join('\n'));
+            expect(useDocStore.getState().markdownContent).toBe(content);
+        } finally {
+            layout.destroy();
+            setCustomCss(customCss);
+        }
+    });
+
+    it('keeps received HTML under the inbox sanitizer after switching from a Personal note', () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('karte-personal/note.md');
+        store.setPreviewHtml('<html><head></head><body><div data-mermaid="flowchart LR">Diagram</div></body></html>');
+        const layout = new EditorLayout(mockApi);
+        layout.init();
+
+        try {
+            const frame = document.querySelector<HTMLIFrameElement>('#preview')!;
+            expect(frame.contentDocument?.querySelector('[data-mermaid]')).not.toBeNull();
+            store.setCurrentPath(`content/inbox/2027-01/${'a'.repeat(64)}/message.md`);
+            store.setPreviewHtml(`<p onclick="alert(1)"><strong>Mail body</strong></p>
+                <script>alert(1)</script><style>p{display:none}</style><iframe src="/image/secret"></iframe>
+                <a href="/image/secret">Attachment</a><img src="/image/secret" alt="Preview">
+                <svg></svg><math></math><div data-mermaid="flowchart LR"><pre>Diagram source</pre></div>`);
+
+            const next = document.querySelector<HTMLIFrameElement>('#preview')!;
+            expect(next).not.toBe(frame);
+            const mail = next.contentDocument!;
+            expect(mail.querySelector('strong')?.textContent).toBe('Mail body');
+            expect(mail.querySelector('pre')?.textContent).toBe('Diagram source');
+            expect(mail.body.textContent).toContain('AttachmentPreview');
+            expect(mail.querySelector('script, iframe, svg, math, a, img, [onclick], [data-mermaid]')).toBeNull();
+            expect(mail.querySelectorAll('style')).toHaveLength(1);
+        } finally {
+            layout.destroy();
+        }
+    });
+
+    it('requires the path-aware renderer for a Personal note', async () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('karte-personal/note.md');
+        store.setMarkdownContent('# Synced note');
+        expect(await updateDocumentPreview(mockApi)).toBe(true);
+        expect(useDocStore.getState().previewHtml).toContain('data-preview-error');
+        expect(useDocStore.getState().previewHtml).toContain('同期ノート');
+        expect(mockApi.PreviewMarkdown).not.toHaveBeenCalled();
+    });
+
+    it('replaces the previous preview with an error when the next document fails to render', async () => {
+        const store = useDocStore.getState();
+        store.setCurrentPath('content/drive-test.md');
+        store.setMarkdownContent('# Karte Drive 接続テスト');
+        const api = {
+            ...mockApi,
+            PreviewMarkdownForPath: vi.fn(async (_path: string, content: string) => {
+                if (content.includes('@chart(')) throw new Error('failed to render markdown: chart sales.csv');
+                return '<h1>Karte Drive 接続テスト</h1>';
+            }),
+        };
+        const layout = new EditorLayout(api);
+        try {
+            layout.init();
+            expect(await updateDocumentPreview(api)).toBe(true);
+            expect(document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!.body.textContent)
+                .toContain('Karte Drive 接続テスト');
+
+            store.setCurrentPath('content/render-test.md');
+            store.setMarkdownContent('# 描画テスト\n\n@chart(type="line" path="sales.csv" x="month" y="visitors")');
+            expect(await updateDocumentPreview(api)).toBe(true);
+
+            const doc = document.querySelector<HTMLIFrameElement>('#preview')!.contentDocument!;
+            expect(doc.querySelector('[data-preview-error]')?.textContent).toContain('chart sales.csv');
+            expect(doc.body.textContent).not.toContain('Karte Drive 接続テスト');
         } finally {
             layout.destroy();
         }

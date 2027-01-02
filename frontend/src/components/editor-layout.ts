@@ -2,12 +2,12 @@ import { saveDocument, saveErrorMessage } from '../utils/save-document';
 import { isPersonalNote } from '../utils/file-label';
 import { shallow } from 'zustand/vanilla/shallow';
 import { BaseComponent } from './component-base';
-import { useUIStore, useDocStore, useASRStore, useOverlayStore } from '../stores/index';
+import { useUIStore, useDocStore, useASRStore, useOverlayStore, useCustomCssStore } from '../stores/index';
 import type { WailsAppAPI } from '../types/wails-api';
 import { eventLogger } from '../utils/event-logger';
 import { convertClipboardTableToMarkdown, formatMarkdownImage, getClipboardImages, readBase64 } from '../utils/editor-paste';
 import { updateDocumentPreview } from '../utils/preview-renderer';
-import { getThemeVariablesCSS, injectCustomCSS } from '../utils/custom-css';
+import { applyCustomCssToHtml, getThemeVariablesCSS, injectCustomCSS } from '../utils/custom-css';
 import { writePreviewFrame } from '../utils/preview-frame';
 import { isInboxMessagePath, sanitizeUntrustedPreviewHtml } from '../utils/untrusted-html';
 import { PreviewFollow, supportsPreviewFollow } from '../utils/preview-follow';
@@ -39,6 +39,8 @@ export class EditorLayout extends BaseComponent {
     private cursorOffset?: number;
     private previewDropTarget: HTMLElement | null = null;
     private previewDropHandlersBound = false;
+    private previewEvents?: AbortController;
+    private personalFrame = false;
     private previewDropDoc: Document | null = null;
     private previewDrop: AbortController | null = null;
     private previewFrame: AbortController | null = null;
@@ -429,7 +431,10 @@ export class EditorLayout extends BaseComponent {
                 if (state.theme !== previous.theme) {
                     const doc = this.preview?.contentDocument;
                     const style = doc?.getElementById('karte-custom-css');
-                    if (doc && style?.textContent) {
+                    const current = useDocStore.getState();
+                    if (current.currentPath === this.previewPath && doc?.getElementById('karte-mermaid-bootstrap')) {
+                        this.renderPreview(current, true);
+                    } else if (doc && style?.textContent) {
                         doc.documentElement.dataset.theme = state.theme;
                         style.textContent = style.textContent.replace(/^:root\{[^}]*\}/, getThemeVariablesCSS());
                     }
@@ -586,10 +591,10 @@ export class EditorLayout extends BaseComponent {
     }
 
     private renderPreview(state: Pick<ReturnType<typeof useDocStore.getState>,
-        'currentPath' | 'markdownContent' | 'previewHtml' | 'previewRevision' | 'boardPreview'>): void {
+        'currentPath' | 'markdownContent' | 'previewHtml' | 'previewRevision' | 'boardPreview'>, redraw = false): void {
         const path = state.currentPath;
         const normalizedPath = path.toLowerCase();
-        if (!this.preview?.contentDocument || !state.previewHtml || state.previewRevision <= this.renderedRevision ||
+        if (!this.preview?.contentDocument || !state.previewHtml || (!redraw && state.previewRevision <= this.renderedRevision) ||
             normalizedPath.endsWith('.pdf') || (normalizedPath.endsWith('.board.md') && !state.boardPreview)) return;
 
         this.renderedRevision = state.previewRevision;
@@ -597,21 +602,41 @@ export class EditorLayout extends BaseComponent {
         const restoreTop = this.previewPath === path && previousDoc && supportsPreviewFollow(path, previousDoc)
             ? previousDoc.scrollingElement?.scrollTop : undefined;
         this.previewFrame?.abort();
-        const PreviewAbort = this.preview.contentDocument.defaultView?.AbortController ?? AbortController;
-        this.previewFrame = new PreviewAbort();
         this.previewDrop?.abort();
         this.previewDropDoc = null;
+
+        const personal = isPersonalNote(path);
+        if (personal || this.personalFrame || redraw) {
+            // A document's CSP stays in effect across doc.open(). Start Personal
+            // renders in a fresh frame, and leave that policy behind on navigation.
+            const next = this.preview.cloneNode(false) as HTMLIFrameElement;
+            this.preview.replaceWith(next);
+            this.preview = next;
+            this.bindPreviewEvents();
+        }
+        this.personalFrame = personal;
+        const PreviewAbort = this.preview.contentDocument?.defaultView?.AbortController ?? AbortController;
+        this.previewFrame = new PreviewAbort();
         const { signal } = this.previewFrame;
-        const previewHtml = isInboxMessagePath(path) || isPersonalNote(path)
-            ? injectCustomCSS(sanitizeUntrustedPreviewHtml(state.previewHtml), '', useUIStore.getState().theme)
-            : state.previewHtml;
-        writePreviewFrame(this.preview, previewHtml, signal);
+        const inbox = isInboxMessagePath(path);
+        const { theme } = useUIStore.getState();
+        // Marp front matter and textarea selection offsets use LF.
+        const previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
+        const previewHtml = inbox || personal
+            ? injectCustomCSS(inbox ? sanitizeUntrustedPreviewHtml(state.previewHtml) : state.previewHtml, '', theme)
+            : applyCustomCssToHtml(previewSource, state.previewHtml, useCustomCssStore.getState().customCss, theme);
+        writePreviewFrame(this.preview, previewHtml, signal, !inbox && !personal);
         const doc = this.preview.contentDocument;
         this.previewPath = doc ? path : undefined;
-        // Textarea values and selection offsets use LF, even when the file does not.
-        this.previewSource = state.markdownContent.replace(/\r\n?/g, '\n');
+        this.previewSource = previewSource;
         if (doc && supportsPreviewFollow(path, doc)) this.previewFollow.bind(doc, restoreTop, signal);
-        if (doc && this.previewLinks) {
+        if (doc && personal) {
+            const blockLink = (event: MouseEvent) => {
+                if ((event.target as Element | null)?.closest?.('a')) event.preventDefault();
+            };
+            doc.addEventListener('click', blockLink, { signal });
+            doc.addEventListener('auxclick', blockLink, { signal });
+        } else if (doc && this.previewLinks) {
             setupPreviewLinks(doc, path, this.previewLinks, signal);
         }
         this.setupPreviewDropHandlers();
@@ -622,6 +647,16 @@ export class EditorLayout extends BaseComponent {
         if (doc) scrollToPreviewHeading(doc, heading);
     }
 
+    private bindPreviewEvents(): void {
+        this.previewEvents?.abort();
+        if (!this.preview) return;
+        this.previewEvents = new AbortController();
+        const { signal } = this.previewEvents;
+        this.preview.addEventListener('load', () => this.setupPreviewDropHandlersInternal(), { signal });
+        this.preview.addEventListener('dragover', (e) => this.handlePreviewDragOver(e), { signal });
+        this.preview.addEventListener('drop', (e) => this.handlePreviewDrop(e, 'iframe-element'), { signal });
+    }
+
     private setupPreviewDropHandlers(): void {
         if (!this.preview) {
             return;
@@ -629,11 +664,7 @@ export class EditorLayout extends BaseComponent {
 
         if (!this.previewDropHandlersBound) {
             this.previewDropHandlersBound = true;
-            this.unsubscribe.push(
-                this.addEventListener(this.preview, 'load', () => this.setupPreviewDropHandlersInternal()),
-                this.addEventListener(this.preview, 'dragover', (e) => this.handlePreviewDragOver(e)),
-                this.addEventListener(this.preview, 'drop', (e) => this.handlePreviewDrop(e, 'iframe-element'))
-            );
+            this.bindPreviewEvents();
             if (this.previewBody) {
                 this.unsubscribe.push(
                     this.addEventListener(this.previewBody, 'dragover', (e) => this.handlePreviewDragOver(e)),
@@ -1749,6 +1780,7 @@ export class EditorLayout extends BaseComponent {
         this.previewDrop?.abort();
         this.previewDrop = null;
         this.previewDropDoc = null;
+        this.previewEvents?.abort();
         this.previewDropHandlersBound = false;
         this.clearPdf();
         this.unsubscribe.forEach((unsub) => unsub());

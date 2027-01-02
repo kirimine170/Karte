@@ -54,7 +54,7 @@ export async function prepareMarkdownForPreview(content: string, api: WailsAppAP
         return '';
     }
 
-    const lines = content.split(/\r?\n/);
+    const lines = content.split(/\r\n?|\n/);
     const output: string[] = [];
 
     for (const line of lines) {
